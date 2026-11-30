@@ -38,6 +38,7 @@ root_dir = os.path.dirname(db_dir)
 sys.path.insert(0, root_dir)
 
 from db import Database, CONTENT_DB_PATH, CORE_DB_PATH
+from extractors.paragraphs import _element_clean_text
 
 migration_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, migration_dir)
@@ -66,12 +67,15 @@ def fetch_eligible_talk_ids(
 
 
 def _element_text(element) -> str:
-    """Return the element's text with its original spacing, whitespace runs collapsed to one space, ends trimmed.
+    """Return the element's text as paragraphs render it, whitespace runs collapsed to one space, ends trimmed.
 
-    get_text(strip=True) strips every text node and joins them with nothing, which glues words around
-    inline children (<a>, <em>, <sup>): "see<a>3 Nephi 27:21</a>" became "see3 Nephi 27:21".
+    _element_clean_text drops sup.noteMarker together with its footnote text and renders the
+    punctuation that ccontainer citation spans get from their CSS classes (lparen, rsemi,
+    rparendot, ...), so an inline citation reads "(Isaiah 7:15)." as printed. It joins text
+    nodes with no separator and keeps their own whitespace, so words around <a>, <em> and
+    <sup> keep their spacing (get_text(strip=True) used to glue them: "see3 Nephi 27:21").
     """
-    return " ".join(element.get_text().split())
+    return " ".join(_element_clean_text(element).split())
 
 
 def extract_kicker(html: str) -> tuple[str | None, str]:
