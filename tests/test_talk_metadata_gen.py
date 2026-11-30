@@ -480,7 +480,7 @@ def test_release_drops_only_this_runs_claims_on_talks_without_raw(work):
     tm.cmd_claim(work, "r-1", [1234, 5678])
     put_raw(work, good_raw())  # 1234 has an answer waiting for validate
     out = tm.cmd_release(work, "r-2", [1234, 5678])
-    assert out == {"released": [], "kept": {1234: "held by r-1", 5678: "held by r-1"}}
+    assert out == {"released": [], "kept": {1234: "held by r-1", 5678: "held by r-1"}, "parked": []}
     out = tm.cmd_release(work, "r-1", [1234, 5678, 999])
     assert out["released"] == [5678] and out["kept"] == {1234: "raw waiting for validate"}
     assert work.claim(1234).exists() and not work.claim(5678).exists()
@@ -582,18 +582,25 @@ def test_kicker_kinds_and_citations():
     assert tm.found_in("Prayer brings peace to the weary soul.”Isaiah 7:15", tm.norm(PARAS[2]))["how"] == "exact"
     assert tm.found_in("Prayer brings peace to the weary soul (Isaiah 7:15).", tm.norm(PARAS[2]))["how"] == "exact"
     assert tm.found_in("Prayer brings peace (see 3 Nephi 27:21; Mosiah 26:22) to the weary soul.", tm.norm(PARAS[2]))["how"] == "exact"
+    # A bare chapter:verse after the first ref (8738's "(see 3 Nephi 27:21; Mosiah 26:22; 27:13)").
+    assert tm.found_in("Prayer brings peace (see 3 Nephi 27:21; Mosiah 26:22; 27:13) to the weary soul.", tm.norm(PARAS[2]))["how"] == "exact"
 
 
 def test_nonsermon_kinds():
     def kind(**over):
         inp = make_input(**over)
         return tm.nonsermon_kind(inp, tm.measure_labels(inp))
-    vote = [{"p": 1, "text": "It is proposed that we sustain John Doe as President. Those in favor may manifest it by the uplifted hand."}]
-    assert kind(paragraphs=vote) == "sustaining"
+    vote = [{"p": 1, "text": "It is proposed that John Doe be sustained as President. All in favor, please manifest it. "
+                             "Those opposed, if any, may manifest it."}]
+    assert kind(paragraphs=vote) == "sustaining"  # 3130's "All in favor, please manifest it": the comma is allowed
+    one = [{"p": 1, "text": "Those in favor may manifest it by the uplifted hand. " + "Then we taught the gospel. " * 400}]
+    assert kind(paragraphs=one) is None  # one embedded vote in a sermon (7025), at any length
     assert kind(title="Hosanna Shout") == "sustaining"
     assert kind(title="Report from the Correlation Committee") == "report"
     assert kind(official={"preview": "(Read by President Thomas S. Monson)", "kicker": None, "topics": []}) == "read_for_speaker"
     assert kind(title="Closing Remarks") == "brief_remarks"
+    for title in ("Remarks", "Invocation", "Till We Meet Again"):  # 24/3385, 525, 7995
+        assert kind(title=title) == "brief_remarks"
     long = [{"p": i, "text": "word " * 100} for i in range(1, 12)]
     assert kind(title="Closing Address", paragraphs=long) is None  # 1,100 words: a sermon
     assert kind() is None
@@ -650,7 +657,7 @@ def test_score_labels_lists_every_disagreement_including_earlier_attempts(work, 
         "official_preview": "Brothers and sisters…", "input_sha256": work.input_sha(1234), "date": "1961-09-30"}}}
     path = tmp_path / "labels.json"
     path.write_text(json.dumps(labels))
-    out = tm.cmd_score_labels(work, path)
+    out = tm.cmd_score_labels(work, labels_path=path)
     assert out["tally"]["preview"]["final"] == {"agree": 0, "disagree": 1}
     assert out["tally"]["preview"]["all_attempts"] == {"agree": 0, "disagree": 2}
     assert [(d["attempt"], d["haiku"], d["measured"]) for d in out["disagreements"]] == \
@@ -659,7 +666,7 @@ def test_score_labels_lists_every_disagreement_including_earlier_attempts(work, 
     assert [d["same_generate"] for d in out["disagreements"]] == [True, True]  # both generate a preview
     assert out["input_changed_since_measured"] == []
     tm.write_atomic(work.input(1234), tm.dump(make_input(title="Changed")))
-    assert tm.cmd_score_labels(work, path)["disagreements"] == []  # the final record is stale now: not compared
+    assert tm.cmd_score_labels(work, labels_path=path)["disagreements"] == []  # the final record is stale now: not compared
 
 
 def test_testwork_makes_a_folder_whose_fake_answers_validate(work, tmp_path):
@@ -690,9 +697,12 @@ REAL_LABELS = {
     3650: ("editorial_note", "editorial_note"),  # "(Read by his personal secretary, D. Arthur Haycock)"
     5461: ("editorial_note", None),  # "Dallin H. Oaks delivers a message titled "Tithing.""
     6236: ("editorial_note", "editorial_note"),  # both "From a satellite broadcast given at the Salt Lake Tabernacle 21 February 1999"
-    8051: ("summary", "quote"),  # kicker "…choose the good”Isaiah 7:15": the glued citation is ignored
+    8051: ("summary", "quote"),  # kicker "…choose the good” (Isaiah 7:15).": the citation is ignored
+    8738: ("summary", "quote"),  # kicker "…His Church (see 3 Nephi 27:21; Mosiah 26:22; 27:13). The combination…"
     8270: ("summary", "quote"),  # kicker not found: a paraphrase in the speaker's voice (2017)
     8844: ("summary", "quote"),
+    3130: ("opening_lines", None),  # 1978 sustaining, "All in favor, please manifest it"
+    7025: ("pull_quote", "quote"),  # one embedded vote: not a sustaining
 }
 
 
@@ -704,8 +714,69 @@ def test_measured_labels_on_real_talks():
         lab = got[tid]["labels"]
         assert (lab["preview_kind"], lab["kicker_kind"]) == (pk, kk), (tid, lab)
     assert got[8051]["labels"]["kicker_basis"] == "exact in talk"
+    # 8738's kicker is a paraphrase ("This is the Savior's gospel, and this is His Church"): with the citation
+    # dropped it's still not in the talk, so it's a quote in the speaker's voice, not an editorial note.
+    assert "paraphrase" in got[8738]["labels"]["kicker_basis"]
+    assert got[3130]["nonsermon"] == "sustaining" and got[7025]["nonsermon"] is None
     assert got[3650]["nonsermon"] == "read_for_speaker" and got[3650]["group"] == "nonsermon"
     assert got[5461]["group"] == "1990s"  # "delivers a message titled" stays in its year group
     assert got[2459]["group"] == "opening_lines" and got[8844]["group"] == "2010plus"
     # The label's input hash is the hash of exactly what prepare would write.
     assert got[2459]["input_sha256"] == tm.sha256_bytes(tm.dump(got[2459]["inp"]))
+
+
+def test_outright_agent_failures_park_a_talk(work):
+    tm.cmd_claim(work, "r-1", [1234])
+    out = tm.cmd_release(work, "r-1", [1234], count_failure=[1234], reason="it was not done after 15 minutes")
+    assert out == {"released": [1234], "kept": {}, "parked": []}
+    assert work.status(1234) == "pending" and tm.cmd_next(work) == [1234]
+    out = tm.cmd_release(work, "r-2", [], count_failure=[1234], reason="it was not done after 15 minutes")
+    assert out["parked"] == [1234] and work.status(1234) == "parked"
+    assert tm.cmd_next(work) == [] and tm.cmd_claim(work, "r-3", [1234])["skipped"] == {1234: "parked"}
+    rep = tm.cmd_report(work)
+    assert rep["counts"]["parked"] == 1 and len(rep["parked"][1234]) == 2
+    # A changed input starts the count again; removing the file un-parks the talk too.
+    tm.write_atomic(work.input(1234), tm.dump(make_input(title="Changed")))
+    assert work.status(1234) == "pending"
+
+
+def test_a_failed_once_talk_can_be_parked_but_an_exhausted_one_stays_exhausted(work):
+    put_raw(work, make_result(search_terms=["faith"]))
+    tm.cmd_validate(work, [1234])
+    tm.cmd_release(work, "r", [], count_failure=[1234, 1234])
+    assert work.status(1234) == "parked"
+
+
+def test_report_raw_waiting_respects_ids(work):
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    put_raw(work, good_raw())
+    assert tm.cmd_report(work)["counts"]["raw_waiting"] == 1
+    assert tm.cmd_report(work, ids=[5678])["counts"]["raw_waiting"] == 0
+
+
+def test_measured_files_must_stay_outside_the_work_folder(work, tmp_path):
+    with pytest.raises(SystemExit):
+        tm.outside_work(work, work.root / "measured" / "labels.json")
+    with pytest.raises(SystemExit):
+        tm.cmd_sample(work, measured=work.root)
+    assert tm.outside_work(work, tmp_path / "measured" / "labels.json")
+    assert work.root.resolve() not in tm.DEFAULT_MEASURED.resolve().parents
+    assert tm.DEFAULT_MEASURED.resolve() != tm.DEFAULT_WORK.resolve()
+
+
+def test_force_keeps_the_nonsermon_spread_and_never_undoes_an_earlier_force():
+    import random
+    talks = _pool()
+    chosen = {"nonsermon": sorted(t for t, v in talks.items() if v["group"] == "nonsermon")[:10]}
+    pick = next(t for t, v in talks.items() if v["subkind"] == "report" and t not in chosen["nonsermon"])
+    f = tm._force(chosen, talks, pick, random.Random(1), "test", [])
+    assert talks[f["replaced"]]["subkind"] == "report"
+    subs = sorted(talks[t]["subkind"] for t in chosen["nonsermon"])
+    assert all(subs.count(k) == 2 for k in tm.NONSERMON_SUBKINDS)
+    # Every other talk is protected: the one left to replace is chosen.
+    others = [t for t in chosen["nonsermon"] if t != pick]
+    pick2 = next(t for t, v in talks.items() if v["subkind"] == "sustaining" and t not in chosen["nonsermon"])
+    for _ in range(20):
+        c = {"nonsermon": list(chosen["nonsermon"])}
+        g = tm._force(c, talks, pick2, random.Random(_), "test", [f] + [{"talk_id": t} for t in others[1:]])
+        assert g["replaced"] == others[0] and pick in c["nonsermon"]

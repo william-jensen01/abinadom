@@ -15,8 +15,9 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 empty --ids means none, not all
   claim --run R <ids>           write claims/<id> for talks this run may start;
                                 gives each one's attempt (2 after one failure)
-  release --run R <ids>         drop this run's claims on talks with no raw/
-                                (their agent failed outright)
+  release --run R <ids> [--count-failure ids --reason R]
+                                drop this run's claims on talks with no raw/;
+                                count outright agent failures (parked at 2)
   validate <ids>                move raw/<id>.json to final/ (with provenance)
                                 or failed/ (with the reasons); prints a JSON list
   report [--ids ...]            progress counts, failures by reason, agent
@@ -24,9 +25,13 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 provider logs)
   hash [--skip-written <ids>]   one sha256 over every file in the work folder
   labels                        measure the official preview/kicker kinds of
-                                every GC talk (§1) into measured/labels.json
-  sample [--seed N]             draw the §6 pilot sample into sample/pilot50.json
-  score-labels                  compare Haiku's labels with measured/labels.json
+                                every GC talk (§1) into <measured>/labels.json
+  sample [--seed N]             draw the §6 pilot sample into
+                                <measured>/sample/pilot50.json
+  score-labels                  compare Haiku's labels with <measured>/labels.json
+
+--measured (default /srv/projects/talk-metadata-measured) must be outside the
+work folder: the agents run in the work folder with full access.
   testwork --out DIR            a throwaway work folder for the fake-agent
                                 workflow tests (talk-meta-test)
   version                       the api the workflow checks before it starts
@@ -64,6 +69,10 @@ MODEL = "claude-haiku-5-5"
 EFFORT = "high"
 CLAIM_STALE_SECONDS = 30 * 60  # twice the 15-minute agent timeout (§7)
 MAX_ATTEMPTS = 2  # one try plus one retry with the errors in the brief (§3)
+# Outright agent failures (timeout, session error; not usage limits) before a talk
+# is parked: `next` and `claim` leave it out until agent_failures/<id>.json is removed.
+MAX_AGENT_FAILURES = 2
+DEFAULT_MEASURED = Path("/srv/projects/talk-metadata-measured")  # labels and sample: outside the agents' folder
 
 ALWAYS = ["content_type", "likely_questions", "stories", "search_terms"]
 OFFICIAL = ["preview", "kicker", "topics"]
@@ -295,6 +304,17 @@ class Work:
     def claim(self, tid: int) -> Path:
         return self.root / "claims" / str(tid)
 
+    def agent_failures(self, tid: int) -> Path:
+        return self.root / "agent_failures" / f"{tid}.json"
+
+    def agent_failure_count(self, tid: int) -> int:
+        """Outright agent failures counted against the talk's current input."""
+        p = self.agent_failures(tid)
+        if not p.exists():
+            return 0
+        rec = read_json(p)
+        return int(rec.get("count", 0)) if rec.get("input_sha256") == self.input_sha(tid) else 0
+
     @property
     def manifest(self) -> Path:
         return self.root / "manifest.json"
@@ -315,14 +335,20 @@ class Work:
         )
 
     def status(self, tid: int) -> str:
-        """final | exhausted (failed after its retry) | failed | pending (§3 skip rule)."""
+        """final | exhausted (failed after its retry) | parked (its agent failed
+        outright MAX_AGENT_FAILURES times) | failed | pending (§3 skip rule)."""
         if self.final(tid).exists() and self.is_current(read_json(self.final(tid)), tid):
             return "final"
+        st = "pending"
         if self.failed(tid).exists():
             rec = read_json(self.failed(tid))
             if self.is_current(rec, tid):
-                return "exhausted" if rec.get("attempt", 1) >= MAX_ATTEMPTS else "failed"
-        return "pending"
+                if rec.get("attempt", 1) >= MAX_ATTEMPTS:
+                    return "exhausted"
+                st = "failed"
+        if self.agent_failure_count(tid) >= MAX_AGENT_FAILURES:
+            return "parked"
+        return st
 
 
 # ---------------------------------------------------------------------------
@@ -779,14 +805,15 @@ def cmd_validate(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 # Raise when the rules below change; labels.json records it.
-LABEL_HEURISTIC_VERSION = 1
+LABEL_HEURISTIC_VERSION = 2
 
 # A scripture citation in parentheses, or glued on at the end ("good”Isaiah 7:15",
 # "(see 3 Nephi 27:21)"). Talk paragraphs carry these as footnotes, so they're
 # ignored when matching official text against the talk. Matching only: nothing
 # is ever stripped from stored data or inputs.
 _REF = r"(?:see\s*)?(?:[1-4]\s*)?[A-Z][A-Za-z&.]*(?:\s+(?:of\s+)?[A-Z][A-Za-z&.]*)*\s*\d+:\d+(?:[-–,]\s*\d+)*"
-CITATION = re.compile(rf"\(\s*{_REF}(?:\s*;\s*{_REF})*\s*\.?\)|(?<=\S){_REF}\s*\.?$|\(\s*\.?\s*\)|\[\s*\]")
+# Any parenthetical holding a chapter:verse counts, so "(see 3 Nephi 27:21; Mosiah 26:22; 27:13)" (8738) goes whole.
+CITATION = re.compile(rf"\([^()]{{0,200}}?\d+:\d+[^()]{{0,200}}?\)|(?<=\S){_REF}\s*\.?$|\(\s*\.?\s*\)|\[\s*\]")
 
 
 def strip_citations(s: str) -> str:
@@ -919,16 +946,22 @@ LONGEST_N = 10  # "the longest talks": the 10 longest GC talks by words
 # Non-sermons (§4.1 content types other than sermon), detected from the input.
 # Proven against all 5,911 GC talks: `sample` writes everything it finds to
 # sample/nonsermons.json.
+# Vote wording; a talk with 2 or more of these presents names for a vote (one
+# alone is a sermon that mentions or embeds a vote: 7025, 3125).
 SUSTAIN_VOTE = re.compile(
-    r"(signify|manifest it) by the uplifted hand|signify by raising your right hand"
-    r"|it is proposed that .{0,120}?be sustained|all in favor (please|may) (manifest|signify)", re.I)
+    r"(?:signify|manifest(?: it)?)(?: your [a-z]+)? by (?:the )?uplifted hand|by raising (?:your|the) right hand"
+    r"|it is proposed that .{0,160}?be sustained|(?:all|those) (?:who are )?in favor,? (?:please |may |will )?"
+    r"(?:manifest|signify|indicate|show)|any (?:who (?:may )?be )?opposed,? (?:may|by the same sign|please)"
+    r"|those opposed,? (?:if any,? )?(?:may|by the same sign|please)|we propose that .{0,120}?(?:be sustained|sustain)", re.I)
+SUSTAIN_MIN_VOTES = 2
 PROCEDURE_TITLE = re.compile(r"^(solemn assembly|hosanna shout)$", re.I)
 REPORT_TITLE = re.compile(r"^(a )?report (from|of|on)\b|: a report$|auditing|statistical report", re.I)
 REPORT_TEXT = re.compile(r"auditing department|audit(ing)? committee|church auditing|following statistical report", re.I)
 READ_FOR_TEXT = re.compile(r"\b(his|her|this) (message|address|remarks) (was|were|is|will be) read by\b", re.I)
 REMARKS_TITLE = re.compile(
     r"^(welcome( to conference| message)?|(opening|closing|concluding|introductory) (remarks|message|address)"
-    r"|introduction|(a word of )?benediction|until (we meet again|again we meet)|a word at closing)$", re.I)
+    r"|introduction|(a word of )?benediction|invocation|remarks|(until|till) (we meet again|again we meet)"
+    r"|a word at closing)$", re.I)
 BRIEF_MAX_WORDS = 1000
 
 
@@ -943,7 +976,7 @@ def nonsermon_kind(inp: Dict[str, Any], labels: Dict[str, Any]) -> Optional[str]
     first2 = " ".join(p["text"] for p in inp["paragraphs"][:2])
     n = talk_words(inp)
     official = " ".join(x for x in (inp["official"].get("preview"), inp["official"].get("kicker")) if x)
-    if PROCEDURE_TITLE.match(title) or (SUSTAIN_VOTE.search(text) and n < 1500):
+    if PROCEDURE_TITLE.match(title) or len(SUSTAIN_VOTE.findall(text)) >= SUSTAIN_MIN_VOTES:
         return "sustaining"
     if REPORT_TITLE.search(title) or REPORT_TEXT.search(first2):
         return "report"
@@ -1021,7 +1054,7 @@ def draw_sample(talks: Dict[int, Dict[str, Any]], seed: int = SAMPLE_SEED, per_g
                     picked.append(sub[k].pop())
         chosen[g] = sorted(picked)
 
-    forced = []
+    forced: List[Dict[str, Any]] = []
     everyone = [t for ts in chosen.values() for t in ts]
     # At least one of the longest talks (§2 max 6,859 words; the §6 100k-token gate).
     by_len = sorted((t for t in talks if t not in excluded), key=lambda t: (-talks[t]["words"], t))
@@ -1029,19 +1062,28 @@ def draw_sample(talks: Dict[int, Dict[str, Any]], seed: int = SAMPLE_SEED, per_g
     if not set(longest) & set(everyone):
         pick = next(t for t in by_len if talks[t]["group"])  # the longest talk that is in a group
         forced.append(_force(chosen, talks, pick, rng, "one of the longest talks" if pick in longest
-                             else f"the longest talk in any group ({talks[pick]['words']} words)"))
+                             else f"the longest talk in any group ({talks[pick]['words']} words)", forced))
         everyone = [t for ts in chosen.values() for t in ts]
     # At least one official preview or kicker that is an editorial note.
     if not any(talks[t]["editorial"] for t in everyone):
         pick = rng.choice(sorted(t for t in talks if talks[t]["editorial"] and talks[t]["group"] and t not in excluded))
-        forced.append(_force(chosen, talks, pick, rng, "an editorial-note preview or kicker"))
+        forced.append(_force(chosen, talks, pick, rng, "an editorial-note preview or kicker", forced))
     return {"chosen": chosen, "forced": forced, "longest": longest,
             "pool_sizes": {g: len(p) for g, p in pools.items()}}
 
 
-def _force(chosen: Dict[str, List[int]], talks: Dict[int, Dict[str, Any]], pick: int, rng, why: str) -> Dict[str, Any]:
+def _force(chosen: Dict[str, List[int]], talks: Dict[int, Dict[str, Any]], pick: int, rng, why: str,
+           already: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Put pick in its group in place of a drawn talk. Never swaps out a talk
+    forced in earlier; in the non-sermon group it replaces a talk of the same
+    sub-kind when there is one, so the round-robin's spread stays as it was."""
     g = talks[pick]["group"]
-    out = rng.choice(chosen[g])
+    keep = {f["talk_id"] for f in already}
+    cands = [t for t in chosen[g] if t not in keep]
+    if g == "nonsermon":
+        same = [t for t in cands if talks[t]["subkind"] == talks[pick]["subkind"]]
+        cands = same or cands
+    out = rng.choice(cands)
     chosen[g] = sorted([t for t in chosen[g] if t != out] + [pick])
     return {"talk_id": pick, "group": g, "replaced": out, "why": why}
 
@@ -1073,7 +1115,7 @@ def cmd_claim(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
     claimed, skipped, jobs = [], {}, []
     for tid in ids:
         st = work.status(tid) if work.input(tid).exists() else "no input"
-        if st in ("final", "exhausted", "no input"):
+        if st in ("final", "exhausted", "parked", "no input"):
             skipped[tid] = st
             continue
         path = work.claim(tid)
@@ -1092,11 +1134,24 @@ def cmd_claim(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
     return {"claimed": claimed, "skipped": skipped, "jobs": jobs}
 
 
-def cmd_release(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
-    """Drop this run's claims on talks whose agent failed outright (no raw/ file),
-    so the next attempt of the batch, a new run, can take them at once instead of
-    waiting for the claim to go stale. Claims held by other runs are left alone."""
-    released, kept = [], {}
+def cmd_release(work: Work, run: str, ids: List[int], count_failure: Iterable[int] = (),
+                reason: str = "") -> Dict[str, Any]:
+    """Drop this run's claims on talks with no raw/ file (the agent failed
+    outright, or writing raw/ failed), so the next attempt of the batch, a new
+    run, can take them at once instead of waiting for the claim to go stale.
+    Claims held by other runs are left alone. Talks in count_failure get one
+    more outright agent failure recorded; at MAX_AGENT_FAILURES they're parked."""
+    released, kept, parked = [], {}, []
+    for tid in count_failure:
+        if not work.input(tid).exists():
+            continue
+        n = work.agent_failure_count(tid) + 1
+        prev = read_json(work.agent_failures(tid)) if work.agent_failure_count(tid) else {}
+        write_atomic(work.agent_failures(tid), dump({
+            "input_sha256": work.input_sha(tid), "count": n,
+            "failures": (prev.get("failures") or []) + [{"run": run, "at": now_iso(), "reason": reason[:500]}]}))
+        if n >= MAX_AGENT_FAILURES:
+            parked.append(tid)
     for tid in ids:
         path = work.claim(tid)
         if not path.exists():
@@ -1109,7 +1164,7 @@ def cmd_release(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
         else:
             _remove(path)
             released.append(tid)
-    return {"released": released, "kept": kept}
+    return {"released": released, "kept": kept, "parked": parked}
 
 
 def reason_key(reason: str) -> str:
@@ -1199,7 +1254,7 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
         st = work.status(tid)
         counts[st] = counts.get(st, 0) + 1
     raw_dir = work.root / "raw"
-    counts["raw_waiting"] = len(list(raw_dir.glob("*[0-9].json"))) if raw_dir.is_dir() else 0
+    counts["raw_waiting"] = sum(work.raw(t).exists() for t in pool)
     counts["inputs"] = len(pool)
 
     by_reason: Dict[str, Dict[str, Any]] = {}
@@ -1248,6 +1303,7 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
     biggest = max(sessions, key=lambda s: s["largest_request_tokens"], default=None)
     return {
         "counts": counts,
+        "parked": {t: read_json(work.agent_failures(t)).get("failures") for t in pool if work.status(t) == "parked"},
         "first_try": {"answers": len(first_try), "passed": sum(a["status"] == "final" for a in first_try)},
         "failures_by_reason": dict(sorted(by_reason.items(), key=lambda kv: -kv[1]["count"])),
         "agent_failures": dict(sorted(agent_failures.items(), key=lambda kv: -kv[1]["count"])),
@@ -1291,7 +1347,7 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
 
 # Raised when the workflow needs a command or output this script didn't have
 # before; the workflow refuses to start against an older script.
-SCRIPT_API = 2
+SCRIPT_API = 3
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -1345,11 +1401,22 @@ def _db_paths() -> Dict[str, str]:
     return {"core": db.CORE_DB_PATH, "content": db.CONTENT_DB_PATH}
 
 
-def cmd_labels(work: Work, out_path: Optional[Path] = None, ids: Optional[List[int]] = None) -> Dict[str, Any]:
+def outside_work(work: Work, path: Path) -> Path:
+    """Measured labels and the sample stay out of the agents' project folder,
+    where a full-access agent could read them and bias the label check."""
+    p, root = Path(path).resolve(), work.root.resolve()
+    if p == root or root in p.parents:
+        raise SystemExit(f"{path} is inside the work folder {work.root}; measured labels and the sample go outside it "
+                         f"(default {DEFAULT_MEASURED})")
+    return Path(path)
+
+
+def cmd_labels(work: Work, measured: Path = DEFAULT_MEASURED, out_path: Optional[Path] = None,
+               ids: Optional[List[int]] = None) -> Dict[str, Any]:
     """Measure official_preview_kind / official_kicker_kind for every GC talk
-    with an official value and write measured/labels.json (never into inputs/)."""
+    with an official value and write <measured>/labels.json, outside the work folder."""
     from collections import Counter
-    out_path = out_path or work.root / "measured" / "labels.json"
+    out_path = outside_work(work, out_path or Path(measured) / "labels.json")
     labels, ambiguous, errors = {}, [], {}
     kinds = {"preview": Counter(), "kicker": Counter()}
     by_decade: Dict[str, Counter] = {}
@@ -1398,10 +1465,11 @@ def cmd_labels(work: Work, out_path: Optional[Path] = None, ids: Optional[List[i
     return {k: v for k, v in doc.items() if k not in ("labels", "text_source")} | {"path": str(out_path)}
 
 
-def cmd_sample(work: Work, seed: int = SAMPLE_SEED, out_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Draw the §6 pilot sample (10 talks per group) and write sample/pilot50.json,
-    plus sample/nonsermons.json with every talk the non-sermon heuristic found."""
-    out_path = out_path or work.root / "sample" / "pilot50.json"
+def cmd_sample(work: Work, measured: Path = DEFAULT_MEASURED, seed: int = SAMPLE_SEED,
+               out_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Draw the §6 pilot sample (10 talks per group) and write <measured>/sample/pilot50.json,
+    plus nonsermons.json beside it with every talk the non-sermon heuristic found."""
+    out_path = outside_work(work, out_path or Path(measured) / "sample" / "pilot50.json")
     talks, info = {}, {}
     for t in survey():
         if "error" in t:
@@ -1440,11 +1508,12 @@ def cmd_sample(work: Work, seed: int = SAMPLE_SEED, out_path: Optional[Path] = N
             "groups": {g["group"]: g["ids"] for g in doc["groups"]}}
 
 
-def cmd_score_labels(work: Work, labels_path: Optional[Path] = None, ids: Optional[List[int]] = None) -> Dict[str, Any]:
+def cmd_score_labels(work: Work, measured: Path = DEFAULT_MEASURED, labels_path: Optional[Path] = None,
+                     ids: Optional[List[int]] = None) -> Dict[str, Any]:
     """Compare Haiku's official_*_kind labels in final/ and failed/ (every attempt,
     provenance.earlier_attempts included) with the measured labels (§6 label
     check) and list every disagreement for hand reading."""
-    labels_path = labels_path or work.root / "measured" / "labels.json"
+    labels_path = labels_path or Path(measured) / "labels.json"
     doc = read_json(labels_path)
     labels = doc["labels"]
     pool = work.input_ids() if ids is None else ids
@@ -1531,6 +1600,8 @@ def cmd_version() -> Dict[str, Any]:
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--work", type=Path, default=DEFAULT_WORK, help=f"work folder (default {DEFAULT_WORK})")
+    ap.add_argument("--measured", type=Path, default=DEFAULT_MEASURED,
+                    help=f"measured labels and the sample, outside the work folder (default {DEFAULT_MEASURED})")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--ids", type=int, nargs="+", required=True)
@@ -1541,7 +1612,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("ids", type=int, nargs="+")
     p = sub.add_parser("release")
     p.add_argument("--run", required=True)
-    p.add_argument("ids", type=int, nargs="+")
+    p.add_argument("--count-failure", type=int, nargs="*", default=[])
+    p.add_argument("--reason", default="")
+    p.add_argument("ids", type=int, nargs="*")
     p = sub.add_parser("validate")
     p.add_argument("ids", type=int, nargs="+")
     p = sub.add_parser("report")
@@ -1572,17 +1645,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "claim":
         out = cmd_claim(work, a.run, a.ids)
     elif a.cmd == "release":
-        out = cmd_release(work, a.run, a.ids)
+        out = cmd_release(work, a.run, a.ids, a.count_failure, a.reason)
     elif a.cmd == "validate":
         out = cmd_validate(work, a.ids)
     elif a.cmd == "report":
         out = cmd_report(work, a.ids, a.provider_logs)
     elif a.cmd == "labels":
-        out = cmd_labels(work, a.out, a.ids)
+        out = cmd_labels(work, a.measured, a.out, a.ids)
     elif a.cmd == "sample":
-        out = cmd_sample(work, a.seed, a.out)
+        out = cmd_sample(work, a.measured, a.seed, a.out)
     elif a.cmd == "score-labels":
-        out = cmd_score_labels(work, a.labels, a.ids)
+        out = cmd_score_labels(work, a.measured, a.labels, a.ids)
     elif a.cmd == "testwork":
         out = cmd_testwork(work, Work(a.out), a.copies, a.ids)
     elif a.cmd == "version":
