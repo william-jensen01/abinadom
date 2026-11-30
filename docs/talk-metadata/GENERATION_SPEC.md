@@ -496,8 +496,6 @@ Those show up in a small sample, so it's kept small.
 - No request exceeds 100k tokens. Record the largest seen.
 - Usage per talk is recorded as a share of the Pro window, so the full run
   can be paced.
-- Effort: run the first 10 talks at `low` and again at `medium`, and keep
-  `low` unless your review finds it worse.
 
 **Label check:** Haiku's `official_preview_kind` and `official_kicker_kind`
 are compared with the labels measured in §1, on every talk that has an
@@ -598,12 +596,13 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
 ### Each agent call
 
 - **The model is always set explicitly:**
-  `{ instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [{ id: <effort id>, value: "low" }] }`.
+  `{ instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [{ id: "effort", value: "high" }] }`.
   If `model` is left out and the default model is out of usage, the source
   shows a new thread switching to the project's fallback model.
-  - The effort option's id isn't settled. The guide's example says
-    `reasoningEffort`; T3's model list for Haiku says `effort`. The smoke test
-    settles it.
+  - Effort is `high` (William, 2026-11-30). The option id is `effort`: T3's
+    model list for `claude-haiku-5-5` (`orchestrator_capabilities`) offers
+    `effort` with low…max; the guide's `reasoningEffort` example is for
+    another provider. The smoke test confirms the thread ran at `high`.
 - **`project`:** the separate work folder, registered as its own T3 project,
   not `lds-sci-mcp`. Running in this project would load its CLAUDE.md and the
   memory index into every one of the 5,911 sessions, and put full-access agents
@@ -662,7 +661,7 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
 
 1. What an agent does when usage runs out: wait until its timeout, or fail at
    once.
-2. The effort option id.
+2. That the thread really ran at effort `high`.
 3. Whether the model that actually ran can be seen, and the largest request
    in tokens.
 4. Time and Pro usage per talk, which sets group size and pacing.
@@ -690,7 +689,6 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
 5. **Full run.**
 
 **Still to decide or confirm:**
-- Effort level.
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.
 
 ---
