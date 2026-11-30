@@ -383,6 +383,20 @@ this run.
     (`db/one-off-migration/talk_previews.json`).
 - **Check:** word count is in range, the first two words match the speaker's
   title and surname, no line break, and the paragraph numbers exist.
+  - `prepare` puts the title in the input as `speaker_title`, from the
+    speaker's role at the time: President for the First Presidency, the
+    President and Acting President of the Twelve, and (from April 2022) an
+    auxiliary's general president; Bishop for the Presiding Bishopric;
+    Sister/Brother for auxiliary presidencies; Elder for the Twelve, Seventy
+    and Assistants. A role that doesn't decide it (no role, a local calling)
+    gives `null`, and then any of the five titles passes.
+  - `speaker_surname` drops a generational suffix ("Pingree, Jr."), and a
+    compound surname may be shortened to its trailing words ("de Paula
+    Parrella" → "Parrella"), as the Church's own previews do.
+  - Proven on the 2014+ official summaries in `<Title> <Surname>` form: 752
+    of 761 pass. The 9 that fail are Church typos or data errors ("Elder
+    Bowens", "Bishop Causée", 8880 credited to the wrong speaker) and two
+    one-off titles (President Pace 2019, Elder Nelson 2017).
 
 ### 4.5 `likely_questions` (every talk)
 
@@ -435,7 +449,15 @@ this run.
   - speaker names
   - dates
 - **Check:** count is in range, all lowercase, no duplicates, no term over
-  5 words, and no term on the generic stop list.
+  5 words, no term on the generic stop list, no term naming the speaker, and
+  no year (1800–2099).
+  - Naming the speaker: the term holds the surname together with a given name
+    or a title, or the surname alone when the talk never uses it as an
+    ordinary lowercase word. 67 of the 473 GC surnames are ordinary words
+    (Child, Strong, Golden), so a bare surname alone isn't enough for those.
+  - Added after the smoke test: talk 1158 returned "henry d. moyle" and
+    "semi-annual conference 1961", which the first check list let through
+    ([SMOKE_TEST.md](SMOKE_TEST.md)).
 
 ---
 
@@ -450,6 +472,7 @@ checks it, and in `validate`, which checks everything else.
   "official_preview_kind": "summary | pull_quote | opening_lines | editorial_note | missing",
   "official_kicker_kind": "quote | editorial_note | missing",
   "content_type": "sermon",
+  "content_type_reason": null,
   "read_for_speaker": false,
   "text_problems": [],
   "kicker": null, "kicker_source": null, "kicker_paragraphs": [],
@@ -465,6 +488,8 @@ checks it, and in `validate`, which checks everything else.
 - **Must be absent:** a field that isn't in `generate` and isn't called for by
   the agent's own label.
 - **Must appear in `skipped`:** a field the agent can't do.
+- **`content_type_reason`** is the one-line reason §4.1 asks for with
+  `other`; it may be left out otherwise.
 - **Checked by `validate`:** the two `official_*_kind` values agree with what
   the input says. A field the input marks missing must be labelled `missing`,
   and a field that is present must not be.
