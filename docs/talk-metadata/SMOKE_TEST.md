@@ -166,29 +166,67 @@ Nothing invented, no wrong labels, no non-sermons misread. All three
 
 ## Before the 50-talk pilot
 
-- **Paths.** `~/.t3/workflows/talk-meta.ts` runs `PYTHON` and `SCRIPT` from
-  the `talk-metadata/build` worktree and its venv. After merge, point them at
-  `/srv/projects/lds-sci-mcp/scripts/talk_metadata.py` and that checkout's
-  venv python, raise both workflow versions, and update the repo copy in
-  `workflow/talk-meta.ts`.
-- **Sample and measured labels.** `prepare --ids` takes a list, but nothing
-  draws the §6 sample (10 random talks per group), and the measured labels
-  that Haiku's labels are scored against aren't stored yet. Add a `sample`
-  command that writes the 50 ids and the measured preview and kicker kinds
-  next to the inputs, not into them.
-- **The 100k gate.** About 49k of every request is fixed overhead, and the
-  largest request so far is 77k for a 2,771-word talk. Include the longest
-  talks in the pilot on purpose, or cut the overhead (the agents load the
-  user-level skills, plugins and MCP tools).
-- **Untested paths:** usage running out (§7 unknown 1, and with it
-  `usage_blocked` and the 30-minute wait), `quality_stop` and its question,
-  and stale claims. These only show up at pilot scale or by forcing them.
-- **Pro usage per talk:** measure it in a window with nothing else running.
-- **Kicker text:** the open fix for glued kicker text changes the stored
-  official kickers that the 2010+ group is labelled against. Land it first, or
-  expect those disagreements.
-- `next` and `report` are minimal. They're enough for the pilot, but
-  `report` doesn't break failures down by reason yet.
+Status on 2026-11-30, after the pilot-prep branch. No Haiku talk was run for
+any of it.
+
+- **Paths: done.** `talk-meta.ts` now runs `SCRIPT` from the stable worktree
+  `/srv/projects/lds-sci-mcp-talk-metadata` (`talk-metadata/build`) and
+  `PYTHON` from the main checkout's venv, which has everything the script
+  imports. Both workflow versions are 2. The parent first checks
+  `talk_metadata.py version` and stops if the script is older than the
+  workflow (`api` < 2), so pull that worktree after a merge. The repo copy in
+  `workflow/talk-meta.ts` is the live file.
+- **Sample and measured labels: done.** `sample` drew the 50 (seed
+  `20261130`) into `sample/pilot50.json`, and `prepare --ids` wrote their
+  inputs. `labels` wrote `measured/labels.json` for the 4,086 talks with an
+  official preview or kicker, and `score-labels` compares Haiku's labels with
+  it. Groups, the non-sermon heuristic, the validation against the spec's
+  counts, and the ambiguous cases are in GENERATION_SPEC.md §6.
+- **The 100k gate:** the sample includes 1267, the longest GC talk (6,859
+  words). It was forced in because the draw missed all 10 of the longest.
+  The ~49k overhead per request isn't cut. The pilot records the largest
+  request (`report` → `usage.largest_request_tokens`).
+- **Untested paths: tested with a fake agent** (below). Usage running out on
+  a real agent (§7 unknown 1) is still only seen at pilot scale. The fake
+  shows what the workflow does with it, not how a real agent fails.
+- **Pro usage per talk:** still to measure in the pilot, in a window with
+  nothing else running. `report` now reads each session's time, request
+  sizes and the five-hour utilization from T3's provider logs.
+- **Kicker text:** still open. The stored kickers have the pre-#29 glued
+  text, and #32's footnote fix is pending; both change the db only when the
+  build reruns. The measured labels read the same text as the inputs, and
+  each label stores its input's hash, so a rebuild shows up as "input changed
+  since measured" in `score-labels` until `labels` and `prepare` are rerun.
+  Matching ignores glued or printed citations, so no label changes today.
+- **`next` and `report`: done.** `next --ids` with an empty list now means no
+  talks (it meant every input). `report` breaks failures down by reason
+  (specifics taken out, so like failures count together), lists agent
+  failures from `runs/*.json`, and gives time and usage.
+
+### Plumbing tests in T3 (fake agent, no usage)
+
+`talk-meta-test` runs the real parent and child bodies with a fake agent.
+Each run had its own throwaway work folder from `talk_metadata.py testwork`
+(copies of the three smoke-test talks under new ids, with their recorded
+answers). It was loaded from a dev copy of the file while testing, then from
+the installed `talk-meta.ts`.
+
+| Key | Set-up | Result |
+|---|---|---|
+| `pilotprep-claims-1` | 6 talks. 901158 has a fresh claim from another run, 902459 a 31-minute-old one, and 911158's agent fails outright. | As intended. 901158 skipped ("claimed by other-run"), its claim left alone. 902459 taken and final. 911158 pending, its claim released. 4 final. `report` lists the agent failure. |
+| `pilotprep-usage-1` | 6 talks, `usage_wait` "1 minute". Every agent fails while the batch attempt is below 2. | Attempt 1 returned `usage_blocked` after its first group. The parent slept 70 s (the engine checks every ~15 s), then attempt 2 started at once (the claims had been released) and finished all 6. |
+| `pilotprep-qstop-1` | 15 talks; 4 of the first 10 answer badly on both tries | Each bad talk failed twice (the retry ran). After 10 validated, 4 failed (40%), so `quality_stop`. The parent asked "4 of 10 talks failed their checks. Continue?" Answered **stop**: the run ended "quality stop at batch 0", 6 final, 4 exhausted, 5 never started. |
+| `pilotprep-qcont-1` | The same, answered **continue** | Batch attempt 2 skipped the 6 final and 4 exhausted talks and did the other 5. 11 final, 4 failed. No second question. |
+| `pilotprep-empty-1` | `ids: []` | No batch, `{done: 0}`. |
+| `pilotprep-final-1` | `ids` of two talks already in `final/` | No batch, `{done: 0}`. |
+| `pilotprep-live-final-1` | The same, from the installed `talk-meta.ts` | No batch, `{done: 0}`. |
+| `pilotprep-prod-guard-1` | Production `talk-meta` v2, `ids` 1158, 2459, 8844, before this branch reached the stable worktree | Stopped at `pick`: the worktree's script has no `version` command, so the run returned an error and started nothing. After the pull, the same start with a fresh key should give `{done: 0}` (all three are in `final/`). |
+
+Python tests cover the same logic: claim jobs and stale/fresh claims at the
+30-minute edge, `release`, an empty `next`, `report`'s reasons, agent
+failures and provider-log usage, the labels, the non-sermon kinds, the
+sample draw (reproducible, disjoint, forced talks recorded), `score-labels`
+with earlier attempts, and `testwork`.
 
 ## The outputs
 
