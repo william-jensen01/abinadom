@@ -21,13 +21,21 @@ const WORK = "/srv/projects/talk-metadata-work";
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
-const SCRIPT_API = 2; // talk_metadata.py `version` api: claim jobs, release, next with an empty list
+const SCRIPT_API = 3; // talk_metadata.py `version` api: claim jobs, release --count-failure, parked talks
 const T3_BIN = "/home/wbjen/.local/bin/t3";
 const PV = 0; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
 const GROUP = 5;
-const MAX_USAGE_WAITS = 48; // 30 minutes each: a day
+const MAX_USAGE_WAITS = 48; // usage waits in a row (30 minutes each: a day) before the run stops
 const USAGE_WAIT = "30 minutes";
+
+// What a failed agent.try carries as `reason` (T3 0.1.14 server): "the agent's turn was cut short: <detail>",
+// "the agent's turn was stopped: <detail>", "the agent could not be started: <detail>", or "the agent did not
+// return a result…". On a usage limit the Claude provider's detail is "Claude API rate limit reached. Try again
+// later.", "API Error: Request rejected (429) …", or Claude Code's own "…hit your limit…" line; an overloaded
+// API (529) is waited out the same way. A timeout reads "it was not done after 15m".
+const USAGE_RE = /rate.?limit|usage.?limit|hit your (?:\w+ )?limit|limit reached|\b429\b|\b529\b|overloaded|resets? (?:at|in)\b/i;
+const looksLikeUsage = (reason: string | null | undefined) => USAGE_RE.test(reason ?? "");
 
 const HAIKU = { instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [{ id: "effort", value: "high" }] };
 
@@ -171,11 +179,17 @@ const BatchResult = Schema.Struct({
 // Fake agent for the plumbing tests (talk-batch-test only). It answers with fake/<id>.json from the test work
 // folder (a recorded answer that passes every check), or fails the way a real agent would.
 const Fake = Schema.Struct({
-  agent_fail_below_batch_attempt: Schema.optional(Schema.Number), // every agent fails while batch attempt < N: usage ran out
-  agent_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright, every time
+  agent_fail_below_batch_attempt: Schema.optional(Schema.Number), // every agent fails (usage) while batch attempt < N
+  agent_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright (a timeout), every time
   bad_ids: Schema.optional(Schema.Array(Schema.Number)), // these answers fail our checks (search_terms ["faith"])
   bad_attempts: Schema.optional(Schema.Number), // ...on talk attempts up to N (default 2: both tries)
+  retry_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright on talk attempt 2…
+  retry_fail_reason: Schema.optional(Schema.Literals(["usage", "timeout"])), // …with this reason (default timeout)…
+  retry_fail_below_batch_attempt: Schema.optional(Schema.Number), // …while batch attempt < N (default always)
 });
+// The fake's failures read like the real ones (see USAGE_RE).
+const FAKE_USAGE = "the agent's turn was cut short: Claude API rate limit reached. Try again later. (fake agent)";
+const FAKE_TIMEOUT = "the agent's turn was stopped: it was not done after 15m (fake agent)";
 
 const BatchPayload = Schema.Struct({ ids: Schema.Array(Schema.Number), attempt: Schema.Number });
 const TestBatchPayload = Schema.Struct({
@@ -193,6 +207,9 @@ const TestBatchPayload = Schema.Struct({
 const batchBody = (test: boolean) =>
   Effect.fn(function* (payload: any, run: { id: string }) {
     const work: string = test ? payload.work : WORK;
+    if (test && path.resolve(work) === WORK) {
+      return { outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch-test refuses the real work folder ${WORK}`], skipped: {}, talks: [], hashes: [] };
+    }
     const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
     yield* title(`${test ? "talk-batch-test" : "talk-batch"} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`);
 
@@ -238,9 +255,16 @@ const batchBody = (test: boolean) =>
           { returns: TalkResult },
           Effect.gen(function* () {
             if (fake.agent_fail_below_batch_attempt && payload.attempt < fake.agent_fail_below_batch_attempt) {
-              return yield* Effect.fail(new Error("fake agent: usage limit reached"));
+              return yield* Effect.fail(new Error(FAKE_USAGE));
             }
-            if ((fake.agent_fail_ids ?? []).includes(id)) return yield* Effect.fail(new Error("fake agent: session error"));
+            if ((fake.agent_fail_ids ?? []).includes(id)) return yield* Effect.fail(new Error(FAKE_TIMEOUT));
+            if (
+              attempt >= 2 &&
+              (fake.retry_fail_ids ?? []).includes(id) &&
+              payload.attempt < (fake.retry_fail_below_batch_attempt ?? Infinity)
+            ) {
+              return yield* Effect.fail(new Error(fake.retry_fail_reason === "usage" ? FAKE_USAGE : FAKE_TIMEOUT));
+            }
             const good = yield* Effect.tryPromise(() => fs.readFile(`${work}/fake/${id}.json`, "utf8")).pipe(Effect.map(JSON.parse));
             if ((fake.bad_ids ?? []).includes(id) && attempt <= (fake.bad_attempts ?? 2)) return { ...good, search_terms: ["faith"] };
             return good;
@@ -308,16 +332,24 @@ const batchBody = (test: boolean) =>
           talks.push({ ...l, status: v ? v.status : null });
         }
         if (saved.outcome === "failed") reasons.push(`save-${label}: ${saved.reason}`);
-        // An agent that failed outright left its claim behind; drop it so the next attempt (a new run) can start
-        // the talk at once instead of waiting 30 minutes for the claim to go stale.
-        const lost = logs.filter((l) => l.agent === "failed").map((l) => String(l.id));
-        if (lost.length) {
+        // A talk with no raw/ file (its agent failed outright, or writing raw/ failed) left its claim behind; drop
+        // it so the next attempt (a new run) can start the talk at once instead of waiting 30 minutes for the claim
+        // to go stale. An outright failure that isn't a usage limit also counts against the talk: at 2 it's parked,
+        // so one talk that always times out can't hold up the run.
+        const lost = logs.filter((l) => l.ended_at === null);
+        const counted = logs.filter((l) => l.agent === "failed" && !looksLikeUsage(l.reason));
+        if (lost.length || counted.length) {
           const rel = yield* step.try(
             `release-${label}`,
-            { returns: Schema.Struct({ released: Schema.Array(Schema.Number) }) },
-            tm("release", "--run", run.id, ...lost).pipe(Effect.map((r: any) => ({ released: r.released }))),
+            { returns: Schema.Struct({ released: Schema.Array(Schema.Number), parked: Schema.Array(Schema.Number) }) },
+            tm(
+              "release", "--run", run.id, ...lost.map((l) => String(l.id)),
+              "--count-failure", ...counted.map((l) => String(l.id)),
+              "--reason", counted.map((l) => `${l.id}: ${l.reason}`).join(" | ").slice(0, 400),
+            ).pipe(Effect.map((r: any) => ({ released: r.released, parked: r.parked }))),
           );
           if (rel.outcome === "failed") reasons.push(`release-${label}: ${rel.reason}`);
+          else if (rel.value.parked.length) reasons.push(`parked after 2 outright agent failures: ${rel.value.parked.join(", ")}`);
         }
         // The run's log on disk, for `talk_metadata.py report` (agent failures, wall time). Written outside the
         // hash window of any group.
@@ -334,6 +366,27 @@ const batchBody = (test: boolean) =>
     const groups: number[][] = [];
     for (let i = 0; i < payload.ids.length; i += GROUP) groups.push(payload.ids.slice(i, i + GROUP));
 
+    // Usage ran out: a failed agent whose reason looks like a usage or rate limit, or every agent of a round
+    // failed and there were at least 2. One talk that times out on its own (a group of one, e.g. 1267) is not
+    // evidence; it's counted against the talk instead and parked at 2.
+    const usageBlocked = (logs: ReadonlyArray<{ agent: string; reason: string | null }>) =>
+      logs.some((l) => l.agent === "failed" && looksLikeUsage(l.reason)) ||
+      (logs.length >= 2 && logs.every((l) => l.agent === "failed"));
+
+    // Done and failed count only verdicts validated in this run. A verdict marked `already` is a record from
+    // before (the agent wrote nothing this time), so it's in neither count.
+    const count = (verdicts: ReadonlyArray<{ status: string; already?: boolean; talk_id: number; errors: readonly string[] }>) => {
+      for (const v of verdicts) {
+        if (v.already) continue;
+        if (v.status === "final") done++;
+        if (v.status === "failed") {
+          failed++;
+          reasons.push(`${v.talk_id}: ${v.errors.join("; ")}`);
+        }
+        if (v.status === "final" || v.status === "failed") validatedCount++;
+      }
+    };
+
     for (let g = 0; g < groups.length; g++) {
       const claim = yield* step.try(
         `claim-${g}`,
@@ -348,26 +401,36 @@ const batchBody = (test: boolean) =>
       if (claim.value.jobs.length === 0) continue;
 
       const first = yield* runGroup(`${g}`, claim.value.jobs);
-      if (first.logs.every((l) => l.agent === "failed")) {
-        return { outcome: "usage_blocked" as const, done, failed, reasons: [...reasons, ...first.logs.map((l) => `${l.id}: ${l.reason}`)], skipped, talks, hashes };
+      if (usageBlocked(first.logs)) {
+        return { outcome: "usage_blocked" as const, done, failed, reasons: [...reasons, ...first.logs.filter((l) => l.agent === "failed").map((l) => `${l.id}: ${l.reason}`)], skipped, talks, hashes };
       }
 
-      // One retry for a talk that failed our checks, with the errors in the brief (§3).
-      const retry = first.verdicts.filter((v) => v.status === "failed" && v.retry);
-      let finalVerdicts = first.verdicts.filter((v) => !(v.status === "failed" && v.retry));
-      if (retry.length) {
-        const second = yield* runGroup(`${g}-retry`, retry.map((v) => ({ id: v.talk_id, attempt: (v.attempt ?? 1) + 1, errors: v.errors })));
-        finalVerdicts = [...finalVerdicts, ...second.verdicts];
-      }
-      for (const v of finalVerdicts) {
-        if (v.status === "final") done++;
-        if (v.status === "failed") {
-          failed++;
-          reasons.push(`${v.talk_id}: ${v.errors.join("; ")}`);
+      // One retry for a talk that failed our checks in this round, with the errors in the brief (§3). A verdict
+      // marked `already` is an old record (this round's agent wrote nothing), so it isn't retried here: retrying
+      // it would repeat its step name. Validate drops claims, so the retry round claims its talks again.
+      const retryIds = first.verdicts.filter((v) => v.status === "failed" && v.retry && !v.already).map((v) => v.talk_id);
+      let roundVerdicts = first.verdicts.filter((v) => !retryIds.includes(v.talk_id));
+      if (retryIds.length) {
+        const reclaim = yield* step.try(
+          `claim-${g}-retry`,
+          { returns: Claim },
+          tm("claim", "--run", run.id, ...retryIds.map(String)).pipe(Effect.map((c: any) => ({ jobs: c.jobs, skipped: c.skipped, at: new Date().toISOString() }))),
+        );
+        if (reclaim.outcome === "failed") reasons.push(`claim-${g}-retry: ${reclaim.reason}`);
+        else {
+          Object.assign(skipped, reclaim.value.skipped);
+          if (reclaim.value.jobs.length) {
+            const second = yield* runGroup(`${g}-retry`, reclaim.value.jobs);
+            roundVerdicts = [...roundVerdicts, ...second.verdicts];
+            if (usageBlocked(second.logs)) {
+              count(roundVerdicts);
+              return { outcome: "usage_blocked" as const, done, failed, reasons: [...reasons, ...second.logs.filter((l) => l.agent === "failed").map((l) => `${l.id}: ${l.reason}`)], skipped, talks, hashes };
+            }
+          }
         }
-        if (v.status === "final" || v.status === "failed") validatedCount++;
       }
-      // Quality stop (§7): more than 20% of the talks validated in this run failed after their retry, from 10 on.
+      count(roundVerdicts);
+      // Quality stop (§7): more than 20% of the talks validated in this run failed their checks, from 10 on.
       if (validatedCount >= 10 && failed / validatedCount > 0.2) {
         return { outcome: "quality_stop" as const, done, failed, reasons, skipped, talks, hashes };
       }
@@ -375,8 +438,8 @@ const batchBody = (test: boolean) =>
     return { outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 2, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 1, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 3, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 2, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -386,6 +449,7 @@ const parentBody = (test: boolean, child: any) =>
   Effect.fn(function* (payload: any, run: { id: string }) {
     const work: string = test ? payload.work : WORK;
     const script: string = test ? (payload.script ?? SCRIPT) : SCRIPT;
+    if (test && path.resolve(work) === WORK) return { error: `talk-meta-test refuses the real work folder ${WORK}` };
     const tm = tmIn(script, work);
     const usageWait: string = payload.usage_wait ?? USAGE_WAIT;
     yield* title(
@@ -408,9 +472,9 @@ const parentBody = (test: boolean, child: any) =>
     const results: Array<{ batch: number; attempt: number; outcome: string; value?: unknown }> = [];
     let done = 0;
     let failed = 0;
+    let waitsInRow = 0; // usage waits since the last child that wasn't usage_blocked
     for (let n = 0; n < batches.length; n++) {
       let attempt = 1;
-      let usageWaits = 0;
       for (;;) {
         const childPayload = test
           ? { ids: batches[n], attempt, work, script, fake: payload.fake ?? {} }
@@ -426,8 +490,9 @@ const parentBody = (test: boolean, child: any) =>
         done += v.done;
         failed += v.failed;
         results.push({ batch: n, attempt, outcome: v.outcome, value: v });
+        if (v.outcome !== "usage_blocked") waitsInRow = 0;
         if (v.outcome === "usage_blocked") {
-          if (++usageWaits > MAX_USAGE_WAITS) return { done, failed, stopped: `batch ${n}: usage still blocked after ${MAX_USAGE_WAITS} waits`, results };
+          if (++waitsInRow > MAX_USAGE_WAITS) return { done, failed, stopped: `batch ${n}: usage still blocked after ${MAX_USAGE_WAITS} waits in a row`, results };
           yield* sleep(`usage-wait-${n}-a${attempt}`, usageWait);
           attempt++;
           continue; // the same batch again; talks already in final/ are skipped by claim
@@ -462,7 +527,7 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 2, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop" } },
+  { version: 3, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop" } },
   parentBody(false, talkBatch),
 );
 
@@ -471,6 +536,6 @@ workflow(
 //     "usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 workflow(
   "talk-meta-test",
-  { version: 1, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)" } },
+  { version: 2, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)" } },
   parentBody(true, talkBatchTest),
 );
