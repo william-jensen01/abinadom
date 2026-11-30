@@ -1,0 +1,803 @@
+#!/usr/bin/env python3
+"""Talk metadata generation driver (docs/talk-metadata/GENERATION_SPEC.md §3–§5).
+
+Haiku agents, started by the T3 workflow `~/.t3/workflows/talk-meta.ts`, fill in
+talk metadata that is missing. This script is the file side of that loop. It
+never writes a database and never talks to an agent.
+
+Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
+
+  prepare --ids 1158 2459 ...   read the dbs with the pipeline's extractors and
+                                write inputs/<id>.json, the prompt copy and
+                                manifest.json. Run by hand, from the shell. In a
+                                git worktree point SCI_DB_DIR at the real dbs.
+  next                          print the pending talk ids (JSON list)
+  claim --run R <ids>           write claims/<id> for talks this run may start
+  validate <ids>                move raw/<id>.json to final/ (with provenance)
+                                or failed/ (with the reasons); prints a JSON list
+  report                        progress counts (JSON)
+  hash [--skip-written <ids>]   one sha256 over every file in the work folder
+
+Every write goes to a temp file that is then renamed into place, and running
+any command again is harmless.
+"""
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional
+
+REPO = Path(__file__).resolve().parent.parent
+DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
+
+PROMPT_VERSION = 0
+SCHEMA_VERSION = 1
+PROMPT_SRC = REPO / "docs" / "talk-metadata" / f"prompt_v{PROMPT_VERSION}.md"
+PROMPT_NAME = f"prompt_v{PROMPT_VERSION}.md"
+MODEL = "claude-haiku-5-5"
+EFFORT = "high"
+CLAIM_STALE_SECONDS = 30 * 60  # twice the 15-minute agent timeout (§7)
+MAX_ATTEMPTS = 2  # one try plus one retry with the errors in the brief (§3)
+
+ALWAYS = ["content_type", "likely_questions", "stories", "search_terms"]
+OFFICIAL = ["preview", "kicker", "topics"]
+
+PREVIEW_KINDS = ["summary", "pull_quote", "opening_lines", "editorial_note", "missing"]
+KICKER_KINDS = ["quote", "editorial_note", "missing"]
+PREVIEW_GENERATED_FOR = {"missing", "editorial_note", "opening_lines", "pull_quote"}
+KICKER_GENERATED_FOR = {"missing", "editorial_note"}
+CONTENT_TYPES = ["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "other"]
+TEXT_PROBLEMS = ["garbled", "truncated", "multiple_speakers", "mostly_quotation"]
+STORY_KINDS = ["personal", "family", "historical", "scriptural", "analogy", "other"]
+TITLES = ["Elder", "President", "Sister", "Bishop", "Brother"]
+# §4.7 "the generic stop list": the generic terms the spec names.
+GENERIC_TERMS = frozenset(["gospel", "church", "god", "jesus christ", "faith"])
+
+REQUIRED_KEYS = [
+    "talk_id", "official_preview_kind", "official_kicker_kind", "content_type",
+    "read_for_speaker", "text_problems", "likely_questions", "stories",
+    "search_terms", "skipped",
+]
+OPTIONAL_KEYS = [
+    "kicker", "kicker_source", "kicker_paragraphs", "topics", "preview",
+    "preview_paragraphs", "content_type_reason",
+]
+KICKER_GROUP = ["kicker", "kicker_source", "kicker_paragraphs"]
+PREVIEW_GROUP = ["preview", "preview_paragraphs"]
+
+
+# ---------------------------------------------------------------------------
+# Kicker overlap (§4.2). Copied verbatim from
+# docs/talk-metadata/measurements/kicker_test.py (norm) and kicker_overlap.py
+# (STOPWORDS, content, named, score); tests/test_talk_metadata_gen.py fails if
+# the copies drift apart.
+# ---------------------------------------------------------------------------
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s).lower()
+    s = s.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    s = re.sub(r"[^a-z0-9 ]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+STOPWORDS = frozenset(
+    """
+a about above after again against all am an and any are as at be because been
+before being below between both but by can could did do does doing down during
+each few for from further had has have having he her here hers herself him
+himself his how i if in into is it its itself just let me more most my myself
+no nor not now of off on once only or other ought our ours ourselves out over
+own same shall she should so some such than that the their theirs them
+themselves then there these they this those through to too under until up upon
+us very was we were what when where which while who whom whose why will with
+would you your yours yourself yourselves also may might must one ll re ve don
+didn doesn isn aren wasn weren won wouldn couldn shouldn hasn haven hadn can't
+""".split()
+)
+
+
+def content(s: str) -> list[str]:
+    return [w for w in norm(s).split() if len(w) > 1 and w not in STOPWORDS]
+
+
+def named(s: str) -> set:
+    """Content words of capitalized kicker words that do not start a sentence
+    (proper names such as "Jesus Christ", "the Lord", "Atonement")."""
+    out = set()
+    for m in re.finditer(r"[A-Za-z0-9’']+", s):
+        before = s[: m.start()].rstrip(" \"“‘(")
+        if m.group()[0].isupper() and before and before[-1] not in ".!?:":
+            out |= set(content(m.group()))
+    return out
+
+
+def score(k: set, p: set) -> float:
+    return len(k & p) / len(k) if k else 1.0
+
+
+KICKER_OVERLAP_MIN = 0.85
+
+
+def kicker_overlap(kicker: str, source_text: str, talk_text: str) -> float:
+    """|K ∩ (P ∪ (N ∩ T))| / |K| (§4.2), P = the kicker_paragraphs text."""
+    k = set(content(kicker))
+    credit = named(kicker) & set(content(talk_text))
+    return score(k, set(content(source_text)) | credit)
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+
+def loose(s: str) -> str:
+    """Whitespace and quote marks normalized, nothing else (§4.2 / §4.6 substring checks)."""
+    s = s.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def words(s: str) -> int:
+    return len(s.split())
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def dump(obj: Any) -> bytes:
+    return (json.dumps(obj, ensure_ascii=False, indent=1, sort_keys=False) + "\n").encode("utf-8")
+
+
+_UMASK = os.umask(0)
+os.umask(_UMASK)
+
+
+def write_atomic(path: Path, data: bytes) -> bool:
+    """Write via a temp file and rename. Returns False when the file already held exactly data."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_bytes() == data:
+        return False
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o666 & ~_UMASK)  # mkstemp makes 0600; give the file a normal write's mode
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return True
+
+
+def read_json(path: Path) -> Any:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def unescape(s: Optional[str]) -> Optional[str]:
+    """§4.4: some names and official fields arrive HTML-escaped (`G&eacute;rald`, `&quot;`)."""
+    if s is None:
+        return None
+    s = html.unescape(s).strip()
+    return s or None
+
+
+# From April 2022 the Church's previews call an auxiliary's general president
+# "President" (President Bingham, 8586); before that "Sister"/"Brother" (Sister
+# Johnson, 8554, October 2021). Measured on the 2014+ official summaries.
+AUX_PRESIDENT_TITLE_FROM = "2022-04"
+
+
+def speaker_title(role: Optional[str], date: Optional[str] = None) -> Optional[str]:
+    """The title a preview opens with (§4.4), from the speaker's role at the time.
+
+    None when the role doesn't decide it (no role, or a local calling); the
+    agent then picks one of TITLES from the talk itself.
+    """
+    if not role:
+        return None
+    r = role.lower()
+    aux_president = bool(re.search(r"(relief society|young women|primary|young men|sunday school) general president\b", r)
+                         or "general president of the" in r or r == "general primary president")
+    if aux_president and (date or "") >= AUX_PRESIDENT_TITLE_FROM:
+        return "President"
+    if any(x in r for x in ("relief society", "young women", "primary")):
+        return "Sister"
+    if any(x in r for x in ("sunday school", "young men")):
+        return "Brother"
+    if "presiding bishop" in r:  # Presiding Bishop and the Presiding Bishopric
+        return "Bishop"
+    if (
+        "first presidency" in r
+        or "counselor to president" in r
+        or r.startswith(("president of the church", "president of the council of the twelve",
+                         "president of the quorum of the twelve", "acting president of the"))
+    ):
+        return "President"
+    if any(x in r for x in ("twelve", "seventy", "apostle", "patriarch to the church")):
+        return "Elder"
+    return None
+
+
+SURNAME_SUFFIX = re.compile(r",?\s+(jr\.?|sr\.?|ii|iii|iv)$", re.IGNORECASE)
+
+
+def preview_surname(last_names: str) -> str:
+    """LastNames without a generational suffix: "Pingree, Jr." -> "Pingree", "McConkie III" -> "McConkie"."""
+    return SURNAME_SUFFIX.sub("", last_names.strip()).strip()
+
+
+def surname_forms(surname: str) -> List[str]:
+    """The surname as a preview may give it: whole, or its trailing words
+    ("de Paula Parrella" -> also "Paula Parrella", "Parrella")."""
+    parts = surname.split()
+    return [" ".join(parts[i:]) for i in range(len(parts))] or [surname]
+
+
+# ---------------------------------------------------------------------------
+# Work folder layout
+# ---------------------------------------------------------------------------
+
+
+class Work:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def input(self, tid: int) -> Path:
+        return self.root / "inputs" / f"{tid}.json"
+
+    def raw(self, tid: int) -> Path:
+        return self.root / "raw" / f"{tid}.json"
+
+    def raw_meta(self, tid: int) -> Path:
+        return self.root / "raw" / f"{tid}.meta.json"
+
+    def final(self, tid: int) -> Path:
+        return self.root / "final" / f"{tid}.json"
+
+    def failed(self, tid: int) -> Path:
+        return self.root / "failed" / f"{tid}.json"
+
+    def claim(self, tid: int) -> Path:
+        return self.root / "claims" / str(tid)
+
+    @property
+    def manifest(self) -> Path:
+        return self.root / "manifest.json"
+
+    def input_ids(self) -> List[int]:
+        d = self.root / "inputs"
+        return sorted(int(p.stem) for p in d.glob("*.json")) if d.is_dir() else []
+
+    def input_sha(self, tid: int) -> str:
+        return sha256_bytes(self.input(tid).read_bytes())
+
+    def is_current(self, record: Dict[str, Any], tid: int) -> bool:
+        prov = record.get("provenance") or {}
+        return (
+            prov.get("input_sha256") == self.input_sha(tid)
+            and prov.get("prompt_version") == PROMPT_VERSION
+            and prov.get("schema_version") == SCHEMA_VERSION
+        )
+
+    def status(self, tid: int) -> str:
+        """final | exhausted (failed after its retry) | failed | pending (§3 skip rule)."""
+        if self.final(tid).exists() and self.is_current(read_json(self.final(tid)), tid):
+            return "final"
+        if self.failed(tid).exists():
+            rec = read_json(self.failed(tid))
+            if self.is_current(rec, tid):
+                return "exhausted" if rec.get("attempt", 1) >= MAX_ATTEMPTS else "failed"
+        return "pending"
+
+
+# ---------------------------------------------------------------------------
+# prepare
+# ---------------------------------------------------------------------------
+
+
+def build_input(tid: int, row: Dict[str, Any], role: Optional[str], paragraphs: List[str],
+                topic_list: List[str]) -> Dict[str, Any]:
+    preview = unescape(row.get("talk_preview"))
+    kicker = unescape(row.get("kicker"))
+    topics = [unescape(t) for t in (row.get("topics_str") or "").split("|") if t.strip()]
+    official = {"preview": preview, "kicker": kicker, "topics": topics}
+    missing = [f for f in OFFICIAL if not official[f]]
+    given = unescape(row.get("speaker_given_names")) or ""
+    surname = unescape(row.get("speaker_last_names")) or ""
+    out = {
+        "talk_id": tid,
+        "title": unescape(row.get("title")),
+        "speaker_name": " ".join(x for x in (given, surname) if x),
+        "speaker_surname": preview_surname(surname),
+        "speaker_title": speaker_title(role, row.get("session_date") or row.get("talk_date")),
+        "speaker_calling": role,
+        "date": row.get("session_date") or row.get("talk_date"),
+        "session": unescape(row.get("session_description")),
+        "conference": unescape(row.get("conference_description")),
+        "official": official,
+        "official_missing": missing,
+        "generate": ALWAYS + missing,
+        "paragraphs": [{"p": i + 1, "text": t} for i, t in enumerate(paragraphs)],
+    }
+    if "topics" in missing:
+        out["topic_list"] = topic_list
+    return out
+
+
+def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
+    # The dbs are read only here, through the pipeline's own read-only Database
+    # instances and extractors (fetch_talk_by_id, process_talk_paragraphs).
+    sys.path.insert(0, str(REPO))
+    from config.schemas import PARAGRAPH_CONFIG
+    from db import content_db, core_db
+    from extractors.paragraphs import process_talk_paragraphs
+    from extractors.talk_metadata import fetch_talk_by_id
+
+    topic_list = sorted(unescape(r["name"]) for r in core_db.select("SELECT name FROM conference_topic"))
+    prompt = PROMPT_SRC.read_bytes()
+    written, unchanged, errors = [], [], {}
+    for tid in ids:
+        row = fetch_talk_by_id(core_db, tid)  # INNER JOIN conference_talk: GC talks only
+        if row is None:
+            errors[tid] = "not a General Conference talk in core db"
+            continue
+        role_row = (
+            core_db.select_one("SELECT role FROM speaker_role WHERE id = ?", (row["speaker_role_id"],))
+            if row.get("speaker_role_id") is not None else None
+        )
+        tp, warnings = process_talk_paragraphs(content_db, tid, PARAGRAPH_CONFIG)
+        if tp is None or not tp.paragraphs:
+            errors[tid] = "no paragraphs: " + "; ".join(warnings)
+            continue
+        data = build_input(tid, row, unescape(role_row["role"]) if role_row else None,
+                           [p.text for p in tp.paragraphs], topic_list)
+        (written if write_atomic(work.input(tid), dump(data)) else unchanged).append(tid)
+    write_atomic(work.root / PROMPT_NAME, prompt)
+    manifest = {
+        "prompt_version": PROMPT_VERSION,
+        "schema_version": SCHEMA_VERSION,
+        "model": MODEL,
+        "effort": EFFORT,
+        "prompt_file": PROMPT_NAME,
+        "prompt_sha256": sha256_bytes(prompt),
+        "topic_list_sha256": sha256_bytes("\n".join(topic_list).encode("utf-8")),
+        "topic_count": len(topic_list),
+    }
+    write_atomic(work.manifest, dump(manifest))
+    return {"written": written, "unchanged": unchanged, "errors": errors, "manifest": manifest}
+
+
+# ---------------------------------------------------------------------------
+# validate: every check in §4 and §5
+# ---------------------------------------------------------------------------
+
+
+def _is_int_list(v: Any) -> bool:
+    return isinstance(v, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in v)
+
+
+def check_shape(r: Any) -> List[str]:
+    """The §5 shape; the workflow's Effect Schema checks the same before we see it."""
+    if not isinstance(r, dict):
+        return ["result is not a JSON object"]
+    errs = []
+    for k in REQUIRED_KEYS:
+        if k not in r:
+            errs.append(f"missing key {k}")
+    for k in r:
+        if k not in REQUIRED_KEYS and k not in OPTIONAL_KEYS:
+            errs.append(f"unknown key {k}")
+    if errs:
+        return errs
+    if not isinstance(r["talk_id"], int) or isinstance(r["talk_id"], bool):
+        errs.append("talk_id is not an integer")
+    if r["official_preview_kind"] not in PREVIEW_KINDS:
+        errs.append(f"official_preview_kind {r['official_preview_kind']!r} not one of {PREVIEW_KINDS}")
+    if r["official_kicker_kind"] not in KICKER_KINDS:
+        errs.append(f"official_kicker_kind {r['official_kicker_kind']!r} not one of {KICKER_KINDS}")
+    if r["content_type"] not in CONTENT_TYPES:
+        errs.append(f"content_type {r['content_type']!r} not one of {CONTENT_TYPES}")
+    if not isinstance(r["read_for_speaker"], bool):
+        errs.append("read_for_speaker is not a boolean")
+    tp = r["text_problems"]
+    if not isinstance(tp, list) or any(x not in TEXT_PROBLEMS for x in tp) or len(set(tp)) != len(tp):
+        errs.append(f"text_problems must be distinct values from {TEXT_PROBLEMS}")
+    lq = r["likely_questions"]
+    if not isinstance(lq, list) or not all(
+        isinstance(q, dict) and set(q) == {"q", "evidence"} and isinstance(q["q"], str)
+        and isinstance(q["evidence"], int) and not isinstance(q["evidence"], bool) for q in lq
+    ):
+        errs.append("likely_questions must be a list of {q: string, evidence: integer}")
+    st = r["stories"]
+    if not isinstance(st, list) or not all(
+        isinstance(s, dict) and set(s) == {"label", "kind", "paragraph", "quote"}
+        and isinstance(s["label"], str) and isinstance(s["quote"], str)
+        and isinstance(s["paragraph"], int) and not isinstance(s["paragraph"], bool)
+        and s["kind"] in STORY_KINDS for s in st
+    ):
+        errs.append(f"stories must be a list of {{label, kind in {STORY_KINDS}, paragraph, quote}}")
+    if not isinstance(r["search_terms"], list) or not all(isinstance(t, str) for t in r["search_terms"]):
+        errs.append("search_terms must be a list of strings")
+    sk = r["skipped"]
+    if not isinstance(sk, dict) or not all(isinstance(v, str) and v.strip() for v in sk.values()):
+        errs.append("skipped must map field names to one-line reasons")
+    for k, ok in (
+        ("kicker", lambda v: v is None or isinstance(v, str)),
+        ("kicker_source", lambda v: v is None or isinstance(v, str)),
+        ("kicker_paragraphs", _is_int_list),
+        ("topics", lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)),
+        ("preview", lambda v: v is None or isinstance(v, str)),
+        ("preview_paragraphs", _is_int_list),
+        ("content_type_reason", lambda v: v is None or isinstance(v, str)),
+    ):
+        if k in r and not ok(r[k]):
+            errs.append(f"{k} has the wrong type")
+    return errs
+
+
+def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
+    """All §4 checks and the §5 presence and label rules. Empty list = pass."""
+    errs = check_shape(r)
+    if errs:
+        return errs
+    tid = inp["talk_id"]
+    paras = {p["p"]: p["text"] for p in inp["paragraphs"]}
+    talk_text = " ".join(paras[n] for n in sorted(paras))
+    official = inp["official"]
+    skipped = r["skipped"]
+    generate = set(inp["generate"])
+
+    def para_ok(n: int) -> bool:
+        return n in paras
+
+    if r["talk_id"] != tid:
+        errs.append(f"talk_id {r['talk_id']} is not {tid}")
+    for k in skipped:
+        if k not in ALWAYS + OFFICIAL + ["read_for_speaker", "text_problems"]:
+            errs.append(f"skipped names an unknown field {k!r}")
+
+    # §5: the labels agree with the input.
+    for field, kind in (("preview", r["official_preview_kind"]), ("kicker", r["official_kicker_kind"])):
+        if not official[field] and kind != "missing":
+            errs.append(f"official {field} is missing, so official_{field}_kind must be 'missing', not {kind!r}")
+        if official[field] and kind == "missing":
+            errs.append(f"official {field} is present, so official_{field}_kind can't be 'missing'")
+
+    # §5: which optional fields must be present, and which absent.
+    need = {
+        "preview": r["official_preview_kind"] in PREVIEW_GENERATED_FOR,
+        "kicker": r["official_kicker_kind"] in KICKER_GENERATED_FOR,
+        "topics": "topics" in generate,
+    }
+    groups = {"preview": PREVIEW_GROUP, "kicker": KICKER_GROUP, "topics": ["topics"]}
+    for field, keys in groups.items():
+        present = [k for k in keys if k in r]
+        if need[field] and len(present) != len(keys):
+            errs.append(f"{field} must be returned (fields {keys}); missing {sorted(set(keys) - set(present))}")
+        if not need[field] and present:
+            errs.append(f"{field} must be absent (not in generate, and official kind doesn't call for it); got {present}")
+
+    # §4.1
+    ct = r["content_type"]
+    if ct == "other" and not (r.get("content_type_reason") or "").strip():
+        errs.append("content_type 'other' needs a one-line content_type_reason")
+    if ct == "read_for_speaker" and not r["read_for_speaker"]:
+        errs.append("content_type read_for_speaker needs read_for_speaker: true")
+
+    # §4.2 kicker
+    if need["kicker"] and "kicker" in r:
+        k, src, kp = r["kicker"], r["kicker_source"], r["kicker_paragraphs"]
+        if k is None:
+            if src is not None or kp:
+                errs.append("kicker is null, so kicker_source must be null and kicker_paragraphs []")
+            if "kicker" not in skipped:
+                errs.append("kicker is null but skipped has no reason for it")
+        else:
+            if not src:
+                errs.append("kicker needs kicker_source")
+            if not (len(kp) == 1 or (len(kp) == 2 and kp[1] == kp[0] + 1)):
+                errs.append(f"kicker_paragraphs must be one paragraph or two consecutive ones, got {kp}")
+            elif not all(para_ok(n) for n in kp):
+                errs.append(f"kicker_paragraphs {kp} don't all exist (talk has P1–P{len(paras)})")
+            elif src:
+                source_text = " ".join(paras[n] for n in kp)
+                if loose(src) not in loose(source_text):
+                    errs.append(f"kicker_source is not an exact copy of text in P{'+P'.join(map(str, kp))}")
+                ov = kicker_overlap(k, source_text, talk_text)
+                if ov < KICKER_OVERLAP_MIN:
+                    missing_words = sorted(set(content(k)) - set(content(source_text)))
+                    errs.append(f"kicker word overlap {ov:.2f} < {KICKER_OVERLAP_MIN} with its source "
+                                f"paragraph(s); words not from the source: {missing_words}")
+            n = words(k)
+            if not 12 <= n <= 28:
+                errs.append(f"kicker has {n} words; it must have 12–28")
+            if "…" in k or "..." in k or "[" in k:
+                errs.append("kicker contains an ellipsis or a bracket")
+
+    # §4.3 topics
+    if need["topics"] and "topics" in r:
+        topics = r["topics"]
+        allowed = set(inp.get("topic_list") or [])
+        bad = [t for t in topics if t not in allowed]
+        if bad:
+            errs.append(f"topics not on the list (copy names exactly): {bad}")
+        if len(set(topics)) != len(topics):
+            errs.append("topics has duplicates")
+        if not (len(topics) == 0 or 2 <= len(topics) <= 6):
+            errs.append(f"topics has {len(topics)} names; it must have 0 or 2–6")
+        if not topics and "topics" not in skipped:
+            errs.append("topics is [] but skipped has no reason for it")
+
+    # §4.4 preview
+    if need["preview"] and "preview" in r:
+        pv, pp = r["preview"], r["preview_paragraphs"]
+        if pv is None:
+            if pp:
+                errs.append("preview is null, so preview_paragraphs must be []")
+            if "preview" not in skipped:
+                errs.append("preview is null but skipped has no reason for it")
+        else:
+            n = words(pv)
+            if not 15 <= n <= 35:
+                errs.append(f"preview has {n} words; it must have 15–35")
+            if "\n" in pv or "\r" in pv:
+                errs.append("preview contains a line break")
+            surname = inp["speaker_surname"]
+            titles = [inp["speaker_title"]] if inp.get("speaker_title") else TITLES
+            if not any(pv.startswith(f"{t} {sn} ") for t in titles for sn in surname_forms(surname)):
+                want = f"{inp['speaker_title']} {surname}" if inp.get("speaker_title") else \
+                    f"one of {TITLES} then {surname!r}"
+                errs.append(f"preview must start with {want}")
+            if not 1 <= len(pp) <= 3:
+                errs.append(f"preview_paragraphs must list 1–3 paragraphs, got {len(pp)}")
+            bad = [n for n in pp if not para_ok(n)]
+            if bad:
+                errs.append(f"preview_paragraphs {bad} don't exist (talk has P1–P{len(paras)})")
+
+    # §4.5 likely_questions
+    lq = r["likely_questions"]
+    if not (len(lq) == 0 or 5 <= len(lq) <= 8):
+        errs.append(f"likely_questions has {len(lq)}; it must have 0 or 5–8")
+    if not lq and "likely_questions" not in skipped:
+        errs.append("likely_questions is [] but skipped has no reason for it")
+    seen = set()
+    for q in lq:
+        if not q["q"].rstrip().endswith("?"):
+            errs.append(f"question doesn't end with '?': {q['q']!r}")
+        nq = norm(q["q"])
+        if nq in seen:
+            errs.append(f"duplicate question: {q['q']!r}")
+        seen.add(nq)
+        if not para_ok(q["evidence"]):
+            errs.append(f"question evidence P{q['evidence']} doesn't exist")
+
+    # §4.6 stories
+    labels = set()
+    for s in r["stories"]:
+        if not para_ok(s["paragraph"]):
+            errs.append(f"story {s['label']!r} paragraph P{s['paragraph']} doesn't exist")
+        elif loose(s["quote"]) not in loose(paras[s["paragraph"]]):
+            errs.append(f"story {s['label']!r} quote is not copied exactly from P{s['paragraph']}")
+        if s["label"] in labels:
+            errs.append(f"duplicate story label {s['label']!r}")
+        labels.add(s["label"])
+
+    # §4.7 search_terms
+    terms = r["search_terms"]
+    if not 5 <= len(terms) <= 15:
+        errs.append(f"search_terms has {len(terms)}; it must have 5–15")
+    for t in terms:
+        if t != t.lower():
+            errs.append(f"search term not lowercase: {t!r}")
+        if words(t) > 5:
+            errs.append(f"search term over 5 words: {t!r}")
+        if t.strip() in GENERIC_TERMS:
+            errs.append(f"search term is on the generic stop list: {t!r}")
+    if len(set(terms)) != len(terms):
+        errs.append("search_terms has duplicates")
+    return errs
+
+
+def advisories(r: Dict[str, Any]) -> List[str]:
+    """§4 ranges with no "Check:" line of their own. Recorded in final/, never fail a talk."""
+    notes = []
+    for s in r.get("stories") or []:
+        if not 3 <= words(s["label"]) <= 8:
+            notes.append(f"story label {s['label']!r} has {words(s['label'])} words (3–8 asked)")
+        if not 5 <= words(s["quote"]) <= 20:
+            notes.append(f"story {s['label']!r} quote has {words(s['quote'])} words (5–20 asked)")
+    return notes
+
+
+def _remove(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, Any]:
+    inp_path = work.input(tid)
+    if not inp_path.exists():
+        return {"talk_id": tid, "status": "error", "errors": [f"no input {inp_path}"]}
+    status = work.status(tid)
+    raw_path, meta_path = work.raw(tid), work.raw_meta(tid)
+    if status == "final":
+        # Already done for this input/prompt/schema: a leftover raw file is a re-run step's copy.
+        _remove(raw_path); _remove(meta_path); _remove(work.claim(tid))
+        return {"talk_id": tid, "status": "final", "errors": [], "already": True}
+    if not raw_path.exists():
+        if status in ("failed", "exhausted"):
+            rec = read_json(work.failed(tid))
+            return {"talk_id": tid, "status": "failed", "errors": rec["reasons"],
+                    "attempt": rec.get("attempt", 1), "retry": status == "failed", "already": True}
+        return {"talk_id": tid, "status": "pending", "errors": ["no raw result"]}
+
+    meta = read_json(meta_path) if meta_path.exists() else {}
+    attempt = int(meta.get("attempt") or 1)
+    try:
+        raw = read_json(raw_path)
+        errors = check_result(raw, read_json(inp_path))
+    except json.JSONDecodeError as e:
+        raw, errors = raw_path.read_text(encoding="utf-8"), [f"raw is not JSON: {e}"]
+    prov = {
+        "input_sha256": work.input_sha(tid),
+        "prompt_version": PROMPT_VERSION,
+        "schema_version": SCHEMA_VERSION,
+        "prompt_sha256": manifest.get("prompt_sha256"),
+        "model": MODEL,
+        "effort": EFFORT,
+        "model_actual": meta.get("model_actual"),
+        "thread_id": meta.get("thread_id"),
+        "run_id": meta.get("run_id"),
+        "started_at": meta.get("started_at"),
+        "generated_at": meta.get("ended_at") or now_iso(),
+        "validated_at": now_iso(),
+        "attempt": attempt,
+    }
+    if not errors:
+        record = dict(raw)
+        notes = advisories(raw)
+        if notes:
+            record["advisories"] = notes
+        record["provenance"] = prov
+        write_atomic(work.final(tid), dump(record))
+        _remove(work.failed(tid))
+        result = {"talk_id": tid, "status": "final", "errors": [], "attempt": attempt}
+    else:
+        record = {"talk_id": tid, "reasons": errors, "attempt": attempt, "raw": raw, "provenance": prov}
+        write_atomic(work.failed(tid), dump(record))
+        result = {"talk_id": tid, "status": "failed", "errors": errors, "attempt": attempt,
+                  "retry": attempt < MAX_ATTEMPTS}
+    _remove(raw_path); _remove(meta_path); _remove(work.claim(tid))
+    return result
+
+
+def cmd_validate(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
+    manifest = read_json(work.manifest) if work.manifest.exists() else {}
+    return [validate_one(work, tid, manifest) for tid in ids]
+
+
+# ---------------------------------------------------------------------------
+# next / claim / report / hash
+# ---------------------------------------------------------------------------
+
+
+def cmd_next(work: Work, ids: Optional[List[int]] = None) -> List[int]:
+    pool = ids if ids else work.input_ids()
+    return [t for t in pool if work.input(t).exists() and work.status(t) in ("pending", "failed")]
+
+
+def cmd_claim(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
+    claimed, skipped = [], {}
+    for tid in ids:
+        st = work.status(tid) if work.input(tid).exists() else "no input"
+        if st in ("final", "exhausted", "no input"):
+            skipped[tid] = st
+            continue
+        path = work.claim(tid)
+        if path.exists():
+            try:
+                c = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                c = {}
+            if c.get("run") != run and time.time() - float(c.get("at_epoch", 0)) < CLAIM_STALE_SECONDS:
+                skipped[tid] = f"claimed by {c.get('run')}"
+                continue
+        write_atomic(path, dump({"run": run, "at": now_iso(), "at_epoch": time.time()}))
+        claimed.append(tid)
+    return {"claimed": claimed, "skipped": skipped}
+
+
+def cmd_report(work: Work) -> Dict[str, Any]:
+    counts: Dict[str, int] = {}
+    for tid in work.input_ids():
+        st = work.status(tid)
+        counts[st] = counts.get(st, 0) + 1
+    raw_dir = work.root / "raw"
+    counts["raw_waiting"] = len(list(raw_dir.glob("*[0-9].json"))) if raw_dir.is_dir() else 0
+    counts["inputs"] = len(work.input_ids())
+    return counts
+
+
+def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
+    """sha256 over (path, content) of every file under the work folder, minus the
+    files the workflow itself writes for skip_written talks (raw, raw meta, claim)."""
+    skip = set()
+    for tid in skip_written:
+        skip |= {work.raw(tid), work.raw_meta(tid), work.claim(tid)}
+    h = hashlib.sha256()
+    files = 0
+    for dirpath, dirnames, filenames in os.walk(work.root):
+        dirnames.sort()
+        for name in sorted(filenames):
+            p = Path(dirpath) / name
+            if p in skip:
+                continue
+            h.update(str(p.relative_to(work.root)).encode() + b"\0")
+            h.update(p.read_bytes() if p.is_file() else b"<not a file>")
+            h.update(b"\0")
+            files += 1
+    return {"sha256": h.hexdigest(), "files": files}
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--work", type=Path, default=DEFAULT_WORK, help=f"work folder (default {DEFAULT_WORK})")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("--ids", type=int, nargs="+", required=True)
+    p = sub.add_parser("next")
+    p.add_argument("--ids", type=int, nargs="*")
+    p = sub.add_parser("claim")
+    p.add_argument("--run", required=True)
+    p.add_argument("ids", type=int, nargs="+")
+    p = sub.add_parser("validate")
+    p.add_argument("ids", type=int, nargs="+")
+    sub.add_parser("report")
+    p = sub.add_parser("hash")
+    p.add_argument("--skip-written", type=int, nargs="*", default=[])
+    a = ap.parse_args(argv)
+    work = Work(a.work)
+    if a.cmd == "prepare":
+        out: Any = cmd_prepare(work, a.ids)
+    elif a.cmd == "next":
+        out = cmd_next(work, a.ids)
+    elif a.cmd == "claim":
+        out = cmd_claim(work, a.run, a.ids)
+    elif a.cmd == "validate":
+        out = cmd_validate(work, a.ids)
+    elif a.cmd == "report":
+        out = cmd_report(work)
+    else:
+        out = cmd_hash(work, a.skip_written)
+    print(json.dumps(out, ensure_ascii=False))
+    return 1 if a.cmd == "prepare" and out["errors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
