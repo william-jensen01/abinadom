@@ -285,7 +285,7 @@ def test_validate_moves_raw_to_final_with_provenance_and_reruns_harmlessly(work)
     assert again["status"] == "final" and again["already"]
     assert work.final(1234).read_bytes() == before
     assert tm.cmd_next(work) == []
-    assert tm.cmd_report(work)["final"] == 1
+    assert tm.cmd_report(work)["counts"]["final"] == 1
 
 
 def test_changed_input_makes_final_stale(work):
@@ -441,3 +441,271 @@ def test_a_surname_that_is_an_ordinary_word_needs_a_name_or_title():
     assert tm.names_speaker("elder child", inp, paras[0]["text"])
     assert tm.names_speaker("john child talk", inp, paras[0]["text"])
     assert not tm.YEAR.search("ten virgins") and tm.YEAR.search("1830 restoration")
+
+
+# ---------------------------------------------------------------------------
+# Pilot plumbing: next, claim jobs, release, report (§7, §8 step 4)
+# ---------------------------------------------------------------------------
+
+
+def test_next_with_an_empty_list_means_no_talks(work):
+    assert tm.cmd_next(work, []) == []  # not "every input": an empty pick must never start the whole run
+    assert tm.cmd_next(work, None) == [1234]
+    assert tm.main(["--work", str(work.root), "next", "--ids"]) == 0
+
+
+def test_claim_gives_each_talk_its_attempt_and_errors(work):
+    assert tm.cmd_claim(work, "r-1", [1234])["jobs"] == [{"id": 1234, "attempt": 1, "errors": []}]
+    put_raw(work, make_result(search_terms=["faith"]))
+    tm.cmd_validate(work, [1234])
+    job = tm.cmd_claim(work, "r-2", [1234])["jobs"][0]  # validate dropped r-1's claim
+    assert job["attempt"] == 2 and any("generic stop list" in e for e in job["errors"])
+
+
+def test_fresh_claim_from_another_run_is_skipped_and_stale_one_taken(work, monkeypatch):
+    tm.cmd_claim(work, "other", [1234])
+    out = tm.cmd_claim(work, "mine", [1234])
+    assert out["claimed"] == [] and out["skipped"] == {1234: "claimed by other"} and out["jobs"] == []
+    real = tm.time.time
+    monkeypatch.setattr(tm.time, "time", lambda: real() + tm.CLAIM_STALE_SECONDS - 5)
+    assert tm.cmd_claim(work, "mine", [1234])["claimed"] == []  # 29m55s: still fresh
+    monkeypatch.setattr(tm.time, "time", lambda: real() + tm.CLAIM_STALE_SECONDS + 1)
+    assert tm.cmd_claim(work, "mine", [1234])["claimed"] == [1234]
+    assert json.loads(work.claim(1234).read_text())["run"] == "mine"
+    assert tm.CLAIM_STALE_SECONDS == 30 * 60
+
+
+def test_release_drops_only_this_runs_claims_on_talks_without_raw(work):
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    tm.cmd_claim(work, "r-1", [1234, 5678])
+    put_raw(work, good_raw())  # 1234 has an answer waiting for validate
+    out = tm.cmd_release(work, "r-2", [1234, 5678])
+    assert out == {"released": [], "kept": {1234: "held by r-1", 5678: "held by r-1"}}
+    out = tm.cmd_release(work, "r-1", [1234, 5678, 999])
+    assert out["released"] == [5678] and out["kept"] == {1234: "raw waiting for validate"}
+    assert work.claim(1234).exists() and not work.claim(5678).exists()
+    assert tm.cmd_claim(work, "r-3", [5678])["claimed"] == [5678]  # the next attempt starts it at once
+
+
+def test_reason_key_groups_failures_of_one_kind():
+    assert tm.reason_key("kicker has 31 words; it must have 12–28") == "kicker has N words; it must have N–N"
+    assert tm.reason_key("search term names the speaker: 'henry d. moyle'") == "search term names the speaker: …"
+    assert tm.reason_key("kicker_source is not an exact copy of text in P3+P4") == \
+        tm.reason_key("kicker_source is not an exact copy of text in P12")
+
+
+def _provider_log(path, thread, sizes, duration_ms, util):
+    lines = []
+    for n in sizes:
+        lines.append({"event": {"payload": {"event": {"type": "message_start", "message": {"usage": {
+            "input_tokens": 2, "cache_creation_input_tokens": n - 1002, "cache_read_input_tokens": 1000}}}}}})
+    lines.append({"event": {"payload": {"type": "rate_limit_event", "rate_limit_info": {
+        "unifiedWindows": {"five_hour": {"utilization": util}}}}}})
+    lines.append({"event": {"payload": {"type": "result", "duration_ms": duration_ms, "total_cost_usd": 0.015,
+                                        "usage": {"output_tokens": 9000}}}})
+    path.mkdir(parents=True, exist_ok=True)
+    (path / f"events.{thread.replace(':', '-')}.log").write_text(
+        "".join(f"[2026-11-30T09:16:40.002Z] NTIVE: {json.dumps(x)}\n" for x in lines))
+
+
+def test_report_breaks_failures_down_and_reads_usage(work, tmp_path):
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    put_raw(work, make_result(search_terms=["faith"]))
+    tm.cmd_validate(work, [1234])
+    put_raw(work, good_raw(), attempt=2)
+    tm.cmd_validate(work, [1234])  # final, with the failed first answer in earlier_attempts
+    tm.write_atomic(work.root / "runs" / "r-1.json", tm.dump({"talks": [
+        {"id": 5678, "agent": "failed", "reason": "usage limit reached (resets 3pm)", "started_at": "2026-11-30T09:00:00Z", "ended_at": None},
+        {"id": 1234, "agent": "done", "reason": None, "started_at": "2026-11-30T09:00:00Z", "ended_at": "2026-11-30T09:00:41Z"},
+    ]}))
+    logs = tmp_path / "logs"
+    _provider_log(logs, "t-1", [49000, 61000, 72000], 41000, 0.04)
+    rep = tm.cmd_report(work, provider_logs=logs)
+    assert rep["counts"] == {"final": 1, "pending": 1, "raw_waiting": 0, "inputs": 2}
+    assert rep["first_try"] == {"answers": 1, "passed": 0}
+    [(key, entry)] = [(k, v) for k, v in rep["failures_by_reason"].items() if "generic stop list" in k]
+    assert entry == {"count": 1, "talks": [1234]}
+    assert list(rep["agent_failures"].values()) == [{"count": 1, "talks": [5678]}]
+    assert rep["time"]["wall_s_group_start_to_raw"]["max"] == 41.0
+    assert rep["usage"]["largest_request_tokens"] == 72000 and rep["usage"]["largest_request_talk"] == 1234
+    assert rep["usage"]["five_hour_utilization_seen"] == [0.04, 0.04]
+    assert rep["time"]["agent_s"]["max"] == 41.0
+    assert tm.cmd_report(work, ids=[5678])["counts"] == {"pending": 1, "raw_waiting": 0, "inputs": 1}
+
+
+# ---------------------------------------------------------------------------
+# Measured labels (§1) on synthetic talks
+# ---------------------------------------------------------------------------
+
+
+def _labelled(preview=None, kicker=None, date="1975-04-05", **over):
+    missing = [f for f, v in (("preview", preview), ("kicker", kicker)) if not v] + ["topics"]
+    return tm.measure_labels(make_input(date=date, official={"preview": preview, "kicker": kicker, "topics": []},
+                                        official_missing=missing, **over))
+
+
+def test_preview_kinds():
+    assert _labelled(PARAS[0])["preview_kind"] == "opening_lines"
+    assert _labelled(PARAS[1])["preview_kind"] == "opening_lines"  # P2 still counts (method notes)
+    assert _labelled(PARAS[3])["preview_kind"] == "pull_quote"
+    # An edited pull quote (… and [ ]) is found by its 6-word runs.
+    lab = _labelled("Some years ago a [faithful] young missionary in Chile knelt in a small chapel … and prayed for help to learn the language.")
+    assert lab["preview_kind"] == "pull_quote" and lab["preview_basis"].startswith("partial")
+    assert _labelled("Elder Doe teaches that our Heavenly Father hears every prayer.")["preview_kind"] == "summary"
+    # A third-person summary that borrows the talk's words is still a summary.
+    lab = _labelled("Elder Doe teaches that as we pray to our Heavenly Father, He hears us and He answers in His own time.")
+    assert lab["preview_kind"] == "summary"
+    # The Church misspells some surnames; any title and name works.
+    assert _labelled("Elder Doh of the Seventy explains why prayer matters.")["preview_kind"] == "summary"
+    lab = _labelled("Address delivered at general conference Saturday morning, April 3, 1971")
+    assert (lab["preview_kind"], lab["preview_pattern"]) == ("editorial_note", "address_delivered")
+    lab = _labelled('John A. Doe delivers a message titled "Ask in Faith."')
+    assert (lab["preview_kind"], lab["preview_pattern"]) == ("editorial_note", "message_titled")
+    assert _labelled("(Read by his son, George J. Romney)")["preview_kind"] == "editorial_note"
+    lab = _labelled("Prayer is the key that opens heaven's door.")  # not found, not third person
+    assert lab["preview_kind"] == "pull_quote" and lab["ambiguous"]
+
+
+def test_kicker_kinds_and_citations():
+    assert _labelled(kicker="Prayer brings peace to the weary soul.")["kicker_kind"] == "quote"
+    lab = _labelled(kicker="Address delivered Sunday morning, October 3, 1971", date="1971-10-03")
+    assert lab["kicker_kind"] == "editorial_note"
+    # Not found in 1971–1993 with no pattern: still an editorial note (the 39 of §2).
+    assert _labelled(kicker="Sisters share what the work means to them.", date="1992-03-14")["kicker_kind"] == "editorial_note"
+    # Not found after 1993: a paraphrase in the speaker's voice, i.e. a quote.
+    lab = _labelled(kicker="Humility about who we are is essential.", date="2017-09-30")
+    assert lab["kicker_kind"] == "quote" and "paraphrase" in lab["kicker_basis"]
+    # A pattern after 1993 still marks an editorial note (6236, 7518).
+    lab = _labelled(kicker="From a satellite broadcast given at the Salt Lake Tabernacle 21 February 1999", date="1999-02-21")
+    assert lab["kicker_kind"] == "editorial_note"
+    # A printed or glued citation is ignored when matching: 8051 "…good”Isaiah 7:15".
+    assert tm.found_in("Prayer brings peace to the weary soul.”Isaiah 7:15", tm.norm(PARAS[2]))["how"] == "exact"
+    assert tm.found_in("Prayer brings peace to the weary soul (Isaiah 7:15).", tm.norm(PARAS[2]))["how"] == "exact"
+    assert tm.found_in("Prayer brings peace (see 3 Nephi 27:21; Mosiah 26:22) to the weary soul.", tm.norm(PARAS[2]))["how"] == "exact"
+
+
+def test_nonsermon_kinds():
+    def kind(**over):
+        inp = make_input(**over)
+        return tm.nonsermon_kind(inp, tm.measure_labels(inp))
+    vote = [{"p": 1, "text": "It is proposed that we sustain John Doe as President. Those in favor may manifest it by the uplifted hand."}]
+    assert kind(paragraphs=vote) == "sustaining"
+    assert kind(title="Hosanna Shout") == "sustaining"
+    assert kind(title="Report from the Correlation Committee") == "report"
+    assert kind(official={"preview": "(Read by President Thomas S. Monson)", "kicker": None, "topics": []}) == "read_for_speaker"
+    assert kind(title="Closing Remarks") == "brief_remarks"
+    long = [{"p": i, "text": "word " * 100} for i in range(1, 12)]
+    assert kind(title="Closing Address", paragraphs=long) is None  # 1,100 words: a sermon
+    assert kind() is None
+
+
+def _pool():
+    talks = {}
+    for i in range(1, 401):
+        g = ["pre1971", "opening_lines", "1990s", "2010plus", None][i % 5]
+        talks[i] = {"group": g, "subkind": None, "words": 1000 + i, "editorial": False}
+    for i, sub in enumerate(["sustaining", "report", "read_for_speaker", "brief_remarks", "editorial_note"] * 4):
+        talks[500 + i] = {"group": "nonsermon", "subkind": sub, "words": 500, "editorial": sub == "editorial_note"}
+    for i in range(9990, 10000):  # the 10 longest talks, all in no group
+        talks[i] = {"group": None, "subkind": None, "words": i, "editorial": False}
+    return talks
+
+
+def test_draw_sample_is_reproducible_disjoint_and_records_what_it_forced():
+    talks = _pool()
+    a, b = tm.draw_sample(talks, seed=7, exclude=[5]), tm.draw_sample(talks, seed=7, exclude=[5])
+    assert a == b and tm.draw_sample(talks, seed=8) != a
+    ids = [t for ts in a["chosen"].values() for t in ts]
+    assert len(ids) == 50 == len(set(ids)) and 5 not in ids
+    for g, ts in a["chosen"].items():
+        assert len(ts) == 10 and all(talks[t]["group"] == g for t in ts)
+    subs = [talks[t]["subkind"] for t in a["chosen"]["nonsermon"]]
+    assert sorted(set(subs)) == sorted(tm.NONSERMON_SUBKINDS) and all(subs.count(s) == 2 for s in set(subs))
+    # The 10 longest are in no group, so the longest grouped talk (400) is forced in, and that's recorded.
+    assert 400 in ids and [f["talk_id"] for f in a["forced"]] == [400]
+    assert a["forced"][0]["group"] == "pre1971" and "longest talk in any group" in a["forced"][0]["why"]
+
+
+def test_draw_sample_forces_an_editorial_note_only_when_missed():
+    talks = _pool()
+    for t in talks.values():
+        if t["subkind"] == "editorial_note":
+            t["subkind"] = "report"
+    talks[777] = {"group": "1990s", "subkind": None, "words": 900, "editorial": True}  # e.g. "delivers a message titled"
+    out = tm.draw_sample(talks, seed=3)
+    ids = [t for ts in out["chosen"].values() for t in ts]
+    assert any(talks[t]["editorial"] for t in ids)
+    if 777 in [f["talk_id"] for f in out["forced"]]:
+        assert out["forced"][-1]["why"] == "an editorial-note preview or kicker"
+
+
+def test_score_labels_lists_every_disagreement_including_earlier_attempts(work, tmp_path):
+    put_raw(work, make_result(official_preview_kind="missing", search_terms=["faith"]))
+    tm.cmd_validate(work, [1234])
+    put_raw(work, good_raw(), attempt=2)
+    tm.cmd_validate(work, [1234])
+    # Pretend the official preview and kicker exist, and the measurement says otherwise.
+    labels = {"heuristic_version": 1, "labels": {"1234": {
+        "preview_kind": "opening_lines", "preview_basis": "exact in P1–P2", "kicker_kind": None,
+        "official_preview": "Brothers and sisters…", "input_sha256": work.input_sha(1234), "date": "1961-09-30"}}}
+    path = tmp_path / "labels.json"
+    path.write_text(json.dumps(labels))
+    out = tm.cmd_score_labels(work, path)
+    assert out["tally"]["preview"]["final"] == {"agree": 0, "disagree": 1}
+    assert out["tally"]["preview"]["all_attempts"] == {"agree": 0, "disagree": 2}
+    assert [(d["attempt"], d["haiku"], d["measured"]) for d in out["disagreements"]] == \
+        [(1, "missing", "opening_lines"), (2, "missing", "opening_lines")]
+    assert out["confusion_final"]["preview"] == {"measured opening_lines / haiku missing": 1}
+    assert [d["same_generate"] for d in out["disagreements"]] == [True, True]  # both generate a preview
+    assert out["input_changed_since_measured"] == []
+    tm.write_atomic(work.input(1234), tm.dump(make_input(title="Changed")))
+    assert tm.cmd_score_labels(work, path)["disagreements"] == []  # the final record is stale now: not compared
+
+
+def test_testwork_makes_a_folder_whose_fake_answers_validate(work, tmp_path):
+    put_raw(work, good_raw())
+    tm.cmd_validate(work, [1234])
+    out = tm.cmd_testwork(work, tm.Work(tmp_path / "t"), copies=2)
+    assert out["ids"] == [901234, 911234]
+    t = tm.Work(tmp_path / "t")
+    assert tm.cmd_next(t) == [901234, 911234]
+    for tid in out["ids"]:
+        tm.write_atomic(t.raw(tid), (t.root / "fake" / f"{tid}.json").read_bytes())
+    assert [r["status"] for r in tm.cmd_validate(t, out["ids"])] == ["final", "final"]
+
+
+def test_version_reports_the_api_the_workflow_needs():
+    assert tm.cmd_version()["api"] == tm.SCRIPT_API
+    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    assert f"const SCRIPT_API = {tm.SCRIPT_API};" in ts
+
+
+# ---------------------------------------------------------------------------
+# Measured labels and non-sermons on real talks (read-only)
+# ---------------------------------------------------------------------------
+
+REAL_LABELS = {
+    2000: ("editorial_note", "editorial_note"),  # "Address delivered at general conference Saturday morning, April 3, 1971"
+    2459: ("opening_lines", None),
+    3650: ("editorial_note", "editorial_note"),  # "(Read by his personal secretary, D. Arthur Haycock)"
+    5461: ("editorial_note", None),  # "Dallin H. Oaks delivers a message titled "Tithing.""
+    6236: ("editorial_note", "editorial_note"),  # both "From a satellite broadcast given at the Salt Lake Tabernacle 21 February 1999"
+    8051: ("summary", "quote"),  # kicker "…choose the good”Isaiah 7:15": the glued citation is ignored
+    8270: ("summary", "quote"),  # kicker not found: a paraphrase in the speaker's voice (2017)
+    8844: ("summary", "quote"),
+}
+
+
+def test_measured_labels_on_real_talks():
+    need_core_db()
+    need_content_db()
+    got = {t["talk_id"]: t for t in tm.survey(sorted(REAL_LABELS))}
+    for tid, (pk, kk) in REAL_LABELS.items():
+        lab = got[tid]["labels"]
+        assert (lab["preview_kind"], lab["kicker_kind"]) == (pk, kk), (tid, lab)
+    assert got[8051]["labels"]["kicker_basis"] == "exact in talk"
+    assert got[3650]["nonsermon"] == "read_for_speaker" and got[3650]["group"] == "nonsermon"
+    assert got[5461]["group"] == "1990s"  # "delivers a message titled" stays in its year group
+    assert got[2459]["group"] == "opening_lines" and got[8844]["group"] == "2010plus"
+    # The label's input hash is the hash of exactly what prepare would write.
+    assert got[2459]["input_sha256"] == tm.sha256_bytes(tm.dump(got[2459]["inp"]))
