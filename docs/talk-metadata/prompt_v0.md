@@ -24,7 +24,9 @@ working folder; the end of this brief names the file.
 - `official_missing`: which official fields are empty.
 - `generate`: the fields you must generate. Always `content_type`,
   `likely_questions`, `stories` and `search_terms`, plus each official field
-  that is missing.
+  that is missing. **It is not the whole list:** your own labels can add a
+  preview or a kicker (below), even when the official one is present and the
+  field isn't in `generate`.
 - `paragraphs`: the talk, numbered `p` = 1…n. "P5" below means paragraph 5.
 - `topic_list`: the topics you may choose from (only when `topics` is in
   `generate`).
@@ -65,11 +67,14 @@ If the official field is empty (it's listed in `official_missing`), its kind is
 Compare the official text with the paragraphs before you decide. An editorial
 note means "needs generating"; it never means "remove".
 
-Return the generated `preview` fields only when the official preview is
-`missing`, `editorial_note`, `opening_lines` or `pull_quote`. Return the
-generated `kicker` fields only when the official kicker is `missing` or
-`editorial_note`. Return `topics` only when `topics` is in `generate`. When a
-field isn't called for, leave its keys out of the result entirely.
+Return the generated `preview` fields (`preview`, `preview_paragraphs`)
+whenever the official preview is `missing`, `editorial_note`, `opening_lines`
+or `pull_quote`, whether or not `preview` is in `generate`. If you label the
+official preview `opening_lines`, you must also return a generated preview.
+Leave them out only for `summary`. Return the generated `kicker` fields
+whenever the official kicker is `missing` or `editorial_note`, the same way.
+Return `topics` only when `topics` is in `generate`. When a field isn't called
+for, leave its keys out of the result entirely.
 
 ## content_type (always)
 
@@ -224,8 +229,15 @@ Real official previews in this form:
   - `label`: 3–8 words, named the way a listener would remember it, built from
     the story's concrete nouns, e.g. "the broken china plate" or "boy lost in
     the snowstorm". Not its moral.
-  - `kind`: one of `personal`, `family`, `historical`, `scriptural`,
-    `analogy`, `other`.
+  - `kind`: one of
+    - `personal`: something that happened to the speaker
+    - `family`: about the speaker's own family
+    - `historical`: real people other than the speaker or their family,
+      including accounts the speaker heard or read (a newspaper story,
+      missionaries in another country, a Church history event)
+    - `scriptural`: a scripture story the speaker retells
+    - `analogy`: a comparison or parable the speaker builds
+    - `other`: only when none of these fit
   - `paragraph`: where the story starts.
   - `quote`: 5–20 words copied exactly from that paragraph.
 - Don't invent a story or turn general advice into one. `[]` is fine.
@@ -239,10 +251,14 @@ Real official previews in this form:
   for what the talk discusses, people and places central to it, and
   distinctive phrases the speaker keeps returning to.
 - Each term must relate to the talk's main content.
-- Leave out generic terms ("gospel", "church", "god", "jesus christ", "faith")
-  unless the term is itself the talk's subject, speaker names, and dates.
-- Check: 5–15 terms, all lowercase, no duplicates, none over 5 words, and none
-  of "gospel", "church", "god", "jesus christ", "faith".
+- Leave out:
+  - generic terms ("gospel", "church", "god", "jesus christ", "faith") unless
+    the term is itself the talk's subject
+  - the speaker's name, in any form ("president moyle", "henry d. moyle")
+  - dates and years ("1961", "october conference")
+- Check: 5–15 terms, all lowercase, no duplicates, none over 5 words (count
+  them), none of "gospel", "church", "god", "jesus christ", "faith", none
+  naming the speaker, and no year.
 
 ## Result shape
 
