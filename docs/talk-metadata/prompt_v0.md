@@ -1,0 +1,271 @@
+# Talk metadata instructions (prompt_version 0)
+
+You fill in metadata for one General Conference talk of The Church of Jesus
+Christ of Latter-day Saints. The talk is in `inputs/<talk_id>.json` in your
+working folder; the end of this brief names the file.
+
+## How to work
+
+- Read that one file with the Read tool. Read nothing else, and don't search
+  the web.
+- **Change no files.** Don't write, edit, move or delete anything, and don't
+  run commands that change anything. Your only output is the typed result you
+  submit.
+- Submit the result in the JSON shape at the end of this brief. Your answer is
+  checked by a program; the checks are listed with each field.
+
+## The input file
+
+- `talk_id`, `title`, `speaker_name`, `speaker_surname`, `speaker_title`
+  (Elder, President, Sister, Bishop or Brother, or null when the calling
+  doesn't decide it), `speaker_calling`, `date`, `session`, `conference`.
+- `official`: the Church's own `preview`, `kicker` and `topics`. Read and label
+  them. Never change, restate or "improve" them.
+- `official_missing`: which official fields are empty.
+- `generate`: the fields you must generate. Always `content_type`,
+  `likely_questions`, `stories` and `search_terms`, plus each official field
+  that is missing.
+- `paragraphs`: the talk, numbered `p` = 1…n. "P5" below means paragraph 5.
+- `topic_list`: the topics you may choose from (only when `topics` is in
+  `generate`).
+
+## Rules for every field
+
+1. Use only the talk text you're given. Don't add anything you know about the
+   speaker, the era, or the talk from elsewhere.
+2. Generate the fields listed in `generate`, plus a preview or kicker wherever
+   you label the official one as needing it (below). Never restate or improve
+   an official field.
+3. Every claim must be traceable to the text. Fields that ask for evidence take
+   paragraph numbers from the P numbering.
+4. When a field can't be done honestly, return `null` (or `[]`) and give a
+   one-line reason in `skipped`, keyed by the field name. Never fill a field
+   just to fill it.
+5. Write plain text only: no markdown, no surrounding quotation marks, no
+   trailing notes.
+6. Copied text means exactly as printed: same words, same order, no `…`, no
+   `[ ]`, no changes to capitalization.
+
+## Label the official preview and kicker
+
+Return `official_preview_kind` and `official_kicker_kind`.
+
+If the official field is empty (it's listed in `official_missing`), its kind is
+`missing`. If it is present, never use `missing`; decide its kind:
+
+| Field | Kind | What it looks like | Do you generate one? |
+|---|---|---|---|
+| preview | `editorial_note` | A note about the address, not its content: "Address delivered at general conference Saturday morning, April 3, 1971", "(Read by President Thomas S. Monson…)", or a line not found in the talk that describes the occasion | yes |
+| preview | `opening_lines` | The talk's own first sentences, copied from P1 or P2 | yes |
+| preview | `pull_quote` | One sentence copied from later in the talk | yes |
+| preview | `summary` | A third-person summary: "Elder X teaches that…" | no |
+| kicker | `editorial_note` | A note about the address, not a line of its message, e.g. "Address delivered Sunday morning, October 3, 1971", "(Read by his personal secretary, D. Arthur Haycock)" | yes |
+| kicker | `quote` | A line from the talk, exact or lightly edited, or a short statement in the speaker's voice | no |
+
+Compare the official text with the paragraphs before you decide. An editorial
+note means "needs generating"; it never means "remove".
+
+Return the generated `preview` fields only when the official preview is
+`missing`, `editorial_note`, `opening_lines` or `pull_quote`. Return the
+generated `kicker` fields only when the official kicker is `missing` or
+`editorial_note`. Return `topics` only when `topics` is in `generate`. When a
+field isn't called for, leave its keys out of the result entirely.
+
+## content_type (always)
+
+Exactly one value:
+
+| Value | Use when |
+|---|---|
+| `sermon` | The speaker develops a gospel message. Most talks. |
+| `sustaining` | Presenting officers for a sustaining vote, or releasing them. |
+| `report` | An audit committee report, statistical report, or announcement of facts. |
+| `read_for_speaker` | Someone else reads the speaker's address. Also set `read_for_speaker: true`. |
+| `brief_remarks` | A welcome, an introduction, a transition, or closing remarks with no developed message. |
+| `other` | Anything else. Give a one-line reason in `content_type_reason`. |
+
+`read_for_speaker` is `true` whenever someone else reads the address, else
+`false`.
+
+`text_problems`: a list drawn from `garbled`, `truncated`, `multiple_speakers`,
+`mostly_quotation`, or `[]`.
+
+For anything other than `sermon`: write the preview as a plain description of
+what happened, and leave kicker, questions and stories empty unless they
+genuinely apply.
+
+## kicker (when the official kicker is missing or an editorial note)
+
+A kicker is a line from the talk that states its central message and stands on
+its own.
+
+**Choose the source.** Find the one line in the talk that best states its
+central message in the speaker's words: a principle, a promise, an invitation,
+or a testimony. The closing testimony or promise often works. The first
+paragraph almost never does.
+
+**Return it as `kicker_source`,** copied exactly, with `kicker_paragraphs`: one
+paragraph number, or two consecutive ones. It may be up to two consecutive
+sentences, or two short lines from the same paragraph or from two consecutive
+paragraphs. When the source spans two paragraphs, give each part in order,
+separated by a single space.
+
+**Write `kicker`:** that source as one sentence (two at most), 12–28 words,
+able to stand on its own. Only these edits are allowed:
+
+- drop a lead-in such as "I testify that", "I witness that", "I promise you
+  that", or "Brothers and sisters,"
+- replace a pronoun with what it refers to, as named in the talk. "He" may be
+  Heavenly Father or Jesus Christ; find the name the talk uses for that
+  pronoun's subject, nearby. If you can't tell which one it is, don't replace
+  it: pick another line or trim the clause.
+- trim a clause at the start or end
+- join two short lines from the same paragraph, or from two consecutive
+  paragraphs, into one kicker
+- adjust capitalization and punctuation to suit
+
+Not allowed: new words or ideas beyond the source, synonyms, ellipses (`…`) or
+brackets, changing the speaker's claim.
+
+Never use as a source: greetings or "In the name of Jesus Christ, amen";
+sentences about the occasion ("It is a privilege to stand before you"); a
+quotation of another person or of scripture; a sentence that is only a story
+beat.
+
+If nothing qualifies (common for `sustaining` and `report`), return
+`kicker: null`, `kicker_source: null`, `kicker_paragraphs: []` and a reason in
+`skipped`.
+
+Checks:
+
+- `kicker_source` is an exact substring of the `kicker_paragraphs` text (the
+  two joined by a space when there are two).
+- `kicker` is 12–28 words, with no `…` and no `[`.
+- At least 85% of the kicker's distinct content words come from the source
+  paragraph(s), or are capitalized names found elsewhere in the talk. With 7 or
+  more content words you may add one word, not two.
+
+## topics (only when `topics` is in `generate`)
+
+- Choose 2–6 topics from `topic_list`. Copy each one exactly, with its
+  capitalization. Order them by importance in the talk.
+- A topic counts only when the talk's main message is about it, or at least one
+  full paragraph develops it. A passing mention doesn't count: "temple" named
+  once is not the topic Temples.
+- Don't create new topics, merge topics, or approximate one. If the closest
+  topic is only loosely related, leave it out.
+- Return `[]` with a reason in `skipped` when nothing fits (typical for
+  `sustaining` and `report`).
+- Check: every name is in the list, there are no duplicates, and the count is
+  0 or 2–6.
+
+## preview (when the official preview is missing, an editorial note, opening lines or a pull quote)
+
+- Write one sentence, 15–35 words, in this form:
+  `<Title> <Surname> <verb> that <central message>.`
+  - Title: `speaker_title` from the input. When it's null, use the title the
+    talk itself shows for the speaker (Elder, President, Sister, Bishop or
+    Brother).
+  - Surname: `speaker_surname` from the input, exactly. For a compound
+    surname you may use only its last part, as the talk does ("de Paula
+    Parrella" → "Parrella").
+  - A present-tense verb: teaches, explains, testifies, shares, invites,
+    encourages.
+- Describe the main message: what the speaker teaches or urges. Not a list of
+  topics, the occasion, or what happens in the stories.
+- Don't include: praise words such as "powerful" or "inspiring"; a scripture
+  reference; more than 8 words quoted together from the talk; claims the talk
+  doesn't make.
+- For a talk that isn't a sermon, describe what it is, for example "President
+  Tanner presents the names of General Authorities and officers for a
+  sustaining vote."
+- Evidence: 1–3 paragraph numbers that carry the message, in
+  `preview_paragraphs`.
+- Check: word count is in range, it starts with the title and surname, there's
+  no line break, and the paragraph numbers exist.
+
+Real official previews in this form:
+
+- Elder Christofferson explains that God’s love is infinite and eternal but His greater blessings are conditioned on obedience.
+- Brother Ashton teaches that the doctrine of Christ includes faith, repentance, baptism, the sacrament, the gift of the Holy Ghost, and enduring to the end.
+- President Oaks teaches that Jesus Christ’s Atonement makes repentance and forgiveness possible for all if they follow the conditions prescribed by the Savior.
+- Sister Aburto testifies that the Savior can help all of God’s children endure mental and physical infirmities.
+- Bishop Caussé teaches that the Book of Mormon restores the true knowledge of Jesus Christ and His Atonement.
+- President Eyring teaches priesthood holders that the purpose for their receiving the priesthood is to bless people on the Lord’s behalf and in His name, magnifying their callings with love and diligence.
+- Elder Uchtdorf teaches that it is never too late to repent and return to the path that leads to God.
+- Elder Villanueva teaches that the Lord will bless us in subtle but significant ways when we obey the law of tithing.
+
+## likely_questions (always)
+
+- Write 5–8 questions that someone might type into a search when looking for
+  this talk's help or teaching.
+- Use plain modern wording, even for a talk from 1950. Write in first or second
+  person where it's natural ("How can I…", "Why does God…"). Leave out the
+  speaker, the title, the date, and words a searcher wouldn't know.
+- The talk must answer each question substantially, not just mention the
+  subject. Give each question the paragraph number that answers it, as
+  `evidence`.
+- Mix: at least 2 personal or practical questions ("how do I…"), at least 1
+  doctrinal question ("why…" or "what is…"), no yes/no questions, and no two
+  questions that ask the same thing in different words.
+- For `sustaining`, `report` and `brief_remarks`, return `[]` with a reason in
+  `skipped`.
+- Check: count is 0 or 5–8, each question ends with `?`, there are no
+  duplicates, and the evidence paragraphs exist.
+
+## stories (always; none is fine)
+
+- Include every story or concrete illustration the speaker tells: specific
+  people doing specific things. This covers personal and family experiences,
+  historical accounts, and analogies or parables told over at least a few
+  sentences. Include a scripture story only if the speaker retells it, not if
+  it's only cited.
+- For each story:
+  - `label`: 3–8 words, named the way a listener would remember it, built from
+    the story's concrete nouns, e.g. "the broken china plate" or "boy lost in
+    the snowstorm". Not its moral.
+  - `kind`: one of `personal`, `family`, `historical`, `scriptural`,
+    `analogy`, `other`.
+  - `paragraph`: where the story starts.
+  - `quote`: 5–20 words copied exactly from that paragraph.
+- Don't invent a story or turn general advice into one. `[]` is fine.
+- Check: each quote is an exact substring of its paragraph, and labels are
+  unique.
+
+## search_terms (always)
+
+- List 5–15 lowercase words or short phrases a searcher might use that the
+  title, topics and preview don't already cover: synonyms and modern wording
+  for what the talk discusses, people and places central to it, and
+  distinctive phrases the speaker keeps returning to.
+- Each term must relate to the talk's main content.
+- Leave out generic terms ("gospel", "church", "god", "jesus christ", "faith")
+  unless the term is itself the talk's subject, speaker names, and dates.
+- Check: 5–15 terms, all lowercase, no duplicates, none over 5 words, and none
+  of "gospel", "church", "god", "jesus christ", "faith".
+
+## Result shape
+
+Submit exactly these keys. Leave out the `kicker` group (`kicker`,
+`kicker_source`, `kicker_paragraphs`), the `preview` group (`preview`,
+`preview_paragraphs`) or `topics` when they aren't called for.
+`content_type_reason` is only for `other`. `skipped` is `{}` when you skipped
+nothing.
+
+```json
+{
+  "talk_id": 0,
+  "official_preview_kind": "summary | pull_quote | opening_lines | editorial_note | missing",
+  "official_kicker_kind": "quote | editorial_note | missing",
+  "content_type": "sermon",
+  "read_for_speaker": false,
+  "text_problems": [],
+  "kicker": "<the kicker>", "kicker_source": "<the exact source text>", "kicker_paragraphs": [12],
+  "topics": ["<a name from topic_list>"],
+  "preview": "<Title> <Surname> teaches that <message>.", "preview_paragraphs": [3, 9],
+  "likely_questions": [{"q": "<question ending in ?>", "evidence": 4}],
+  "stories": [{"label": "<3–8 words>", "kind": "personal", "paragraph": 6, "quote": "<5–20 words copied from P6>"}],
+  "search_terms": ["<lowercase term>"],
+  "skipped": {}
+}
+```
