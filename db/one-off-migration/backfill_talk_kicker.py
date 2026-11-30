@@ -65,6 +65,15 @@ def fetch_eligible_talk_ids(
     return [row["ID"] for row in rows]
 
 
+def _element_text(element) -> str:
+    """Return the element's text with its original spacing, whitespace runs collapsed to one space, ends trimmed.
+
+    get_text(strip=True) strips every text node and joins them with nothing, which glues words around
+    inline children (<a>, <em>, <sup>): "see<a>3 Nephi 27:21</a>" became "see3 Nephi 27:21".
+    """
+    return " ".join(element.get_text().split())
+
+
 def extract_kicker(html: str) -> tuple[str | None, str]:
     """Parse TextRaw HTML and return (kicker_text, pattern_name).
 
@@ -83,7 +92,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     if header:
         p = header.find("p", class_="kicker")
         if p:
-            text = p.get_text(strip=True)
+            text = _element_text(p)
             if text:
                 return text, "kicker_p_header"
 
@@ -92,7 +101,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     if blockquote_intro:
         p = blockquote_intro.find("p", class_="intro")
         if p:
-            text = p.get_text(strip=True)
+            text = _element_text(p)
             if text:
                 return text, "blockquote_intro_p"
 
@@ -100,7 +109,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     if blockquote_intro:
         div = blockquote_intro.find("div", class_="kicker")
         if div:
-            text = div.get_text(strip=True)
+            text = _element_text(div)
             if text:
                 return text, "blockquote_intro_div"
 
@@ -108,7 +117,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     for div in soup.find_all("div", class_="kicker"):
         if div.find_parent("blockquote", class_="intro"):
             continue
-        text = div.get_text(strip=True)
+        text = _element_text(div)
         if text:
             return text, "div_kicker_body"
 
