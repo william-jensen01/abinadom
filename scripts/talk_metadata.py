@@ -612,9 +612,32 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
             errs.append(f"search term over 5 words: {t!r}")
         if t.strip() in GENERIC_TERMS:
             errs.append(f"search term is on the generic stop list: {t!r}")
+        if names_speaker(t, inp, talk_text):
+            errs.append(f"search term names the speaker: {t!r}")
+        if YEAR.search(t):
+            errs.append(f"search term holds a date: {t!r}")
     if len(set(terms)) != len(terms):
         errs.append("search_terms has duplicates")
     return errs
+
+
+YEAR = re.compile(r"\b(18|19|20)\d\d\b")
+
+
+def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
+    """§4.7 "leave out speaker names". The surname counts on its own only when
+    the talk never uses it as an ordinary lowercase word (Elder Child, Elder
+    Strong); otherwise the term must also hold a given name or the title."""
+    t = f" {norm(term)} "
+    sur = norm(inp.get("speaker_surname") or "")
+    if not sur or f" {sur} " not in t:
+        return False
+    lowercase_use = re.search(rf"(?<![A-Za-z]){re.escape(sur.split()[-1])}(?![A-Za-z])", talk_text) is not None
+    if not lowercase_use:
+        return True
+    given = set(norm(inp.get("speaker_name") or "").split()) - set(sur.split())
+    titles = {x.lower() for x in TITLES} | ({inp["speaker_title"].lower()} if inp.get("speaker_title") else set())
+    return any(f" {w} " in t for w in given | titles if len(w) > 1)
 
 
 def advisories(r: Dict[str, Any]) -> List[str]:
@@ -679,11 +702,24 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
         notes = advisories(raw)
         if notes:
             record["advisories"] = notes
+        if work.failed(tid).exists():
+            # Keep the answers that failed (§6 label check and pilot review read them); failed/ is for talks still failing.
+            prev = read_json(work.failed(tid))
+            if work.is_current(prev, tid):
+                prov["earlier_attempts"] = (prev.get("provenance") or {}).get("earlier_attempts", []) + [
+                    {"attempt": prev.get("attempt"), "reasons": prev.get("reasons"), "raw": prev.get("raw"),
+                     "thread_id": (prev.get("provenance") or {}).get("thread_id")}]
         record["provenance"] = prov
         write_atomic(work.final(tid), dump(record))
         _remove(work.failed(tid))
         result = {"talk_id": tid, "status": "final", "errors": [], "attempt": attempt}
     else:
+        if work.failed(tid).exists():
+            prev = read_json(work.failed(tid))
+            if work.is_current(prev, tid) and prev.get("attempt") != attempt:
+                prov["earlier_attempts"] = (prev.get("provenance") or {}).get("earlier_attempts", []) + [
+                    {"attempt": prev.get("attempt"), "reasons": prev.get("reasons"), "raw": prev.get("raw"),
+                     "thread_id": (prev.get("provenance") or {}).get("thread_id")}]
         record = {"talk_id": tid, "reasons": errors, "attempt": attempt, "raw": raw, "provenance": prov}
         write_atomic(work.failed(tid), dump(record))
         result = {"talk_id": tid, "status": "failed", "errors": errors, "attempt": attempt,

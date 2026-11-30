@@ -182,6 +182,10 @@ _DROP = object()
     ({"search_terms": ["a b c d e f", "b", "c", "d", "e"]}, "over 5 words"),
     ({"search_terms": ["faith", "b", "c", "d", "e"]}, "generic stop list"),
     ({"search_terms": ["a", "a", "c", "d", "e"]}, "duplicates"),
+    ({"search_terms": ["john a. doe", "b", "c", "d", "e"]}, "names the speaker"),
+    ({"search_terms": ["elder doe", "b", "c", "d", "e"]}, "names the speaker"),
+    ({"search_terms": ["doe's mill", "b", "c", "d", "e"]}, "names the speaker"),
+    ({"search_terms": ["october conference 1961", "b", "c", "d", "e"]}, "holds a date"),
     ({"extra": 1}, "unknown key"),
     ({"skipped": {"mood": "n/a"}}, "unknown field"),
 ])
@@ -305,10 +309,13 @@ def test_failure_then_retry_then_exhausted(work):
     assert res2["status"] == "failed" and not res2["retry"]
     assert tm.cmd_next(work) == []
     assert tm.cmd_claim(work, "r-2", [1234])["skipped"] == {1234: "exhausted"}
-    # A later success on the retry clears failed/.
+    # A later success on the retry clears failed/ and keeps the failed answer in the final provenance.
     put_raw(work, good_raw(), attempt=2)
     assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
     assert not work.failed(1234).exists()
+    first, second = json.loads(work.final(1234).read_text())["provenance"]["earlier_attempts"]
+    assert (first["attempt"], second["attempt"]) == (1, 2)
+    assert second["raw"]["search_terms"] == ["faith"] and second["reasons"]
 
 
 def test_raw_that_is_not_json_fails(work):
@@ -424,3 +431,13 @@ def test_prepare_real_talks(tmp_path):
     assert (m["model"], m["effort"], m["topic_count"]) == ("claude-haiku-5-5", "high", 335)
     again = tm.cmd_prepare(w, [1158, 8436])
     assert again["written"] == [] and again["unchanged"] == [1158, 8436]
+
+
+def test_a_surname_that_is_an_ordinary_word_needs_a_name_or_title():
+    # Elder Child: "child" is an ordinary word in the talk, so only "elder child" or "john child" names him.
+    paras = [{"p": 1, "text": "Every child is precious. Teach the child to pray."}]
+    inp = make_input(speaker_name="John Child", speaker_surname="Child", paragraphs=paras)
+    assert not tm.names_speaker("teaching a child to pray", inp, paras[0]["text"])
+    assert tm.names_speaker("elder child", inp, paras[0]["text"])
+    assert tm.names_speaker("john child talk", inp, paras[0]["text"])
+    assert not tm.YEAR.search("ten virgins") and tm.YEAR.search("1830 restoration")
