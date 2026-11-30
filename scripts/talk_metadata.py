@@ -11,12 +11,33 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 write inputs/<id>.json, the prompt copy and
                                 manifest.json. Run by hand, from the shell. In a
                                 git worktree point SCI_DB_DIR at the real dbs.
-  next                          print the pending talk ids (JSON list)
-  claim --run R <ids>           write claims/<id> for talks this run may start
+  next [--ids ...]              print the pending talk ids (JSON list); an
+                                empty --ids means none, not all
+  claim --run R <ids>           write claims/<id> for talks this run may start;
+                                gives each one's attempt (2 after one failure)
+  release --run R <ids> [--count-failure ids --reason R]
+                                drop this run's claims on talks with no raw/;
+                                count outright agent failures (parked at 2)
   validate <ids>                move raw/<id>.json to final/ (with provenance)
                                 or failed/ (with the reasons); prints a JSON list
-  report                        progress counts (JSON)
+  report [--ids ...]            progress counts, failures by reason, agent
+                                failures (runs/*.json), time and usage (T3's
+                                provider logs)
   hash [--skip-written <ids>]   one sha256 over every file in the work folder
+  labels                        measure the official preview/kicker kinds of
+                                every GC talk (§1) into <measured>/labels.json
+  sample [--seed N]             draw the §6 pilot sample into
+                                <measured>/sample/pilot50.json
+  score-labels                  compare Haiku's labels with <measured>/labels.json
+
+--measured (default /srv/projects/talk-metadata-measured) must be outside the
+work folder: the agents run in the work folder with full access.
+  testwork --out DIR            a throwaway work folder for the fake-agent
+                                workflow tests (talk-meta-test)
+  version                       the api the workflow checks before it starts
+
+labels, sample and prepare read the dbs (set SCI_DB_DIR in a worktree); the
+other commands touch only the work folder.
 
 Every write goes to a temp file that is then renamed into place, and running
 any command again is harmless.
@@ -48,6 +69,10 @@ MODEL = "claude-haiku-5-5"
 EFFORT = "high"
 CLAIM_STALE_SECONDS = 30 * 60  # twice the 15-minute agent timeout (§7)
 MAX_ATTEMPTS = 2  # one try plus one retry with the errors in the brief (§3)
+# Outright agent failures (timeout, session error; not usage limits) before a talk
+# is parked: `next` and `claim` leave it out until agent_failures/<id>.json is removed.
+MAX_AGENT_FAILURES = 2
+DEFAULT_MEASURED = Path("/srv/projects/talk-metadata-measured")  # labels and sample: outside the agents' folder
 
 ALWAYS = ["content_type", "likely_questions", "stories", "search_terms"]
 OFFICIAL = ["preview", "kicker", "topics"]
@@ -279,6 +304,17 @@ class Work:
     def claim(self, tid: int) -> Path:
         return self.root / "claims" / str(tid)
 
+    def agent_failures(self, tid: int) -> Path:
+        return self.root / "agent_failures" / f"{tid}.json"
+
+    def agent_failure_count(self, tid: int) -> int:
+        """Outright agent failures counted against the talk's current input."""
+        p = self.agent_failures(tid)
+        if not p.exists():
+            return 0
+        rec = read_json(p)
+        return int(rec.get("count", 0)) if rec.get("input_sha256") == self.input_sha(tid) else 0
+
     @property
     def manifest(self) -> Path:
         return self.root / "manifest.json"
@@ -299,14 +335,20 @@ class Work:
         )
 
     def status(self, tid: int) -> str:
-        """final | exhausted (failed after its retry) | failed | pending (§3 skip rule)."""
+        """final | exhausted (failed after its retry) | parked (its agent failed
+        outright MAX_AGENT_FAILURES times) | failed | pending (§3 skip rule)."""
         if self.final(tid).exists() and self.is_current(read_json(self.final(tid)), tid):
             return "final"
+        st = "pending"
         if self.failed(tid).exists():
             rec = read_json(self.failed(tid))
             if self.is_current(rec, tid):
-                return "exhausted" if rec.get("attempt", 1) >= MAX_ATTEMPTS else "failed"
-        return "pending"
+                if rec.get("attempt", 1) >= MAX_ATTEMPTS:
+                    return "exhausted"
+                st = "failed"
+        if self.agent_failure_count(tid) >= MAX_AGENT_FAILURES:
+            return "parked"
+        return st
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +385,23 @@ def build_input(tid: int, row: Dict[str, Any], role: Optional[str], paragraphs: 
     return out
 
 
-def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
+def gc_talk_ids() -> List[int]:
+    """Every General Conference talk id (the 5,911 the pipeline embeds, INNER JOIN conference_talk)."""
+    sys.path.insert(0, str(REPO))
+    from db import core_db
+    return [r["TalkID"] for r in core_db.select("SELECT DISTINCT TalkID FROM conference_talk ORDER BY TalkID")]
+
+
+def topic_names() -> List[str]:
+    sys.path.insert(0, str(REPO))
+    from db import core_db
+    return sorted(unescape(r["name"]) for r in core_db.select("SELECT name FROM conference_topic"))
+
+
+def build_inputs(ids: Iterable[int], topic_list: Optional[List[str]] = None):
+    """Yield (talk_id, input dict or None, error or None): exactly what `prepare`
+    writes to inputs/<id>.json. `labels` and `sample` read talks through this
+    too, so the measurement sees the same text Haiku does."""
     # The dbs are read only here, through the pipeline's own read-only Database
     # instances and extractors (fetch_talk_by_id, process_talk_paragraphs).
     sys.path.insert(0, str(REPO))
@@ -352,13 +410,12 @@ def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
     from extractors.paragraphs import process_talk_paragraphs
     from extractors.talk_metadata import fetch_talk_by_id
 
-    topic_list = sorted(unescape(r["name"]) for r in core_db.select("SELECT name FROM conference_topic"))
-    prompt = PROMPT_SRC.read_bytes()
-    written, unchanged, errors = [], [], {}
+    if topic_list is None:
+        topic_list = topic_names()
     for tid in ids:
         row = fetch_talk_by_id(core_db, tid)  # INNER JOIN conference_talk: GC talks only
         if row is None:
-            errors[tid] = "not a General Conference talk in core db"
+            yield tid, None, "not a General Conference talk in core db"
             continue
         role_row = (
             core_db.select_one("SELECT role FROM speaker_role WHERE id = ?", (row["speaker_role_id"],))
@@ -366,10 +423,20 @@ def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
         )
         tp, warnings = process_talk_paragraphs(content_db, tid, PARAGRAPH_CONFIG)
         if tp is None or not tp.paragraphs:
-            errors[tid] = "no paragraphs: " + "; ".join(warnings)
+            yield tid, None, "no paragraphs: " + "; ".join(warnings)
             continue
-        data = build_input(tid, row, unescape(role_row["role"]) if role_row else None,
-                           [p.text for p in tp.paragraphs], topic_list)
+        yield tid, build_input(tid, row, unescape(role_row["role"]) if role_row else None,
+                               [p.text for p in tp.paragraphs], topic_list), None
+
+
+def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
+    topic_list = topic_names()
+    prompt = PROMPT_SRC.read_bytes()
+    written, unchanged, errors = [], [], {}
+    for tid, data, err in build_inputs(ids, topic_list):
+        if err:
+            errors[tid] = err
+            continue
         (written if write_atomic(work.input(tid), dump(data)) else unchanged).append(tid)
     write_atomic(work.root / PROMPT_NAME, prompt)
     manifest = {
@@ -734,45 +801,523 @@ def cmd_validate(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Measured labels (§1, §6 label check)
+# ---------------------------------------------------------------------------
+
+# Raise when the rules below change; labels.json records it.
+LABEL_HEURISTIC_VERSION = 2
+
+# A scripture citation in parentheses, or glued on at the end ("good”Isaiah 7:15",
+# "(see 3 Nephi 27:21)"). Talk paragraphs carry these as footnotes, so they're
+# ignored when matching official text against the talk. Matching only: nothing
+# is ever stripped from stored data or inputs.
+_REF = r"(?:see\s*)?(?:[1-4]\s*)?[A-Z][A-Za-z&.]*(?:\s+(?:of\s+)?[A-Z][A-Za-z&.]*)*\s*\d+:\d+(?:[-–,]\s*\d+)*"
+# Any parenthetical holding a chapter:verse counts, so "(see 3 Nephi 27:21; Mosiah 26:22; 27:13)" (8738) goes whole.
+CITATION = re.compile(rf"\([^()]{{0,200}}?\d+:\d+[^()]{{0,200}}?\)|(?<=\S){_REF}\s*\.?$|\(\s*\.?\s*\)|\[\s*\]")
+
+
+def strip_citations(s: str) -> str:
+    return CITATION.sub(" ", s)
+
+
+def sixgram_hit(text: str, body: str) -> float:
+    """Share of the text's 6-word runs found in body, both normalized: the
+    kicker_test.py measure (docs/talk-metadata/measurements/kicker_test.py)."""
+    w = text.split()
+    grams = [" ".join(w[i:i + 6]) for i in range(max(1, len(w) - 5))]
+    return sum(g in body for g in grams) / len(grams) if grams else 0.0
+
+
+def found_in(official: str, body_norm: str) -> Dict[str, Any]:
+    """exact (whole normalized text is a span of body), prefix80 (its first 80
+    normalized chars are), partial (>= half its 6-word runs are) or none."""
+    n = norm(strip_citations(official))
+    if n and n in body_norm:
+        return {"how": "exact", "hit": 1.0}
+    if n[:80] and n[:80] in body_norm:
+        return {"how": "prefix80", "hit": 1.0}
+    hit = sixgram_hit(n, body_norm)
+    return {"how": "partial" if hit >= 0.5 else "none", "hit": round(hit, 2)}
+
+
+# Notes about the address rather than its content (§1 editorial_note). Each is
+# matched only together with "not found in the talk".
+EDITORIAL_PATTERNS = [
+    ("address_delivered", re.compile(r"^address delivered\b", re.I)),
+    ("read_by", re.compile(r"^\(?read by\b", re.I)),
+    ("the_following", re.compile(r"^the following (sermon|is|address|talk|remarks)\b", re.I)),
+    ("this_address", re.compile(r"^(this|part of this) address\b", re.I)),
+    ("videotape", re.compile(r"\bvideotape presentation\b", re.I)),
+    ("broadcast", re.compile(r"^from a satellite broadcast\b", re.I)),
+    ("prepared_this", re.compile(r"\bprepared this (article|address|talk|message)\b", re.I)),
+    ("special_message", re.compile(r"^special message\b", re.I)),
+    ("s_address_at", re.compile(r"’?'?s address at the\b", re.I)),  # "Elder L. Tom Perry's address at the October 2014 General Conference."
+    ("give_us_glimpses", re.compile(r"\bgive us glimpses of\b", re.I)),  # 1992 Relief Society broadcast
+    # 1991–1997: "Dallin H. Oaks delivers a message titled "Tithing."" says nothing of the content.
+    ("message_titled", re.compile(r"\bdelivers a message titled\b|^[A-Z][\w.]*(?: [A-Z][\w.]*){1,3} [A-Z][^.]*\.\"$")),
+]
+NAME_ONLY = re.compile(r"^(?:(?:Elder|President|Sister|Bishop|Brother) )?[A-Z][\w.’'-]*(?: [A-Z][\w.’'()-]*){1,4}$")
+def summary_form(text: str, inp: Dict[str, Any]) -> bool:
+    """The third-person form of a Church summary: the speaker's surname (with
+    any title, given names, or "of the Seventy") followed by a verb, near the
+    start. "Elder Lynn G. Robbins of the Seventy teaches…", "Using imagery
+    from the hymn …, Elder Holland gives…", "Chi Hong (Sam) Wong uses…"."""
+    head = text[:140]
+    # Any title and name works too: the Church's own summaries misspell some
+    # surnames ("Bishop Causée", "Elder Bowens") and credit 8880 to another speaker.
+    if re.search(r"^(?:[^,]{0,90}, )?(?:Elder|President|Sister|Bishop|Brother) (?:[A-Z][\w.()’'-]* ){0,4}"
+                 r"[A-Z][\w’'-]*(?:,? (?:of|in) the [A-Z][\w ]*?)?,? [a-z]+s\b", head):
+        return True
+    for sn in surname_forms(inp.get("speaker_surname") or ""):
+        if sn and re.search(rf"\b{re.escape(sn)}\b(?:,? (?:of|in) the [A-Z][\w ]*?)?,? [a-z]+s\b", head):
+            return True
+    return False
+
+
+def editorial_pattern(text: str) -> Optional[str]:
+    t = text.strip()
+    for name, rx in EDITORIAL_PATTERNS:
+        if rx.search(t):
+            return name
+    if NAME_ONLY.match(t):
+        return "name_only"
+    return None
+
+
+def measure_labels(inp: Dict[str, Any]) -> Dict[str, Any]:
+    """The measured official_preview_kind / official_kicker_kind for one input
+    (§1 heuristics and method notes), from exactly the text `prepare` writes.
+    None for a field with no official value."""
+    paras = [p["text"] for p in inp["paragraphs"]]
+    body = norm(strip_citations(" ".join(paras)))
+    first2 = norm(strip_citations(" ".join(paras[:2])))
+    out: Dict[str, Any] = {"talk_id": inp["talk_id"], "date": inp.get("date"),
+                           "preview_kind": None, "kicker_kind": None, "ambiguous": []}
+    pv = inp["official"].get("preview")
+    if pv:
+        f, f2 = found_in(pv, body), found_in(pv, first2)
+        pat = editorial_pattern(pv)
+        third = summary_form(pv, inp)
+        if f["how"] == "none" and pat:
+            kind, basis = "editorial_note", f"pattern {pat}, not found in talk"
+        elif f2["how"] in ("exact", "prefix80") or (f2["how"] == "partial" and not third):
+            kind, basis = "opening_lines", f"{f2['how']} in P1–P2"
+        elif f["how"] in ("exact", "prefix80") or (f["how"] == "partial" and not third):
+            kind, basis = "pull_quote", f"{f['how']} later in talk"
+        elif third:
+            kind, basis = "summary", "third person, " + ("not found in talk" if f["how"] == "none"
+                                                         else f"only partly found ({f['hit']})")
+        else:
+            kind, basis = "pull_quote", "not found in talk, not third person: a paraphrase in the speaker's voice"
+            out["ambiguous"].append("preview not found in talk and not a third-person summary")
+        if pat and kind != "editorial_note":
+            out["ambiguous"].append(f"preview matches editorial pattern {pat} but is found in the talk")
+        if kind in ("opening_lines", "pull_quote") and f["how"] == "partial" and f["hit"] < 0.6:
+            out["ambiguous"].append(f"preview only partly found ({f['hit']} of 6-word runs)")
+        out.update(preview_kind=kind, preview_basis=basis, preview_hit=f["hit"],
+                   preview_pattern=pat if kind == "editorial_note" else None)
+    k = inp["official"].get("kicker")
+    if k:
+        f = found_in(k, body)
+        pat = editorial_pattern(k)
+        year = (inp.get("date") or "")[:4]
+        if f["how"] == "none" and (pat or "1971" <= year <= "1993"):
+            kind = "editorial_note"
+            basis = f"pattern {pat}, not found in talk" if pat else "not found in talk, 1971–1993"
+        else:
+            kind = "quote"
+            basis = f"{f['how']} in talk" if f["how"] != "none" else "not found in talk: a paraphrase in the speaker's voice"
+        if pat and kind != "editorial_note":
+            out["ambiguous"].append(f"kicker matches editorial pattern {pat} but is found in the talk")
+        out.update(kicker_kind=kind, kicker_basis=basis, kicker_hit=f["hit"],
+                   kicker_pattern=pat if kind == "editorial_note" else None)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The pilot sample (§6)
+# ---------------------------------------------------------------------------
+
+SAMPLE_SEED = 20261130
+SAMPLE_PER_GROUP = 10
+SMOKE_TEST_IDS = (1158, 2459, 8844)
+LONGEST_N = 10  # "the longest talks": the 10 longest GC talks by words
+
+# Non-sermons (§4.1 content types other than sermon), detected from the input.
+# Proven against all 5,911 GC talks: `sample` writes everything it finds to
+# sample/nonsermons.json.
+# Vote wording; a talk with 2 or more of these presents names for a vote (one
+# alone is a sermon that mentions or embeds a vote: 7025, 3125).
+SUSTAIN_VOTE = re.compile(
+    r"(?:signify|manifest(?: it)?)(?: your [a-z]+)? by (?:the )?uplifted hand|by raising (?:your|the) right hand"
+    r"|it is proposed that .{0,160}?be sustained|(?:all|those) (?:who are )?in favor,? (?:please |may |will )?"
+    r"(?:manifest|signify|indicate|show)|any (?:who (?:may )?be )?opposed,? (?:may|by the same sign|please)"
+    r"|those opposed,? (?:if any,? )?(?:may|by the same sign|please)|we propose that .{0,120}?(?:be sustained|sustain)", re.I)
+SUSTAIN_MIN_VOTES = 2
+PROCEDURE_TITLE = re.compile(r"^(solemn assembly|hosanna shout)$", re.I)
+REPORT_TITLE = re.compile(r"^(a )?report (from|of|on)\b|: a report$|auditing|statistical report", re.I)
+REPORT_TEXT = re.compile(r"auditing department|audit(ing)? committee|church auditing|following statistical report", re.I)
+READ_FOR_TEXT = re.compile(r"\b(his|her|this) (message|address|remarks) (was|were|is|will be) read by\b", re.I)
+REMARKS_TITLE = re.compile(
+    r"^(welcome( to conference| message)?|(opening|closing|concluding|introductory) (remarks|message|address)"
+    r"|introduction|(a word of )?benediction|invocation|remarks|(until|till) (we meet again|again we meet)"
+    r"|a word at closing)$", re.I)
+BRIEF_MAX_WORDS = 1000
+
+
+def talk_words(inp: Dict[str, Any]) -> int:
+    return sum(words(p["text"]) for p in inp["paragraphs"])
+
+
+def nonsermon_kind(inp: Dict[str, Any], labels: Dict[str, Any]) -> Optional[str]:
+    """sustaining | report | read_for_speaker | brief_remarks | None (§4.1), first match wins."""
+    title = inp.get("title") or ""
+    text = " ".join(p["text"] for p in inp["paragraphs"])
+    first2 = " ".join(p["text"] for p in inp["paragraphs"][:2])
+    n = talk_words(inp)
+    official = " ".join(x for x in (inp["official"].get("preview"), inp["official"].get("kicker")) if x)
+    if PROCEDURE_TITLE.match(title) or len(SUSTAIN_VOTE.findall(text)) >= SUSTAIN_MIN_VOTES:
+        return "sustaining"
+    if REPORT_TITLE.search(title) or REPORT_TEXT.search(first2):
+        return "report"
+    if re.search(r"^\(?read by\b", official, re.I) or READ_FOR_TEXT.search(first2):
+        return "read_for_speaker"
+    if REMARKS_TITLE.match(title.strip()) and n < BRIEF_MAX_WORDS:
+        return "brief_remarks"
+    return None
+
+
+SAMPLE_GROUPS = [
+    ("pre1971", "1942–1970, no Church data: session year 1970 or earlier and the official preview, kicker and topics all missing"),
+    ("opening_lines", "1970s–80s, opening-line previews: session year 1971–1989 and the measured official preview kind is opening_lines"),
+    ("1990s", "1990s: session year 1990–1999"),
+    ("2010plus", "2010+, the control: session year 2010 or later"),
+    ("nonsermon", "Non-sermons: a detected non-sermon kind (sustaining, report, read_for_speaker, brief_remarks) "
+                  "or a measured editorial_note preview or kicker (except the 1991–1997 \"delivers a message titled\" "
+                  "previews, which stay in their year group); any year. Drawn round-robin over the five "
+                  "sub-kinds (sustaining, report, read_for_speaker, brief_remarks, editorial_note), at random "
+                  "within each, so the 10 cover them all."),
+]
+NONSERMON_SUBKINDS = ["sustaining", "report", "read_for_speaker", "brief_remarks", "editorial_note"]
+
+
+def group_editorial(lab: Dict[str, Any]) -> bool:
+    """An editorial note that puts a talk in the non-sermon group: any measured
+    editorial_note preview or kicker except the 1991–1997 "X delivers a message
+    titled …" line. That line is the decade's normal preview (442 talks), so
+    those talks stay in their year group; taking them out would leave the
+    1990s group with 282 talks that don't represent the decade."""
+    return (lab.get("kicker_kind") == "editorial_note"
+            or (lab.get("preview_kind") == "editorial_note" and lab.get("preview_pattern") != "message_titled"))
+
+
+def sample_group(inp: Dict[str, Any], lab: Dict[str, Any], ns: Optional[str]) -> Optional[str]:
+    """The one group a talk belongs to, or None. The non-sermon group is tested
+    first, and the year ranges don't overlap, so the groups are disjoint."""
+    year = int((inp.get("date") or "0")[:4])
+    if ns or group_editorial(lab):
+        return "nonsermon"
+    if year <= 1970 and len(inp["official_missing"]) == len(OFFICIAL):
+        return "pre1971"
+    if 1971 <= year <= 1989 and lab.get("preview_kind") == "opening_lines":
+        return "opening_lines"
+    if 1990 <= year <= 1999:
+        return "1990s"
+    if year >= 2010:
+        return "2010plus"
+    return None
+
+
+def draw_sample(talks: Dict[int, Dict[str, Any]], seed: int = SAMPLE_SEED, per_group: int = SAMPLE_PER_GROUP,
+                exclude: Iterable[int] = SMOKE_TEST_IDS) -> Dict[str, Any]:
+    """talks: {id: {group, subkind, words, editorial}}. Deterministic for a seed."""
+    import random
+    rng = random.Random(seed)
+    excluded = set(exclude)
+    pools: Dict[str, List[int]] = {g: [] for g, _ in SAMPLE_GROUPS}
+    for tid in sorted(talks):
+        g = talks[tid]["group"]
+        if g and tid not in excluded:
+            pools[g].append(tid)
+    chosen: Dict[str, List[int]] = {}
+    for g, _ in SAMPLE_GROUPS:
+        if g != "nonsermon":
+            chosen[g] = sorted(rng.sample(pools[g], per_group))
+            continue
+        sub = {k: [t for t in pools[g] if talks[t]["subkind"] == k] for k in NONSERMON_SUBKINDS}
+        for k in sub:
+            rng.shuffle(sub[k])
+        picked: List[int] = []
+        while len(picked) < per_group and any(sub.values()):
+            for k in NONSERMON_SUBKINDS:
+                if sub[k] and len(picked) < per_group:
+                    picked.append(sub[k].pop())
+        chosen[g] = sorted(picked)
+
+    forced: List[Dict[str, Any]] = []
+    everyone = [t for ts in chosen.values() for t in ts]
+    # At least one of the longest talks (§2 max 6,859 words; the §6 100k-token gate).
+    by_len = sorted((t for t in talks if t not in excluded), key=lambda t: (-talks[t]["words"], t))
+    longest = by_len[:LONGEST_N]
+    if not set(longest) & set(everyone):
+        pick = next(t for t in by_len if talks[t]["group"])  # the longest talk that is in a group
+        forced.append(_force(chosen, talks, pick, rng, "one of the longest talks" if pick in longest
+                             else f"the longest talk in any group ({talks[pick]['words']} words)", forced))
+        everyone = [t for ts in chosen.values() for t in ts]
+    # At least one official preview or kicker that is an editorial note.
+    if not any(talks[t]["editorial"] for t in everyone):
+        pick = rng.choice(sorted(t for t in talks if talks[t]["editorial"] and talks[t]["group"] and t not in excluded))
+        forced.append(_force(chosen, talks, pick, rng, "an editorial-note preview or kicker", forced))
+    return {"chosen": chosen, "forced": forced, "longest": longest,
+            "pool_sizes": {g: len(p) for g, p in pools.items()}}
+
+
+def _force(chosen: Dict[str, List[int]], talks: Dict[int, Dict[str, Any]], pick: int, rng, why: str,
+           already: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Put pick in its group in place of a drawn talk. Never swaps out a talk
+    forced in earlier; in the non-sermon group it replaces a talk of the same
+    sub-kind when there is one, so the round-robin's spread stays as it was."""
+    g = talks[pick]["group"]
+    keep = {f["talk_id"] for f in already}
+    cands = [t for t in chosen[g] if t not in keep]
+    if g == "nonsermon":
+        same = [t for t in cands if talks[t]["subkind"] == talks[pick]["subkind"]]
+        cands = same or cands
+    out = rng.choice(cands)
+    chosen[g] = sorted([t for t in chosen[g] if t != out] + [pick])
+    return {"talk_id": pick, "group": g, "replaced": out, "why": why}
+
+
+# ---------------------------------------------------------------------------
 # next / claim / report / hash
 # ---------------------------------------------------------------------------
 
 
 def cmd_next(work: Work, ids: Optional[List[int]] = None) -> List[int]:
-    pool = ids if ids else work.input_ids()
+    """Pending talks (and talks that failed once, with their retry left).
+    ids=None means every input; an empty list means none."""
+    pool = work.input_ids() if ids is None else ids
     return [t for t in pool if work.input(t).exists() and work.status(t) in ("pending", "failed")]
 
 
+def read_claim(path: Path) -> Dict[str, Any]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
 def cmd_claim(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
-    claimed, skipped = [], {}
+    """Claim the talks this run may start (§7 Avoiding clashes). A claim from
+    another run younger than CLAIM_STALE_SECONDS is respected; an older one is
+    stale and taken over. `jobs` gives each claimed talk's attempt: 2, with the
+    stored errors, for a talk that failed once and still has its retry."""
+    claimed, skipped, jobs = [], {}, []
     for tid in ids:
         st = work.status(tid) if work.input(tid).exists() else "no input"
-        if st in ("final", "exhausted", "no input"):
+        if st in ("final", "exhausted", "parked", "no input"):
             skipped[tid] = st
             continue
         path = work.claim(tid)
         if path.exists():
-            try:
-                c = json.loads(path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                c = {}
+            c = read_claim(path)
             if c.get("run") != run and time.time() - float(c.get("at_epoch", 0)) < CLAIM_STALE_SECONDS:
                 skipped[tid] = f"claimed by {c.get('run')}"
                 continue
         write_atomic(path, dump({"run": run, "at": now_iso(), "at_epoch": time.time()}))
         claimed.append(tid)
-    return {"claimed": claimed, "skipped": skipped}
+        if st == "failed":
+            rec = read_json(work.failed(tid))
+            jobs.append({"id": tid, "attempt": int(rec.get("attempt", 1)) + 1, "errors": rec.get("reasons", [])})
+        else:
+            jobs.append({"id": tid, "attempt": 1, "errors": []})
+    return {"claimed": claimed, "skipped": skipped, "jobs": jobs}
 
 
-def cmd_report(work: Work) -> Dict[str, Any]:
+def cmd_release(work: Work, run: str, ids: List[int], count_failure: Iterable[int] = (),
+                reason: str = "") -> Dict[str, Any]:
+    """Drop this run's claims on talks with no raw/ file (the agent failed
+    outright, or writing raw/ failed), so the next attempt of the batch, a new
+    run, can take them at once instead of waiting for the claim to go stale.
+    Claims held by other runs are left alone. Talks in count_failure get one
+    more outright agent failure recorded; at MAX_AGENT_FAILURES they're parked."""
+    released, kept, parked = [], {}, []
+    for tid in count_failure:
+        if not work.input(tid).exists():
+            continue
+        n = work.agent_failure_count(tid) + 1
+        prev = read_json(work.agent_failures(tid)) if work.agent_failure_count(tid) else {}
+        write_atomic(work.agent_failures(tid), dump({
+            "input_sha256": work.input_sha(tid), "count": n,
+            "failures": (prev.get("failures") or []) + [{"run": run, "at": now_iso(), "reason": reason[:500]}]}))
+        if n >= MAX_AGENT_FAILURES:
+            parked.append(tid)
+    for tid in ids:
+        path = work.claim(tid)
+        if not path.exists():
+            continue
+        holder = read_claim(path).get("run")
+        if holder != run:
+            kept[tid] = f"held by {holder}"
+        elif work.raw(tid).exists():
+            kept[tid] = "raw waiting for validate"
+        else:
+            _remove(path)
+            released.append(tid)
+    return {"released": released, "kept": kept, "parked": parked}
+
+
+def reason_key(reason: str) -> str:
+    """A failure reason with its specifics taken out, so reports can count kinds:
+    "kicker has 31 words; it must have 12–28" -> "kicker has N words; it must have N–N"."""
+    s = re.sub(r"'[^']*'|\"[^\"]*\"", "…", reason)
+    s = re.sub(r"\[[^\]]*\]", "[…]", s)
+    s = re.sub(r"\bP\d+(\+P\d+)*", "P#", s)
+    return re.sub(r"\d+(\.\d+)?", "N", s).strip()
+
+
+DEFAULT_PROVIDER_LOGS = Path.home() / ".t3" / "userdata" / "logs" / "provider"
+
+
+def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any]]:
+    """Time and usage of one agent session, from T3's provider log for its thread
+    (events.<thread id, ':' as '-'>.log). None when there's no log."""
+    if not thread_id:
+        return None
+    path = logs / f"events.{thread_id.replace(':', '-')}.log"
+    if not path.is_file():
+        return None
+    out: Dict[str, Any] = {"requests": 0, "largest_request_tokens": 0, "duration_ms": None,
+                           "output_tokens": None, "cost_usd": None, "five_hour_utilization": []}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            i = line.find("{")
+            if i < 0 or ('"message_start"' not in line and '"result"' not in line and "rate_limit_info" not in line):
+                continue
+            try:
+                payload = (json.loads(line[i:]).get("event") or {}).get("payload") or {}
+            except json.JSONDecodeError:
+                continue
+            ev = payload.get("event") or {}
+            if ev.get("type") == "message_start":
+                u = (ev.get("message") or {}).get("usage") or {}
+                size = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+                out["requests"] += 1
+                out["largest_request_tokens"] = max(out["largest_request_tokens"], size)
+            if payload.get("type") == "result":
+                out["duration_ms"] = payload.get("duration_ms")
+                out["output_tokens"] = (payload.get("usage") or {}).get("output_tokens")
+                out["cost_usd"] = payload.get("total_cost_usd")
+            rl = payload.get("rate_limit_info") or {}
+            five = ((rl.get("unifiedWindows") or {}).get("five_hour") or {}).get("utilization")
+            if five is not None:
+                out["five_hour_utilization"].append(five)
+    return out
+
+
+def _attempts(work: Work, tid: int) -> List[Dict[str, Any]]:
+    """Every validated answer for a talk: {attempt, status, reasons, raw, thread_id, provenance}."""
+    out = []
+    for path, status in ((work.final(tid), "final"), (work.failed(tid), "failed")):
+        if not path.exists():
+            continue
+        rec = read_json(path)
+        if not work.is_current(rec, tid):
+            continue
+        prov = rec.get("provenance") or {}
+        for e in prov.get("earlier_attempts") or []:
+            out.append({"attempt": e.get("attempt"), "status": "failed", "reasons": e.get("reasons") or [],
+                        "raw": e.get("raw"), "thread_id": e.get("thread_id"), "provenance": None})
+        if status == "final":
+            raw = {k: v for k, v in rec.items() if k not in ("provenance", "advisories")}
+            out.append({"attempt": prov.get("attempt"), "status": "final", "reasons": [], "raw": raw,
+                        "thread_id": prov.get("thread_id"), "provenance": prov})
+        else:
+            out.append({"attempt": rec.get("attempt"), "status": "failed", "reasons": rec.get("reasons") or [],
+                        "raw": rec.get("raw"), "thread_id": prov.get("thread_id"), "provenance": prov})
+    return out
+
+
+def _quantiles(xs: List[float]) -> Optional[Dict[str, float]]:
+    if not xs:
+        return None
+    xs = sorted(xs)
+    return {"n": len(xs), "min": xs[0], "median": xs[len(xs) // 2], "max": xs[-1]}
+
+
+def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optional[Path] = None) -> Dict[str, Any]:
+    """Progress counts, failures by reason, agent failures from the workflow's run
+    logs (runs/*.json), and time and usage per agent session from T3's provider logs."""
+    pool = work.input_ids() if ids is None else [t for t in ids if work.input(t).exists()]
     counts: Dict[str, int] = {}
-    for tid in work.input_ids():
+    for tid in pool:
         st = work.status(tid)
         counts[st] = counts.get(st, 0) + 1
     raw_dir = work.root / "raw"
-    counts["raw_waiting"] = len(list(raw_dir.glob("*[0-9].json"))) if raw_dir.is_dir() else 0
-    counts["inputs"] = len(work.input_ids())
-    return counts
+    counts["raw_waiting"] = sum(work.raw(t).exists() for t in pool)
+    counts["inputs"] = len(pool)
+
+    by_reason: Dict[str, Dict[str, Any]] = {}
+    attempts_all: Dict[int, List[Dict[str, Any]]] = {}
+    for tid in pool:
+        atts = _attempts(work, tid)
+        attempts_all[tid] = atts
+        for a in atts:
+            for r in a["reasons"]:
+                k = reason_key(r)
+                e = by_reason.setdefault(k, {"count": 0, "talks": []})
+                e["count"] += 1
+                if tid not in e["talks"]:
+                    e["talks"].append(tid)
+    first_try = [a for atts in attempts_all.values() for a in atts if a["attempt"] == 1]
+
+    agent_failures: Dict[str, Dict[str, Any]] = {}
+    walls: List[float] = []
+    runs_dir = work.root / "runs"
+    pool_set = set(pool)
+    for p in sorted(runs_dir.glob("*.json")) if runs_dir.is_dir() else []:
+        for t in read_json(p).get("talks") or []:
+            if t.get("id") not in pool_set:
+                continue
+            if t.get("agent") == "failed":
+                k = reason_key(str(t.get("reason") or ""))[:200]
+                e = agent_failures.setdefault(k, {"count": 0, "talks": []})
+                e["count"] += 1
+                e["talks"].append(t.get("id"))
+            if t.get("started_at") and t.get("ended_at"):
+                try:
+                    a = datetime.fromisoformat(t["started_at"].replace("Z", "+00:00"))
+                    b = datetime.fromisoformat(t["ended_at"].replace("Z", "+00:00"))
+                    walls.append((b - a).total_seconds())
+                except ValueError:
+                    pass
+
+    logs = provider_logs or DEFAULT_PROVIDER_LOGS
+    sessions = []
+    for tid, atts in attempts_all.items():
+        for a in atts:
+            u = thread_usage(a["thread_id"], logs)
+            if u:
+                sessions.append({"talk_id": tid, "attempt": a["attempt"], **u})
+    util = [x for s in sessions for x in s["five_hour_utilization"]]
+    biggest = max(sessions, key=lambda s: s["largest_request_tokens"], default=None)
+    return {
+        "counts": counts,
+        "parked": {t: read_json(work.agent_failures(t)).get("failures") for t in pool if work.status(t) == "parked"},
+        "first_try": {"answers": len(first_try), "passed": sum(a["status"] == "final" for a in first_try)},
+        "failures_by_reason": dict(sorted(by_reason.items(), key=lambda kv: -kv[1]["count"])),
+        "agent_failures": dict(sorted(agent_failures.items(), key=lambda kv: -kv[1]["count"])),
+        "time": {"agent_s": _quantiles([s["duration_ms"] / 1000 for s in sessions if s["duration_ms"]]),
+                 "wall_s_group_start_to_raw": _quantiles(walls)},
+        "usage": {
+            "sessions_with_logs": len(sessions),
+            "largest_request_tokens": biggest["largest_request_tokens"] if biggest else None,
+            "largest_request_talk": biggest["talk_id"] if biggest else None,
+            "output_tokens": _quantiles([s["output_tokens"] for s in sessions if s["output_tokens"] is not None]),
+            "cost_usd_api_equivalent": round(sum(s["cost_usd"] or 0 for s in sessions), 4),
+            "five_hour_utilization_seen": [min(util), max(util)] if util else None,
+        },
+    }
 
 
 def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
@@ -797,6 +1342,257 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# labels / sample / score-labels / testwork / version
+# ---------------------------------------------------------------------------
+
+# Raised when the workflow needs a command or output this script didn't have
+# before; the workflow refuses to start against an older script.
+SCRIPT_API = 3
+
+LABELS_TEXT_SOURCE = (
+    "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
+    "read the same thing. Official preview and kicker come from core db talk_metadata (html-unescaped), "
+    "paragraphs from content db via process_talk_paragraphs. The stored kickers still have the glued-text "
+    "extraction bug that PR #29 fixed in code (and #32's footnote fix is pending): they change only when the "
+    "build reruns. After that, rerun `labels` and `prepare`; score-labels flags a label whose input_sha256 "
+    "no longer matches the talk's input. Matching ignores parenthetical or glued scripture citations "
+    "(strip_citations); nothing is stripped from stored data or inputs."
+)
+
+
+def spec_method(inp: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """The §1/§2 measurements as first run (method notes, kicker_test.py), with
+    no citation handling: used only to reproduce the spec's counts."""
+    paras = [p["text"] for p in inp["paragraphs"]]
+    body, first2 = norm(" ".join(paras)), norm(" ".join(paras[:2]))
+    out: Dict[str, Optional[str]] = {"preview": None, "kicker": None}
+    pv = inp["official"].get("preview")
+    if pv:
+        n80 = norm(pv)[:80]
+        out["preview"] = "opening_lines" if n80 in first2 else "later_in_talk" if n80 in body else "not_found"
+    k = inp["official"].get("kicker")
+    if k:
+        nk = norm(k)
+        out["kicker"] = "exact" if nk and nk in body else "partial" if sixgram_hit(nk, body) >= 0.5 else "none"
+    return out
+
+
+def survey(ids: Optional[Iterable[int]] = None):
+    """Every GC talk (or ids) through build_inputs, with its measured labels,
+    the input's sha256, words, non-sermon kind and sample group."""
+    for tid, inp, err in build_inputs(gc_talk_ids() if ids is None else ids):
+        if err:
+            yield {"talk_id": tid, "error": err}
+            continue
+        lab = measure_labels(inp)
+        ns = nonsermon_kind(inp, lab)
+        yield {
+            "talk_id": tid, "inp": inp, "labels": lab, "input_sha256": sha256_bytes(dump(inp)),
+            "words": talk_words(inp), "nonsermon": ns, "group": sample_group(inp, lab, ns),
+            "subkind": ns or ("editorial_note" if group_editorial(lab) else None),
+            "editorial": "editorial_note" in (lab.get("preview_kind"), lab.get("kicker_kind")),
+            "spec": spec_method(inp),
+        }
+
+
+def _db_paths() -> Dict[str, str]:
+    sys.path.insert(0, str(REPO))
+    import db
+    return {"core": db.CORE_DB_PATH, "content": db.CONTENT_DB_PATH}
+
+
+def outside_work(work: Work, path: Path) -> Path:
+    """Measured labels and the sample stay out of the agents' project folder,
+    where a full-access agent could read them and bias the label check."""
+    p, root = Path(path).resolve(), work.root.resolve()
+    if p == root or root in p.parents:
+        raise SystemExit(f"{path} is inside the work folder {work.root}; measured labels and the sample go outside it "
+                         f"(default {DEFAULT_MEASURED})")
+    return Path(path)
+
+
+def cmd_labels(work: Work, measured: Path = DEFAULT_MEASURED, out_path: Optional[Path] = None,
+               ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """Measure official_preview_kind / official_kicker_kind for every GC talk
+    with an official value and write <measured>/labels.json, outside the work folder."""
+    from collections import Counter
+    out_path = outside_work(work, out_path or Path(measured) / "labels.json")
+    labels, ambiguous, errors = {}, [], {}
+    kinds = {"preview": Counter(), "kicker": Counter()}
+    by_decade: Dict[str, Counter] = {}
+    spec = {"preview": Counter(), "kicker": Counter()}
+    measured = 0
+    for t in survey(ids):
+        tid = t["talk_id"]
+        if "error" in t:
+            errors[tid] = t["error"]
+            continue
+        measured += 1
+        lab, inp = t["labels"], t["inp"]
+        decade = (inp.get("date") or "????")[:3] + "0s"
+        for f in ("preview", "kicker"):
+            kinds[f][lab[f"{f}_kind"] or "missing"] += 1
+            sm = t["spec"][f] or "missing"
+            if f == "kicker" and sm == "none":
+                year = (inp.get("date") or "")[:4]
+                sm = "none_1971_1993" if "1971" <= year <= "1993" else "none_other_years"
+            spec[f][sm] += 1
+        by_decade.setdefault(decade, Counter())[lab["preview_kind"] or "missing"] += 1
+        if not (lab["preview_kind"] or lab["kicker_kind"]):
+            continue
+        rec = {k: v for k, v in lab.items() if k not in ("talk_id", "ambiguous")}
+        rec.update(official_preview=inp["official"]["preview"], official_kicker=inp["official"]["kicker"],
+                   input_sha256=t["input_sha256"])
+        if lab["ambiguous"]:
+            rec["ambiguous"] = lab["ambiguous"]
+            ambiguous.append({"talk_id": tid, "date": inp.get("date"), "notes": lab["ambiguous"]})
+        labels[str(tid)] = rec
+    doc = {
+        "heuristic_version": LABEL_HEURISTIC_VERSION,
+        "generated_at": now_iso(),
+        "text_source": LABELS_TEXT_SOURCE,
+        "db": _db_paths(),
+        "talks_measured": measured,
+        "with_official_value": len(labels),
+        "counts": {f: dict(sorted(c.items())) for f, c in kinds.items()},
+        "preview_by_decade": {d: dict(sorted(c.items())) for d, c in sorted(by_decade.items())},
+        "spec_method": {f: dict(sorted(c.items())) for f, c in spec.items()},
+        "ambiguous": ambiguous,
+        "errors": {str(k): v for k, v in errors.items()},
+        "labels": labels,
+    }
+    write_atomic(out_path, dump(doc))
+    return {k: v for k, v in doc.items() if k not in ("labels", "text_source")} | {"path": str(out_path)}
+
+
+def cmd_sample(work: Work, measured: Path = DEFAULT_MEASURED, seed: int = SAMPLE_SEED,
+               out_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Draw the §6 pilot sample (10 talks per group) and write <measured>/sample/pilot50.json,
+    plus nonsermons.json beside it with every talk the non-sermon heuristic found."""
+    out_path = outside_work(work, out_path or Path(measured) / "sample" / "pilot50.json")
+    talks, info = {}, {}
+    for t in survey():
+        if "error" in t:
+            continue
+        tid, inp = t["talk_id"], t["inp"]
+        talks[tid] = {k: t[k] for k in ("group", "subkind", "words", "editorial")}
+        info[tid] = {"date": inp.get("date"), "title": inp.get("title"), "speaker": inp.get("speaker_name"),
+                     "words": t["words"], "nonsermon": t["nonsermon"], "group": t["group"], "subkind": t["subkind"],
+                     "preview_kind": t["labels"]["preview_kind"], "kicker_kind": t["labels"]["kicker_kind"],
+                     "preview_pattern": t["labels"].get("preview_pattern"),
+                     "official_missing": inp["official_missing"]}
+    drawn = draw_sample(talks, seed)
+    rows = [{"talk_id": tid, **info[tid]} for g, _ in SAMPLE_GROUPS for tid in drawn["chosen"][g]]
+    from collections import Counter
+    doc = {
+        "seed": seed,
+        "generated_at": now_iso(),
+        "label_heuristic_version": LABEL_HEURISTIC_VERSION,
+        "per_group": SAMPLE_PER_GROUP,
+        "excluded": list(SMOKE_TEST_IDS),
+        "groups": [{"group": g, "definition": d, "pool": drawn["pool_sizes"][g], "ids": drawn["chosen"][g]}
+                   for g, d in SAMPLE_GROUPS],
+        "no_group": sum(1 for t in talks.values() if not t["group"]),
+        "forced": drawn["forced"],
+        "longest_talks": [{"talk_id": t, "words": talks[t]["words"], "group": talks[t]["group"]} for t in drawn["longest"]],
+        "ids": [r["talk_id"] for r in rows],
+        "talks": rows,
+    }
+    write_atomic(out_path, dump(doc))
+    ns = [{"talk_id": tid, **i} for tid, i in sorted(info.items()) if i["nonsermon"]]
+    write_atomic(out_path.parent / "nonsermons.json", dump({
+        "definition": "nonsermon_kind() in scripts/talk_metadata.py; first match of sustaining, report, "
+                      "read_for_speaker, brief_remarks",
+        "counts": dict(Counter(i["nonsermon"] for i in ns)), "talks": ns}))
+    return {"path": str(out_path), "seed": seed, "ids": doc["ids"], "forced": drawn["forced"],
+            "groups": {g["group"]: g["ids"] for g in doc["groups"]}}
+
+
+def cmd_score_labels(work: Work, measured: Path = DEFAULT_MEASURED, labels_path: Optional[Path] = None,
+                     ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """Compare Haiku's official_*_kind labels in final/ and failed/ (every attempt,
+    provenance.earlier_attempts included) with the measured labels (§6 label
+    check) and list every disagreement for hand reading."""
+    labels_path = labels_path or Path(measured) / "labels.json"
+    doc = read_json(labels_path)
+    labels = doc["labels"]
+    pool = work.input_ids() if ids is None else ids
+    tally = {f: {"final": {"agree": 0, "disagree": 0}, "all_attempts": {"agree": 0, "disagree": 0}}
+             for f in ("preview", "kicker")}
+    confusion: Dict[str, Dict[str, int]] = {"preview": {}, "kicker": {}}
+    disagreements, unlabelled, stale = [], [], []
+    for tid in pool:
+        if not work.input(tid).exists():
+            continue
+        lab = labels.get(str(tid))
+        atts = [a for a in _attempts(work, tid) if isinstance(a["raw"], dict)]
+        if not atts:
+            continue
+        if lab is None:
+            unlabelled.append(tid)  # no official preview or kicker: nothing to compare
+            continue
+        changed = lab.get("input_sha256") != work.input_sha(tid)
+        if changed:
+            stale.append(tid)
+        last = max(a["attempt"] or 0 for a in atts)
+        for a in atts:
+            for f in ("preview", "kicker"):
+                want = lab.get(f"{f}_kind")
+                got = a["raw"].get(f"official_{f}_kind")
+                gen = PREVIEW_GENERATED_FOR if f == "preview" else KICKER_GENERATED_FOR
+                if want is None:
+                    continue
+                ok = got == want
+                tally[f]["all_attempts"]["agree" if ok else "disagree"] += 1
+                is_final = a["status"] == "final" or (a["attempt"] == last and a["status"] == "failed")
+                if is_final:
+                    tally[f]["final"]["agree" if ok else "disagree"] += 1
+                    key = f"measured {want} / haiku {got}"
+                    confusion[f][key] = confusion[f].get(key, 0) + 1
+                if not ok:
+                    disagreements.append({
+                        "talk_id": tid, "field": f, "attempt": a["attempt"], "status": a["status"],
+                        "haiku": got, "measured": want, "measured_basis": lab.get(f"{f}_basis"),
+                        # Whether the two labels call for the same thing: generate alongside, or not.
+                        "same_generate": (got in gen) == (want in gen),
+                        "measured_ambiguous": lab.get("ambiguous", []),
+                        "official": lab.get(f"official_{f}"), "date": lab.get("date"),
+                        "input_changed_since_measured": changed,
+                    })
+    return {"labels": str(labels_path), "heuristic_version": doc.get("heuristic_version"),
+            "tally": tally, "confusion_final": confusion, "disagreements": disagreements,
+            "no_official_value": unlabelled, "input_changed_since_measured": stale}
+
+
+def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """A synthetic work folder for plumbing tests with a fake agent: for each
+    current final/ record in src, `copies` new talks (id 900000 + 10000*k + id)
+    with the same input under the new id, and fake/<id>.json holding the
+    recorded answer, which passes every check. No db, no agent."""
+    made = []
+    pool = src.input_ids() if ids is None else ids
+    for tid in pool:
+        if src.status(tid) != "final":
+            continue
+        inp = read_json(src.input(tid))
+        answer = {k: v for k, v in read_json(src.final(tid)).items() if k not in ("provenance", "advisories")}
+        for k in range(copies):
+            new = 900000 + 10000 * k + tid
+            write_atomic(out.input(new), dump(dict(inp, talk_id=new)))
+            write_atomic(out.root / "fake" / f"{new}.json", dump(dict(answer, talk_id=new)))
+            made.append(new)
+    for name in ("manifest.json", PROMPT_NAME):
+        if (src.root / name).exists():
+            write_atomic(out.root / name, (src.root / name).read_bytes())
+    return {"work": str(out.root), "ids": sorted(made)}
+
+
+def cmd_version() -> Dict[str, Any]:
+    return {"api": SCRIPT_API, "prompt_version": PROMPT_VERSION, "schema_version": SCHEMA_VERSION,
+            "label_heuristic_version": LABEL_HEURISTIC_VERSION}
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -804,6 +1600,8 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--work", type=Path, default=DEFAULT_WORK, help=f"work folder (default {DEFAULT_WORK})")
+    ap.add_argument("--measured", type=Path, default=DEFAULT_MEASURED,
+                    help=f"measured labels and the sample, outside the work folder (default {DEFAULT_MEASURED})")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--ids", type=int, nargs="+", required=True)
@@ -812,11 +1610,32 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("claim")
     p.add_argument("--run", required=True)
     p.add_argument("ids", type=int, nargs="+")
+    p = sub.add_parser("release")
+    p.add_argument("--run", required=True)
+    p.add_argument("--count-failure", type=int, nargs="*", default=[])
+    p.add_argument("--reason", default="")
+    p.add_argument("ids", type=int, nargs="*")
     p = sub.add_parser("validate")
     p.add_argument("ids", type=int, nargs="+")
-    sub.add_parser("report")
+    p = sub.add_parser("report")
+    p.add_argument("--ids", type=int, nargs="*")
+    p.add_argument("--provider-logs", type=Path)
     p = sub.add_parser("hash")
     p.add_argument("--skip-written", type=int, nargs="*", default=[])
+    p = sub.add_parser("labels")
+    p.add_argument("--out", type=Path)
+    p.add_argument("--ids", type=int, nargs="*")
+    p = sub.add_parser("sample")
+    p.add_argument("--seed", type=int, default=SAMPLE_SEED)
+    p.add_argument("--out", type=Path)
+    p = sub.add_parser("score-labels")
+    p.add_argument("--labels", type=Path)
+    p.add_argument("--ids", type=int, nargs="*")
+    p = sub.add_parser("testwork")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--copies", type=int, default=1)
+    p.add_argument("--ids", type=int, nargs="*")
+    sub.add_parser("version")
     a = ap.parse_args(argv)
     work = Work(a.work)
     if a.cmd == "prepare":
@@ -825,10 +1644,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_next(work, a.ids)
     elif a.cmd == "claim":
         out = cmd_claim(work, a.run, a.ids)
+    elif a.cmd == "release":
+        out = cmd_release(work, a.run, a.ids, a.count_failure, a.reason)
     elif a.cmd == "validate":
         out = cmd_validate(work, a.ids)
     elif a.cmd == "report":
-        out = cmd_report(work)
+        out = cmd_report(work, a.ids, a.provider_logs)
+    elif a.cmd == "labels":
+        out = cmd_labels(work, a.measured, a.out, a.ids)
+    elif a.cmd == "sample":
+        out = cmd_sample(work, a.measured, a.seed, a.out)
+    elif a.cmd == "score-labels":
+        out = cmd_score_labels(work, a.measured, a.labels, a.ids)
+    elif a.cmd == "testwork":
+        out = cmd_testwork(work, Work(a.out), a.copies, a.ids)
+    elif a.cmd == "version":
+        out = cmd_version()
     else:
         out = cmd_hash(work, a.skip_written)
     print(json.dumps(out, ensure_ascii=False))

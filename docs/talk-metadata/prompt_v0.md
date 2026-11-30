@@ -57,7 +57,7 @@ If the official field is empty (it's listed in `official_missing`), its kind is
 
 | Field | Kind | What it looks like | Do you generate one? |
 |---|---|---|---|
-| preview | `editorial_note` | A note about the address, not its content: "Address delivered at general conference Saturday morning, April 3, 1971", "(Read by President Thomas S. Monson…)", or a line not found in the talk that describes the occasion | yes |
+| preview | `editorial_note` | A note about the address, not its content: "Address delivered at general conference Saturday morning, April 3, 1971", "(Read by President Thomas S. Monson…)", 'Elder Joseph B. Wirthlin delivers a message titled "Spiritually Strong Homes and Families."' (a line that only names the talk), or a line not found in the talk that describes the occasion | yes |
 | preview | `opening_lines` | The talk's own first sentences, copied from P1 or P2 | yes |
 | preview | `pull_quote` | One sentence copied from later in the talk | yes |
 | preview | `summary` | A third-person summary: "Elder X teaches that…" | no |

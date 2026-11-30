@@ -67,19 +67,29 @@ a value is generated alongside it.
 | Field | Kind | Measured count | Generate? |
 |---|---|---|---|
 | preview | `missing` (driver) | 1,833 | yes |
-| preview | `editorial_note`: a note about the address, not its content, e.g. "Address delivered at general conference Saturday morning, April 3, 1971", "(Read by President Thomas S. Monson…)" | 32 | yes, alongside |
-| preview | `opening_lines`: the talk's first sentences | ~1,490 | yes, alongside (§4.4) |
-| preview | `pull_quote`: one sentence quoted from later in the talk | 1,012 | yes, alongside (§4.4) |
-| preview | `summary`: third person, "Elder X teaches that…" | 1,576 | no |
+| preview | `editorial_note`: a note about the address, not its content, e.g. "Address delivered at general conference Saturday morning, April 3, 1971", "(Read by President Thomas S. Monson…)", 'Elder Joseph B. Wirthlin delivers a message titled "Spiritually Strong Homes and Families."' | ≈479 | yes, alongside |
+| preview | `opening_lines`: the talk's first sentences | ≈1,526 | yes, alongside (§4.4) |
+| preview | `pull_quote`: one sentence quoted from later in the talk | ≈1,176 | yes, alongside (§4.4) |
+| preview | `summary`: third person, "Elder X teaches that…" | 897 | no |
 | kicker | `missing` (driver) | 3,715 | yes |
-| kicker | `editorial_note` (1971–1993) | ~39 | yes, alongside |
-| kicker | `quote`: a line from the talk, exact or lightly edited | ~2,157 | no |
+| kicker | `editorial_note` (1971–1993, plus 6236 and 7518) | 41 | yes, alongside |
+| kicker | `quote`: a line from the talk, exact or lightly edited | 2,155 | no |
 | topics | `missing` (driver) | 1,842 | yes |
 
 An editorial note means "needs generating". It never means "remove". The
 measured editorial-note labels combine a text pattern with a "not found in the
 talk" test. The pattern alone misses some, such as "Sisters from five different
 continents give us glimpses…".
+
+The counts above are the stored measured labels (`talk_metadata.py labels`,
+heuristic version 2, §6 "Measured labels"). The first measurement had 32
+editorial notes, 1,490 opening lines, 1,012 pull quotes and 1,576 summaries.
+The labels reproduce those counts with the first method, then correct it:
+- 442 previews, nearly all from 1991–1997, read "X delivers a message titled
+  …". They name the talk and say nothing of its content, so they move from
+  summary to `editorial_note`. That's William's decision (2026-11-30), and the
+  prompt gives one as an example.
+- Edited pull quotes (`…`, `[ ]`) move from summary to `pull_quote`.
 
 **Gaps since 2018 (614 talks):** every talk has its Church URI and preview.
 Only 3 kickers are missing (two solemn assemblies and the Hosanna Shout), and 1
@@ -511,6 +521,81 @@ Those show up in a small sample, so it's kept small.
 | 10 | 2010+ (control) |
 | 10 | Non-sermons: sustainings, audit reports, read-for-speaker, plus talks with editorial notes |
 
+**The drawn sample** (2026-11-30, `talk_metadata.py sample`, seed
+`20261130`). It's written to
+`/srv/projects/talk-metadata-measured/sample/pilot50.json`, outside the
+agents' folder (see "Measured labels"), and the inputs were prepared with
+`prepare --ids`. Each talk is in exactly one group: the non-sermon group is
+tested first, and the year ranges don't overlap. The smoke-test talks 1158,
+2459 and 8844 are left out. Drawn again after the non-sermon fixes below,
+with the same seed, against the rebuilt db (#29 and #32 kicker fixes).
+
+| Group | Exact membership | Pool | Drawn |
+|---|---|---|---|
+| `pre1971` | Session year ≤ 1970 and official preview, kicker and topics all missing (true of every talk up to 1970) | 1,809 | 119, 189, 288, 620, 687, 722, 1208, 1267, 1575, 1815 |
+| `opening_lines` | Session year 1971–1989 and the measured preview kind is `opening_lines` | 1,363 | 2009, 2391, 2675, 2777, 3162, 4704, 4725, 4791, 4802, 4806 |
+| `1990s` | Session year 1990–1999 | 718 | 5001, 5322, 5395, 5552, 5628, 5924, 6059, 6068, 6152, 6160 |
+| `2010plus` | Session year ≥ 2010 | 1,174 | 7754, 7837, 7852, 8100, 8128, 8130, 8132, 8159, 8393, 8536 |
+| `nonsermon` | A detected non-sermon (below), or a measured `editorial_note` preview or kicker, any year | 111 | 525, 1231, 2301, 2838, 3130, 3650, 3725, 5266, 8037, 8293 |
+
+- 733 talks are in no group: 1971–1989 talks without an opening-line preview,
+  and 2000–2009.
+- **The "delivers a message titled" previews stay in their year group.**
+  They're the normal 1991–1997 preview (442 talks). Moving them to the
+  non-sermon group would leave a 1990s group of 282 talks that doesn't
+  represent the decade. Five of the drawn 1990s talks have one (5001–5628).
+- **The non-sermon group is drawn round-robin** over five sub-kinds
+  (sustaining, report, read_for_speaker, brief_remarks, editorial_note), at
+  random within each, so it holds 2 of each: 3130 and 8293 sustaining; 1231
+  and 2838 reports; 3650 and 3725 read for the speaker; 525 and 8037 brief
+  remarks; 2301 and 5266 editorial notes.
+- **Forced in:** 1267 ("The Correlation Program", 1963, 6,859 words, the
+  longest GC talk), replacing 1503. None of the 10 longest talks came up in
+  the draw, and the §6 100k-token gate needs one. A forced talk replaces one
+  of its own group, never an earlier forced talk; in the non-sermon group it
+  replaces one of the same sub-kind, so the spread stays even. No editorial
+  note had to be forced: 2301, 3650 and 3725 have both an editorial preview
+  and kicker, 5266 an editorial kicker, and 5001–5628 the 1990s title line.
+- **What the redraw changed.** 23 of the first draw's 50 are still in. The
+  first draw was 118, 188, 287, 618, 685, 720, 1206, 1267, 1573, 1813 /
+  2009, 2391, 2675, 2777, 3161, 4703, 4724, 4790, 4801, 4804 / the same
+  1990s ten / 7754, 7836, 7851, 8098, 8126, 8128, 8130, 8157, 8390, 8534 /
+  1231, 2001, 2838, 3650, 3725, 4805, 5183, 7025, 8293, 8427. The non-sermon
+  fixes moved 525 and 24 out of `pre1971`, and 7770 and 7995 out of
+  `2010plus`, so the same seed lands one place over in those sorted pools
+  (118 → 119 and so on). The non-sermon group changed with its pool (106 →
+  111). The 1990s pool didn't change, and neither did its ten.
+
+**Non-sermon heuristic** (`nonsermon_kind`; first match wins). All 69 talks it
+finds are listed in `sample/nonsermons.json` beside `pilot50.json`.
+
+| Kind | Rule | Found |
+|---|---|---|
+| sustaining | Title "Solemn Assembly" or "Hosanna Shout", or 2 or more vote phrases, any length ("manifest it by the uplifted hand", "All in favor, please manifest it", "Any who may be opposed may…", "it is proposed that … be sustained") | 5: 3130, 7626, 8293, 8452, 8836 |
+| report | Title "Report from/of/on …" or "…: A Report", or audit or statistical-report wording in P1–P2 | 11: the four 1962 Correlation Committee reports, four 1949–1959 mission-tour reports, 1350, 2838, 3500 |
+| read_for_speaker | Official preview or kicker "(Read by …)", or "his message was read by" in P1–P2 | 6: 3309, 3650, 3725, 3804, 4578, 4775 |
+| brief_remarks | Title Welcome, Opening/Closing/Concluding/Introductory Remarks or Message, Introduction, Remarks, Invocation, Benediction, Until/Till We Meet Again, A Word at Closing; under 1,000 words | 47 |
+
+Vote phrases, counted on all 5,911 talks: 3130 has 19, 8293 and 8836 15
+each, 7626 2, and 7025 and 3125 one each. One phrase is a sermon that
+mentions or embeds a vote, so the count beats a word limit.
+
+What the review's fixes changed:
+
+| Talk | Before | After | Why |
+|---|---|---|---|
+| 3130 (1978, 1,539 words) | sermon | sustaining | "All in favor, please manifest it": the comma broke the old pattern |
+| 7025 (2004, "Condition of the Church") | sustaining | sermon | one vote phrase |
+| 24, 3385 ("Remarks"), 525 ("Invocation"), 7770 and 7995 ("Till We Meet Again") | sermon | brief_remarks | titles added |
+
+The GC set has almost no standalone sustainings or audit reports. The SCI
+release leaves most of them out, so the sustaining and report kinds are
+small. The length limit on brief remarks keeps out the 1940s–50s "Closing
+Address" talks, which are full sermons (1,000–4,500 words). Calls to read by
+hand: 7626 is a welcome talk with a sustaining vote in it. The mission-tour
+reports (392, 747, 874, 982) and 3500 ("A Report of My Stewardship") may read
+as sermons. 3385 ("Remarks", 1980) is about a postage stamp.
+
 **Mechanical gates, over all 50:**
 
 - Schema-valid on the first try for at least 48 of the 50. No talk fails after
@@ -527,6 +612,118 @@ are compared with the labels measured in §1, on every talk that has an
 official value. Every disagreement is read. Haiku keeps the labelling job if
 it's at least as accurate as the measurement. Otherwise the driver assigns the
 labels.
+
+- `talk_metadata.py score-labels` does the comparison. It reads every answer
+  in `final/` and `failed/`, `provenance.earlier_attempts` included, and lists
+  each disagreement with the official text and the measured rule that fired.
+  It also says whether the two labels call for the same thing
+  (`same_generate`): `opening_lines` and `pull_quote` both generate a preview,
+  so a disagreement between them changes nothing. A tally is kept for each
+  talk's final answer and for all attempts.
+- A label measured on an input that has changed since (`input_sha256`) is
+  flagged, not silently compared.
+
+### Measured labels (heuristic version 2)
+
+`talk_metadata.py labels` writes `/srv/projects/talk-metadata-measured/labels.json`.
+It covers the 4,086 GC talks with an official preview or kicker: their kinds,
+the rule that fired, how much of the text was found, the official text, and
+the hash of the talk's input. It reads each talk through the same
+`build_inputs` that `prepare` uses, so the measurement sees exactly the text
+Haiku gets.
+
+**Outside the agents' folder.** The agents run with full access in the work
+folder, so a label file there could be read and bias the label check. The
+labels and the sample live in `/srv/projects/talk-metadata-measured/`
+(`--measured` changes it). `labels`, `sample` and `score-labels` refuse a path
+inside the work folder. Nothing under `/srv/projects/talk-metadata-work/`
+holds a measured label. The workflow never reads them.
+
+**Text.** Measured on the db rebuilt 2026-11-30 with the #29 and #32 kicker
+fixes (main 8420d75). Against the labels from before the rebuild:
+- 29 stored kickers changed.
+- **No label kind changed.**
+- Kicker matches only got better: 7 partial → exact, 6 first-80-characters →
+  exact, 3 not found → exact (6069, 6074, 6426, where the glued text had
+  broken the match), and 7498 not found → partial.
+- Every pilot input's hash matches its label's (38 talks; the other 12 have
+  no official preview or kicker).
+
+After any later rebuild, rerun `labels` and `prepare` together;
+`score-labels` flags a label whose input has changed since.
+
+**Citations.** Matching ignores any parenthetical that holds a chapter and
+verse ("(Isaiah 7:15)", "(see 3 Nephi 27:21; Mosiah 26:22; 27:13)") and a
+citation glued onto the end, because the paragraphs carry those as footnotes.
+That's for matching only; nothing is stripped from stored data or inputs.
+8738's kicker still isn't found with its citation dropped: it's a paraphrase
+("This is the Savior's gospel, and this is His Church"), so it's a `quote`.
+Version 2 differs from version 1 only in this wider citation match. It moved
+6 previews between "exact" and "first 80 characters" and changed no kind.
+
+**Rules.** Text is normalized as in the method notes, after the citations
+above are dropped. "Found" means the whole text is a span of the talk, or its
+first 80 characters are, or at least half of its 6-word runs are (the
+kicker_test.py measure).
+
+| Kind | Rule, in order |
+|---|---|
+| preview `editorial_note` | Not found in the talk, and an editorial pattern matches: "Address delivered…", "(Read by…", "The following sermon/is…", "This address…" / "Part of this address…", "videotape presentation", "From a satellite broadcast", "prepared this article", "Special Message…", "give us glimpses of", "X's address at the…", "X delivers a message titled…", or a bare name ("Linda K. Burton", 2014) |
+| preview `opening_lines` | Found in P1–P2 (fully, or by its first 80 characters; a partial match only when it isn't a third-person summary) |
+| preview `pull_quote` | Found later in the talk, on the same terms. Also a line not found that isn't third person: a paraphrase in the speaker's voice (17 talks, 1997–2015, all flagged ambiguous) |
+| preview `summary` | Third person: a title and name followed by a verb near the start ("Elder Lynn G. Robbins of the Seventy teaches", "Using imagery from …, Elder Holland gives"). Any title and name passes, because the Church's own summaries misspell some (Causée, Bowens). A summary that borrows the talk's words is still a summary. |
+| kicker `editorial_note` | Not found, and an editorial pattern matches or the year is 1971–1993 |
+| kicker `quote` | Everything else: found, or not found after 1993 (a paraphrase in the speaker's voice, §2) |
+
+**Reproducing the first measurement.** `labels.json` also records the counts
+from the method as first run (`spec_method`): preview 80-character prefix only,
+kicker_test.py on the kicker, no citation handling. These are from before the
+rebuild; after it the kicker rows read 1,739 / 365 / 39 + 53, because the
+fixed kickers match better.
+
+| Measure | Spec | Reproduced | Note |
+|---|---|---|---|
+| Preview missing | 1,833 | 1,833 | |
+| Opening lines (prefix in P1–P2) | 1,490 | 1,490 | |
+| Found later (pull quotes) | 1,012 | 1,012 | |
+| Not found (the spec's summaries) | 1,576 | 1,576 | |
+| Kicker exact | 1,722 | 1,723 | 8262. Its kicker spans P35–P37. kicker_test.py joins Weaviate's paragraphs in the order the query returns them, not by paragraph number, and missed the span. |
+| Kicker partial | 378 | 377 | the same talk |
+| Kicker not found | 96 (39 + 57) | 96 (39 + 57) | |
+
+**What the measured labels change, and why:**
+
+| Kind | Spec | Measured | Difference |
+|---|---|---|---|
+| preview `editorial_note` | 32 | 479 | 442 "X delivers a message titled …" (437 from 1991–1997, 5 from 1972–1980), plus 37 others. The spec's list of 32 wasn't saved. These labels find 31 of the kinds it describes (address delivered 22, read by 5, "the following" 1, videotape 1, "this address" 1, satellite broadcast 1) and 6 new ones: four 2014 previews that are only a name (8071–8074) and two "Elder X's address at the October 2014 General Conference" (8048, 8050). |
+| preview `opening_lines` | 1,490 | 1,526 | +36. 9 found once a citation is ignored ("“Will a man rob God?” (.) This…"), 27 edited first lines found by their 6-word runs. |
+| preview `pull_quote` | 1,012 | 1,176 | +164. Edited pull quotes from 1997–2013 with `…` or `[ ]`, which the 80-character test can't find, plus the 17 paraphrases. |
+| preview `summary` | 1,576 | 897 | Only third-person summaries are left, all from 2010 on |
+| kicker `editorial_note` | ~39 | 41 | The 39, plus 6236 ("From a satellite broadcast… 1999") and 7518 ("President Faust prepared this article…", 2007). The patterns alone catch all 41. |
+| kicker `quote` | ~2,157 | 2,155 | |
+
+**Hand check.** Five random talks of each label (seed 42) were read against
+their text. All 30 were right. Examples: 5607 "Henry B. Eyring delivers a
+message titled…" (editorial note); 2545 opening lines from P1; 6283 pull
+quote from P15 of 17; 8626 "Elder Sitati teaches how…" (summary); 5265
+"Sisters from five different continents…" (editorial kicker); 7888 kicker
+exact in P8.
+
+**Ambiguous, read these if Haiku disagrees** (43 flagged in `labels.json`):
+
+- 17 previews from 1997–2015 that aren't found and aren't third person, e.g.
+  6611 "Fill your mind with truth; fill your heart with love…". Labelled
+  `pull_quote` (a paraphrase); `summary` is arguable.
+- 26 opening-line or pull-quote previews only half found (6-word-run share
+  0.50–0.58).
+- 2000s talks whose pull quote comes from P1–P2 count as `opening_lines`
+  under the method notes (61 in the 2000s, e.g. 7646). Both kinds generate a
+  preview, so this doesn't change what's made.
+- 5410 (1993): the preview "Combatting Spiritual Drift—Our Global Pandemic" is
+  a heading inside the talk, so it measures as `pull_quote`.
+
+The 1990s "delivers a message titled" line is settled: an editorial note
+(William, 2026-11-30). The prompt names it as an example.
 
 **Human review:** William reads 15 talks, 3 from each group, and scores each
 generated field good / acceptable / wrong.
@@ -587,32 +784,97 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
 
 - **Parent, `talk-meta`:** `concurrency: 1`, started once per prompt version
   with the key `run-pv<N>`. There's no `every()` trigger. It saves roughly 60
-  invokes plus any usage waits.
-  1. `step.try("pick")` gets all pending talk IDs once, splits them into
-     batches of 100, and saves the list.
-  2. For each batch: `invoke(\`batch-<n>\`, talkBatch, { ids, attempt }, { key: \`pv<N>/batch-<n>/a<attempt>/\` })`.
+  invokes plus any usage waits. Payload `{ ids?, usage_wait? }`.
+  1. `step.try("pick")` first checks that the script is new enough
+     (`talk_metadata.py version` reports `api` ≥ the workflow's `SCRIPT_API`,
+     now 3), then gets the pending talk IDs once, splits them into batches of
+     100, and saves the list. An empty `ids` list means no talks, never "all".
+  2. For each batch: `invoke(\`batch-<n>-a<attempt>\`, talkBatch, { ids, attempt }, { key: \`<run id>/pv<N>/batch-<n>/a<attempt>/\` })`.
      `invoke` waits for the child to end, including while it is paused.
-  3. If a child reports `usage_blocked`: `sleep(\`usage-wait-<n>\`, "30 minutes")`,
-     then invoke the same batch again with `attempt` + 1. Talks already in
-     `final/` are skipped.
-  4. If a child reports `quality_stop`: `ask(\`quality-<n>\`)` in Needs you,
-     with the choices continue or stop.
+  3. If a child reports `usage_blocked`: `sleep(\`usage-wait-<n>-a<attempt>\`, usage_wait)`,
+     then invoke the same batch again with `attempt` + 1. `usage_wait`
+     defaults to 30 minutes; the tests pass "1 minute". Talks already in
+     `final/` are skipped. After 48 usage waits in a row (a day) the run
+     stops. Any child that isn't `usage_blocked` resets the count.
+  4. If a child reports `quality_stop`: `ask(\`quality-<n>-a<attempt>\`)` in
+     Needs you, with the choices continue or stop. Stop (or no answer) ends
+     the run. Continue invokes the same batch again with `attempt` + 1. That
+     child skips the talks in `final/` and the exhausted ones, does the rest,
+     and counts its own failures afresh, so it asks again only if it crosses
+     20% again.
   5. At the end, return the counts. There's no retry pass: a talk in `failed/`
      has already had its one retry (§3).
 - **Child, `talk-batch`:** payload `{ ids, attempt }`, about 150–250 saved
   entries.
-  1. Work through the ids in groups of 5–10 agents, 5 at a time. Each talk is
-     `agent.try(\`talk-<id>\`, …)`. After each group, `step.try(\`save-<n>\`)`
-     writes `raw/` and runs `validate`. A talk already in `final/` is skipped
-     inside that step.
-  2. If every agent in a group failed, end at once and return
-     `{ outcome: "usage_blocked", done, failed }`.
-  3. If more than 20% of validated talks failed our checks (counted from 10
-     talks on), end and return `{ outcome: "quality_stop", reasons }`. The
-     parent asks the question, so there's only one place to answer.
-  4. Otherwise return `{ outcome: "done", done, failed }`.
+  1. Work through the ids in groups of 5, all 5 at a time. `claim` returns a
+     job per talk it may start, with its attempt: 2, and the stored errors,
+     for a talk that failed once and still has its retry. Each talk is
+     `agent.try(\`talk-<id>-a<attempt>\`, …)`. After each group,
+     `step.try(\`save-<n>\`)` runs `validate`. A talk already in `final/` is
+     skipped inside that step.
+  2. **The retry round** takes the talks that failed our checks in this
+     round. `validate` drops their claims, so the round claims them again
+     (`claim-<n>-retry`), which also gives their attempt and errors. A verdict
+     marked `already` is an old record: this round's agent wrote nothing
+     (it failed outright). It isn't retried, because that would reuse the
+     step name `talk-<id>-a2`.
+  3. **A talk with no `raw/` file** (its agent failed outright, or writing
+     `raw/` failed) stays pending, and `release` drops its claim. Then the
+     next attempt of the batch (a new run) can start it at once instead of
+     waiting 30 minutes for the claim to go stale. An outright failure that
+     isn't a usage limit also counts against the talk
+     (`agent_failures/<id>.json`). At 2 the talk is **parked**: `next` and
+     `claim` leave it out, and `report` lists it with its reasons. To try it
+     again, delete that file. One talk that always times out can't hold up
+     the run.
+  4. After each group the child writes `runs/<run id>.json` (every talk's
+     agent outcome, reason, times, and the hash check). `report` reads it.
+  5. **`usage_blocked`** needs evidence, in a group or its retry round: a
+     failed agent whose reason looks like a usage or rate limit, or every
+     agent of the round failed and there were at least 2. A failed
+     `agent.try` carries `reason` as "the agent's turn was cut short:
+     <detail>", "…was stopped: <detail>", "the agent could not be started: …"
+     or "the agent did not return a result…" (read from the T3 0.1.14
+     server). On a Claude usage limit the detail is "Claude API rate limit
+     reached. Try again later.", "API Error: Request rejected (429) …" or
+     Claude Code's own "…hit your limit…" line, and an overloaded API (529)
+     is waited out the same way. A timeout reads "it was not done after 15m"
+     and doesn't count. So a lone talk that times out (a group of one, e.g.
+     1267) is not mistaken for usage running out. The child ends at once and
+     returns `{ outcome: "usage_blocked", done, failed }`.
+  6. **Quality stop:** more than 20% of the talks validated in this run
+     failed our checks (counted from 10 talks on). The child ends and returns
+     `{ outcome: "quality_stop", reasons }`, and the parent asks the
+     question, so there's only one place to answer. Verdicts marked `already`
+     count as neither done nor failed: they weren't validated in this run. A
+     retry whose agent failed (say, usage ran out mid-retry) can't raise a
+     false quality stop.
+  7. Otherwise return `{ outcome: "done", done, failed }`.
 - **Both workflows go in the same file,** so `invoke` gets the child
-  definition directly. Raise both versions together.
+  definition directly. Raise both versions together. They're at version 3
+  (the test pair at 2).
+- **Paths:** `SCRIPT` is
+  `/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py`, a stable
+  worktree with `talk-metadata/build` checked out, and `PYTHON` is the main
+  checkout's venv (`lds-sci-mcp-xl04c7JH`). That venv has everything the
+  script imports. The commands the workflow runs (`version`, `next`, `claim`,
+  `release`, `validate`, `hash`) open no database; `SCI_DB_DIR` is passed
+  anyway. Pull that worktree to update the script. Don't commit in it. The
+  measured labels and the sample are in `/srv/projects/talk-metadata-measured/`,
+  which the workflow never reads.
+- **Plumbing tests:** the same file defines `talk-meta-test` and
+  `talk-batch-test`. They run the same parent and child bodies with a fake
+  agent in a throwaway work folder made by `talk_metadata.py testwork`, so
+  they spend no usage. The fake answers with a recorded passing answer, or
+  fails the way an agent would, with T3's own reason text:
+  - `agent_fail_below_batch_attempt`: usage ran out
+  - `agent_fail_ids`: a timeout, every try
+  - `bad_ids` / `bad_attempts`: an answer that fails our checks
+  - `retry_fail_ids` / `retry_fail_reason` / `retry_fail_below_batch_attempt`:
+    the retry's agent fails outright
+
+  `talk-meta-test` refuses the real work folder. Runs and results:
+  SMOKE_TEST.md, "Before the 50-talk pilot".
 - **Where to watch:** in Open workflows, the parent shows overall progress
   and each child holds its batch's agent threads. Don't poll
   `t3 workflow show --json` in a tight loop; on a big run it's heavy. Use
@@ -664,7 +926,9 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
   time) when it starts a talk, and skips talks with a fresh claim from another
   run. This is a backup: a paused or cancelled run gives up its place at once,
   and its agents that are still running can overlap with whatever starts next.
-  A claim older than 30 minutes, twice the agent timeout, is stale.
+  A claim older than 30 minutes, twice the agent timeout, is stale and is
+  taken over. Proven in a workflow run: a fresh claim from another run was
+  skipped and left alone, and a 31-minute-old one was taken.
 - **What's done** is still decided only by the files in `final/`.
 
 ### Rules for code that runs inside the server
@@ -709,12 +973,27 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
    - `talk-meta.ts`, listing 3 hand-picked talks: one before 1971, one 1970s–80s
      talk with an opening-line preview, and one recent talk with full Church data
 3. **Smoke test, 3 talks:** answers the §7 unknowns.
-4. **Pilot, 50 talks:** §6 gates. Add `next`,
-   `report` and the stopping rules.
+4. **Pilot, 50 talks:** §6 gates.
+   - Ready (2026-11-30):
+     - the sample drawn, and its inputs prepared, against the rebuilt db
+     - measured labels stored outside the agents' folder and checked
+     - `score-labels`; `report` with failures by reason, usage and parked
+       talks; `release` and parking
+     - the stopping rules, retry round and claims tested with a fake agent
+       in T3, after PR #34's review fixes
+     - the workflow pointed at the stable worktree, versions raised to 3
+   - Left: pull the stable worktree, then run the pilot:
+     `t3 workflow start talk-meta --input '{"ids":[<the 50 from
+     /srv/projects/talk-metadata-measured/sample/pilot50.json>]}' --key pilot-pv0-1`.
+     Then `report` and `score-labels`, then William's review.
 5. **Full run.**
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.
+- Settled 2026-11-30 (William): the 1991–1997 "X delivers a message titled …"
+  preview is an editorial note, so a preview is generated alongside it (about
+  440 talks). The prompt's editorial_note row has one as an example; the
+  prompt stays at version 0, and `prepare` copied it with its new hash.
 
 ---
 
