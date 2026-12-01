@@ -924,9 +924,10 @@ it was made from.
   | called-for kicker group dropped / null kicker without a reason | 39 / 39 | all |
   | `read_for_speaker` type without the flag / `other` without a reason | 56 / 56 | all |
 
-  Scripts: `proof.py` and `mutate.py`, run 2026-12-01 against
-  `/srv/projects/talk-metadata-work` (v0 inputs) and kept with the v1 PR's
-  description.
+  Scripts: [measurements/proof_v1_checks.py](measurements/proof_v1_checks.py)
+  and [measurements/mutate_v1_checks.py](measurements/mutate_v1_checks.py),
+  run 2026-12-01 against `/srv/projects/talk-metadata-work` (the v0 inputs
+  the answers were made from).
 
 ---
 
@@ -1075,7 +1076,21 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
   - `answers`: `{id: answer}` to submit instead of `fake/<id>.json` (v4's
     save-failure test used 5266's v0 answer against v0's validate)
 
-  `talk-meta-test` refuses the real work folder and the control folder. Runs and results:
+  `talk-meta-test` refuses the real work folder and the control folder.
+
+  **v4 runs (2026-12-01, fake agent, no usage):**
+  - `v4-savefail-3`: 5 talks with 5266's v0 answer first, the script's
+    `validate` pointed at prompt_version 0's (which crashes on it). The child
+    ended `save_failed` with its claims dropped, the parent asked
+    `save-0-a1`; on "continue" attempt 2's `claim` validated all 5 waiting
+    answers (5266 with the fix "preview_paragraphs taken as []"), no agent ran
+    again, and the parent returned done 5, failed 0. (`v4-savefail-1` found
+    that the failed child's claims made attempt 2 skip all 5; hence
+    `release --with-raw`. `-2` found they went uncounted; claim's verdicts are
+    now counted.)
+  - `v4-regress-1`: 10 talks, usage blocked on attempt 1, two bad first
+    answers: `usage_blocked` → wait → attempt 2 done 10, failed 0, both
+    retries passed. Runs and results:
   SMOKE_TEST.md, "Before the 50-talk pilot".
 - **Where to watch:** in Open workflows, the parent shows overall progress
   and each child holds its batch's agent threads. Don't poll
