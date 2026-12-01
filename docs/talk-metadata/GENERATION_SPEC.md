@@ -1,4 +1,4 @@
-# Talk metadata generation spec (draft, prompt_version 0)
+# Talk metadata generation spec (draft, prompt_version 1)
 
 Haiku 5.5 fills in talk metadata that is missing, using one agent per talk,
 started by a T3 Code workflow (§7) on the Claude Pro subscription only, never
@@ -8,6 +8,15 @@ stop and resume at any point.
 
 Status: draft. Nothing here is locked until the pilot gates in §6 pass.
 §8 gives the order of work and what's still open.
+
+**prompt_version 1** (2026-12-01) follows the v0 pilot
+([PILOT.md](PILOT.md)) and William's decisions on it (PILOT.md, "Decided
+after the pilot"). Haiku decides more and the checks fail less: validate fixes
+what it safely can (§4, "What validate fixes"), ranges become advisories with
+wide hard limits, the content type never switches a field off, prayers get
+their own type, and the 188 "Untitled" talks get a generated title (§4.8).
+The prompt is [prompt_v1.md](prompt_v1.md); [prompt_v0.md](prompt_v0.md)
+stays as history.
 
 ---
 
@@ -173,15 +182,32 @@ data folder for the loader.
   - `prepare [--ids …]`: run once, by hand, from the shell. It reads the dbs
     and saved Church data with the pipeline's extractors and writes the inputs
     and the manifest. Agents never open a database.
+    `--topics-control` hides the official topics, for the §6 control's own
+    work folder (`/srv/projects/talk-metadata-control`); it refuses the real
+    one.
   - `next`: list pending talks.
+  - `claim`: validates any `raw/` answer left waiting first, then claims the
+    talks a run may start, and gives a retry its errors and previous answer.
   - `validate <ids>`: move each talk's `raw/` file to `final/` or `failed/`.
+    A check that crashes is a `failed/` verdict ("check crashed: …"), never
+    a crashed command.
   - `report`: progress counts.
+  - `score-labels`, `sample-topics-control`, `score-topics`: §6.
 - **The input** holds:
   - `talk_id`, title, speaker name, title/calling, date and session
   - the official fields, to read and label but never change
   - the list of fields to generate, which is the always-generated fields plus
-    whichever official fields are missing
-  - numbered paragraphs `P1…Pn`
+    whichever official fields are missing, plus `title` when the title is
+    exactly "Untitled" (§4.8)
+  - numbered paragraphs `P1…Pn`. Paragraphs that are only `end #primary` or
+    `end #secondary` (page markup the extractors keep; always the last ones)
+    are dropped, so no paragraph is renumbered. Counted through the
+    pipeline's extractors (`process_talk_paragraphs`, 2026-12-01): **188
+    talks** have them (ids 7925–8149, 2014–2015, always the last two
+    paragraphs). The pipeline uses the same extractor and doesn't drop them,
+    so Weaviate carries them too: a read-only query finds 376 such paragraphs
+    in 188 talks in `ConferenceTalkParagraphs`. Fixing the pipeline is a
+    separate change.
   - the topic list (§4.3), when topics are needed
 - **The agent's job:**
   - Read `inputs/<talk_id>.json`.
@@ -200,8 +226,10 @@ data folder for the loader.
     switch to a fallback model (§7).
   - `generated_at` and `attempt`
 - **Retries:**
-  - A talk that fails our content checks gets one retry, with the error added
-    to the brief.
+  - A talk that fails our content checks gets one retry. The brief carries
+    the errors and the previous answer as JSON, with "keep every field that
+    passed; change only what these errors name" (v0's retries redid the talk
+    from scratch: 6160 dropped its preview, 525 broke a passing term).
   - After a second failure it stays in `failed/` and the run continues.
   - An agent that fails outright (timeout, exhausted usage, session error)
     writes nothing, so the talk stays pending.
@@ -224,11 +252,53 @@ data folder for the loader.
 3. Every claim must be traceable to the text. Fields that ask for evidence take
    paragraph numbers from the `P` numbering.
 4. When a field can't be done honestly, return `null` (or `[]`) and give a
-   one-line reason in `skipped`. Never fill a field just to fill it.
+   one-line reason in `skipped`. Never fill a field just to fill it. A skipped
+   group keeps its keys: `preview: null, preview_paragraphs: []`.
 5. Write plain text only: no markdown, no surrounding quotation marks, no
    trailing notes.
 6. Copied text means exactly as printed: same words, same order, no `…`, no
    `[ ]`, no changes to capitalization.
+7. **The content type is a label only; it never switches a field off**
+   (v1, William). Every field is judged on what the text holds: generated if
+   the talk supports it, else null/[] with a reason. Examples: 3130
+   (sustaining plus the 1978 priesthood revelation) should get questions;
+   8037 (a welcome with broadcast and temple milestones) may.
+
+### What validate fixes, and what it only notes (prompt_version 1)
+
+Where a slip has one right answer, validate fixes it instead of failing the
+talk, and lists what it changed under `fixes` in `final/`:
+- a topic that matches the list ignoring case is stored in the list's own
+  spelling (no two of the 335 names differ only by case; a test proves it)
+- search terms are lowercased; duplicate terms, questions, topics and story
+  labels are dropped (the first is kept)
+- a question without "?" gets one
+- `preview: null` without `preview_paragraphs` counts as `[]`; likewise
+  `kicker: null` for `kicker_source`/`kicker_paragraphs` (5266)
+
+Ranges are advisories: a value outside the asked range passes and is listed
+under `advisories` in `final/`; only the wide outer limit fails. A count of 0
+is fine whenever `skipped` gives a reason.
+
+| Field | Asked | Advisory | Fails |
+|---|---|---|---|
+| kicker words | 12–28 | outside 12–28 | < 8 or > 40 |
+| preview words | 15–35 | outside 15–35 | > 50 |
+| `preview_paragraphs` | 1–3 | 4–5 | 0 or > 5 |
+| likely_questions | 5–8 | 1–4 or 9–10 | > 10 |
+| search_terms count | 5–15 | 3–4 or 16–18 | < 3 or > 18 |
+| term length | ≤ 5 words | 6–8 words | 9+ words |
+| topics | 2–6 | 1, or 7–8 | > 8 |
+| story label / quote | 3–8 / 5–20 words | outside | never |
+
+Hard checks, unchanged in kind: a story quote is an exact substring of its
+paragraph; `kicker_source` is an exact copy (trailing `.,;:!?` ignored) and
+the kicker overlap is ≥ 85%; topics are on the list; paragraph numbers exist;
+the official labels agree with `official_missing`; the preview starts with
+the title and surname (or, with a null title, the full name); no speaker name,
+year or generic stop-list term in the search terms; a field group the label
+calls for is returned (null with a reason counts); `read_for_speaker` and
+`other` are consistent; the §4.8 title checks.
 
 ### 4.1 `content_type` (always)
 
@@ -241,14 +311,17 @@ Exactly one value:
 | `report` | An audit committee report, statistical report, or announcement of facts. |
 | `read_for_speaker` | Someone else reads the speaker's address. Classify the address, then also set `read_for_speaker: true`. |
 | `brief_remarks` | A welcome, an introduction, a transition, or closing remarks with no developed message. |
+| `prayer` | An invocation, a benediction or a dedicatory prayer (v1; 525). |
 | `other` | Anything else. Give a one-line reason. |
 
 Also: `text_problems`, a list drawn from `garbled`, `truncated`,
 `multiple_speakers`, `mostly_quotation`, or empty.
 
 For anything other than `sermon`: write the preview as a plain description of
-what happened (see 4.4), and leave kicker, questions and stories empty unless
-they genuinely apply.
+what happened (see 4.4). Every other field follows rule 7; the content type
+never empties a field by itself. (v0 said to leave kicker, questions and
+stories empty unless they genuinely apply, and to return `[]` questions for
+sustaining, report and brief remarks; v1 drops both.)
 
 ### 4.2 `kicker` (when the official kicker is missing or you label it `editorial_note`)
 
@@ -259,12 +332,15 @@ Follow the Church's 2023+ convention (§2).
   invitation, or a testimony.
   - The closing testimony or promise often works.
   - The first paragraph almost never does.
+  - A plain petition is not one (525's v0 kicker came from a prayer's "We
+    ask that these services…").
 - **Return it as `kicker_source`,** copied exactly, with
   `kicker_paragraphs`: one paragraph number, or two consecutive ones. It may
   be up to two consecutive sentences, or two short lines from the same
   paragraph or from two consecutive paragraphs (the Church does this: talk
   8789). When the source spans two paragraphs, give each part in order,
-  separated by a single space.
+  separated by a single space. If the end of a sentence is trimmed,
+  `kicker_source` ends at the last word copied; the kicker may add the period.
 - **Write `kicker`:** that source as one sentence (two at most), 12–28 words,
   able to stand on its own. Only these edits are allowed:
   - drop a lead-in such as "I testify that", "I witness that", "I promise you
@@ -287,12 +363,15 @@ Follow the Church's 2023+ convention (§2).
   - sentences about the occasion ("It is a privilege to stand before you")
   - a quotation of another person or of scripture
   - a sentence that is only a story beat
-- If nothing qualifies (common for `sustaining` and `report`), return `null`.
+- If nothing qualifies, return `null`.
 - **Checks:**
   - `kicker_source` is an exact substring of the `kicker_paragraphs` text
     (the two joined by a space when there are two)
-    after normalizing whitespace and quote marks.
-  - `kicker` is 12–28 words, with no `…` and no `[`.
+    after normalizing whitespace and quote marks. Trailing `.,;:!?` on
+    `kicker_source` is ignored (v1; 4806 and 2301 ended a trimmed source on
+    "." where the talk has ","); every word must still match.
+  - `kicker` has no `…` and no `[`. 12–28 words is asked; under 8 or over 40
+    fails, anything else outside 12–28 is an advisory.
   - At least **85%** of the kicker's content words come from the source
     paragraph, or are names found elsewhere in the talk.
     - Definition ([measurements/kicker_overlap.py](measurements/kicker_overlap.py)):
@@ -325,17 +404,19 @@ Follow the Church's 2023+ convention (§2).
 ### 4.3 `topics` (only when the talk has none)
 
 - Choose **2–6** topics from the provided list (the 335 names in
-  `conference_topic`). Copy each one exactly. Order them by importance in the
-  talk. Talks that already have topics average 4.1 (16,508 assignments across
+  `conference_topic`). Most names are lowercase ('faith', 'repentance',
+  'death'); only proper names are capitalized. Copy them as listed. Order them
+  by importance in the talk. Talks that already have topics average 4.1 (16,508 assignments across
   4,069 talks).
 - A topic counts only when the talk's main message is about it, or at least
   one full paragraph develops it. A passing mention doesn't count: "temple"
   named once is not the topic Temples.
 - Don't create new topics, merge topics, or approximate one. If the closest
   topic is only loosely related, leave it out.
-- Return `[]` when nothing fits (typical for `sustaining` and `report`).
-- **Check:** every name is in the list, there are no duplicates, and the count
-  is 0 or 2–6.
+- Return `[]` with a reason when nothing fits.
+- **Check:** every name is in the list, ignoring case; the list's spelling is
+  stored (v1: 3 of 14 v0 first tries failed only on case). Over 8 fails; 1 or
+  7–8 is an advisory; 0 needs a reason.
 
 ### 4.4 `preview` (every talk whose official preview kind isn't `summary`)
 
@@ -357,6 +438,10 @@ this run.
 - **For a talk that isn't a sermon,** describe what it is, for example
   "President Tanner presents the names of General Authorities and officers
   for a sustaining vote."
+- **A null title with none shown in the talk:** start with the speaker's full
+  name instead (5266, "By Doris Sertel, from Germany"). Never guess Sister or
+  Brother from a name.
+- **Skipped:** `preview: null`, `preview_paragraphs: []`, and a reason.
 - **Evidence:** 1–3 paragraph numbers that carry the message, in
   `preview_paragraphs`.
 - **Prompt examples:** the prompt includes these 8 real official previews,
@@ -391,8 +476,10 @@ this run.
   - `talk_preview` on 443 talks, nearly all 1990s (`&quot;` 888 times,
     `&amp;` 4). It's already escaped in the saved Church data
     (`db/one-off-migration/talk_previews.json`).
-- **Check:** word count is in range, the first two words match the speaker's
-  title and surname, no line break, and the paragraph numbers exist.
+- **Check:** the preview starts with the speaker's title and surname (or,
+  when `speaker_title` is null, the full `speaker_name`), has no line break,
+  and its paragraph numbers exist. Words: over 50 fails, outside 15–35 is an
+  advisory. Paragraphs: 0 or over 5 fails, 4–5 is an advisory.
   - `prepare` puts the title in the input as `speaker_title`, from the
     speaker's role at the time: President for the First Presidency, the
     President and Acting President of the Twelve, and (from April 2022) an
@@ -423,9 +510,12 @@ this run.
   - at least 1 doctrinal question ("why…" or "what is…")
   - no yes/no questions
   - no two questions that ask the same thing in different words
-- For `sustaining`, `report` and `brief_remarks`, return `[]`.
-- **Check:** count is 0 or 5–8, each question ends with `?`, there are no
-  duplicates after normalizing, and the evidence paragraph numbers exist.
+- Only questions the text answers; fewer than 5 good ones is fine, and `[]`
+  with a reason when it answers none. (v0 returned `[]` for sustaining,
+  report and brief remarks; v1 judges the text.)
+- **Check:** the evidence paragraph numbers exist; over 10 fails, 1–4 or 9–10
+  is an advisory, 0 needs a reason. A missing "?" is added and duplicates
+  (after normalizing) are dropped by validate.
 
 ### 4.6 `stories` (every talk; 0 is fine)
 
@@ -443,12 +533,14 @@ this run.
   - `paragraph`: where the story starts.
   - `quote`: 5–20 words copied from the story.
 - **Don't invent a story** or turn general advice into one.
-- **Check:** each quote is a substring of its paragraph, and labels are unique.
+- **Check:** each quote is a substring of its paragraph. A story with a label
+  already used is dropped by validate.
 
 ### 4.7 `search_terms` (every talk)
 
-- **List 5–15 lowercase words or short phrases** a searcher might use that
-  the title, topics and preview don't already cover:
+- **List 5–15 lowercase words or short phrases** (usually 1–5 words; a
+  distinctive phrase a searcher would type can be longer, never a sentence)
+  a searcher might use that the title, topics and preview don't already cover:
   - synonyms and modern wording for what the talk discusses
   - people and places that are central to it
   - distinctive phrases the speaker keeps returning to
@@ -458,9 +550,11 @@ this run.
     the term is itself the talk's subject
   - speaker names
   - dates
-- **Check:** count is in range, all lowercase, no duplicates, no term over
-  5 words, no term on the generic stop list, no term naming the speaker, and
-  no year (1800–2099).
+- **Check:** no term on the generic stop list, no term naming the speaker,
+  and no year (1800–2099). Count: under 3 or over 18 fails, 3–4 or 16–18 is
+  an advisory, 0 needs a reason. Length: 9+ words fails, 6–8 is an advisory
+  (v0's two 6-word failures, 6160 and 525, pass with an advisory). Validate
+  lowercases and dedupes.
   - Naming the speaker: the term holds the surname together with a given name
     or a title, or the surname alone when the talk never uses it as an
     ordinary lowercase word. 67 of the 473 GC surnames are ordinary words
@@ -468,6 +562,18 @@ this run.
   - Added after the smoke test: talk 1158 returned "henry d. moyle" and
     "semi-annual conference 1961", which the first check list let through
     ([SMOKE_TEST.md](SMOKE_TEST.md)).
+
+### 4.8 `title` (only for talks titled "Untitled"; v1)
+
+188 GC talks have the title exactly "Untitled": ids 4–1474, all 1942–1969
+(counted read-only in Weaviate; 687 in the pilot). `prepare` puts `title` in
+`generate` for those talks only.
+
+- 2–10 words naming the talk's main message in plain wording, the way GC
+  titles read.
+- Stored as the generated title beside the official one, never replacing it.
+- **Check:** 2–10 words; not "Untitled"; no surrounding quotation marks; no
+  line break. Null needs a reason.
 
 ---
 
@@ -481,12 +587,13 @@ checks it, and in `validate`, which checks everything else.
   "talk_id": 0,
   "official_preview_kind": "summary | pull_quote | opening_lines | editorial_note | missing",
   "official_kicker_kind": "quote | editorial_note | missing",
-  "content_type": "sermon",
+  "content_type": "sermon | sustaining | report | read_for_speaker | brief_remarks | prayer | other",
   "content_type_reason": null,
   "read_for_speaker": false,
   "text_problems": [],
   "kicker": null, "kicker_source": null, "kicker_paragraphs": [],
   "topics": [],
+  "title": null,
   "preview": null, "preview_paragraphs": [],
   "likely_questions": [{"q": "", "evidence": 0}],
   "stories": [{"label": "", "kind": "personal", "paragraph": 0, "quote": ""}],
@@ -497,6 +604,9 @@ checks it, and in `validate`, which checks everything else.
 
 - **Must be absent:** a field that isn't in `generate` and isn't called for by
   the agent's own label.
+- **Must be present:** a field group that `generate` or the label calls for.
+  Null with a reason counts as present.
+- `schema_version` is 2 from v1 (the `prayer` type and `title`).
 - **Must appear in `skipped`:** a field the agent can't do.
 - **`content_type_reason`** is the one-line reason §4.1 asks for with
   `other`; it may be left out otherwise.
@@ -741,8 +851,88 @@ official topics.
 
 Generated output is compared only. It never replaces official data.
 
+How it runs (v1; the v0 pilot had no data for it):
+- **The talks:** `talk_metadata.py sample-topics-control` draws 20 GC talks
+  from 2010 on with at least one official topic, seed `20261201`, the same
+  way `sample` draws (sorted pool, `random.Random(seed).sample`), leaving out
+  the pilot 50 and the smoke-test talks. The list and each talk's official
+  topics go to `/srv/projects/talk-metadata-measured/sample/topics_control.json`,
+  outside every work folder. Drawn 2026-12-01: pool 1,189; 7783, 7844, 7881,
+  7905, 7994, 7997, 8011, 8044, 8046, 8066, 8104, 8183, 8191, 8223, 8337,
+  8374, 8388, 8646, 8819, 8858.
+- **The inputs hide the answer:** `prepare --topics-control` writes them
+  with `official.topics: []`, `topics` in `official_missing` and `generate`,
+  and the `topic_list`: exactly what a talk with no topics looks like. Nothing
+  in the input says it's a control.
+- **Their own work folder,** `/srv/projects/talk-metadata-control`
+  (manifest `topics_control: true`). The loader copies only the real
+  `final/`, and `next` there never sees these talks. `prepare
+  --topics-control` refuses the real folder, and a folder can't mix the two
+  kinds. The workflow takes `work` for this run (§7); the agents still run in
+  the work-folder project and read the control input by its absolute path
+  (the brief says it's the only file to read). **Run the control before the
+  full `prepare`:** until then the real folder has no input for these 20
+  talks (they're outside the pilot 50), so an agent that wandered into the
+  real `inputs/` couldn't see their official topics.
+- `score-topics` refuses a folder whose manifest isn't `topics_control`.
+- **Scoring:** `talk_metadata.py --work /srv/projects/talk-metadata-control
+  score-topics` gives, per talk and overall, the share of generated topics in
+  the official list (target ≥ 60%) and the share of official topics
+  recovered (target ≥ 50%).
+
 If a check itself turns out to be wrong, it gets fixed and proven against
 real data. It is never loosened just so the pilot passes.
+
+### Gates under prompt_version 1
+
+The gates above stand, read against the v1 checks: "schema-valid on the first
+try" means no error from `validate` (advisories and fixes don't count against
+it). Record the advisories tallied by kind, and the fixes validate made.
+
+**Proof of the v1 checks on the v0 pilot's answers** (2026-12-01; William's
+v1 changes are decisions, not loosenings, but they were proven before
+locking). `evaluate` (v1) and v0's `check_result` were run over all 56 stored
+answers: 50 first tries, 6 retries, the earlier attempts in
+`provenance.earlier_attempts`, and `raw/5266.json`, each against the input
+it was made from.
+
+| Talk, try | v0 | v1 | Why it changed |
+|---|---|---|---|
+| 119 a1 | fail: topics 'Death', 'Hope' | pass | case fixed to 'death', 'hope' |
+| 1575 a1 | fail: 'Repentance', 'Righteousness', 'Morality' | pass | case fixed |
+| 525 a1 | fail: 'Death', 'Prayer' | pass | case fixed |
+| 4806 a1 | fail: kicker_source not exact (ends "." where the talk has ",") | pass | trailing punctuation ignored; the words match |
+| 2301 a1 | fail: kicker_source not exact (same) | pass | same |
+| 6160 a1 | fail: 6-word term 'hearing the voice of the lord' | pass | advisory |
+| 8293 a1 | fail: 4 preview_paragraphs | pass | advisory |
+| 5266 a1 | **crash** (KeyError 'preview_paragraphs') | pass | `preview: null` with a reason; `preview_paragraphs` taken as `[]` |
+| 525 a2 | fail: 6-word term 'blessed are they which do mourn' | pass | advisory |
+| 6160 a2 | fail: preview group missing | **fail** (same) | the retry dropped a preview it was asked for, with no reason: still a failure |
+
+- All 8 first-try failures pass, and 6160's retry still fails, as expected.
+- **No answer that passed under v0 fails under v1**, and the other 46 v0
+  passes need no fix and raise no advisory (v0's ranges kept them inside).
+- **Nothing that should fail now passes.** Each hard-check defect was
+  injected into every stored answer it applies to; v1 failed all 1,236:
+
+  | Defect | Answers | Failed |
+  |---|---|---|
+  | story quote word changed / story paragraph missing | 45 / 45 | all |
+  | kicker_source word changed / kicker overlap < 85% (3 new words) / kicker > 40 words | 36 each | all |
+  | topic not on the list / > 8 topics | 17 / 17 | all |
+  | topics returned when not asked | 39 | all |
+  | question evidence missing / > 10 questions | 49 / 49 | all |
+  | preview paragraph missing / wrong surname / > 50 words / > 5 paragraphs | 46 each | all |
+  | official label contradicts `official_missing` | 56 | all |
+  | term names the speaker / holds a year / generic ('Gospel') / 9 words / > 18 terms | 56 each | all |
+  | called-for preview group dropped | 47 | all |
+  | called-for kicker group dropped / null kicker without a reason | 39 / 39 | all |
+  | `read_for_speaker` type without the flag / `other` without a reason | 56 / 56 | all |
+
+  Scripts: [measurements/proof_v1_checks.py](measurements/proof_v1_checks.py)
+  and [measurements/mutate_v1_checks.py](measurements/mutate_v1_checks.py),
+  run 2026-12-01 against `/srv/projects/talk-metadata-work` (the v0 inputs
+  the answers were made from).
 
 ---
 
@@ -784,10 +974,12 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
 
 - **Parent, `talk-meta`:** `concurrency: 1`, started once per prompt version
   with the key `run-pv<N>`. There's no `every()` trigger. It saves roughly 60
-  invokes plus any usage waits. Payload `{ ids?, usage_wait? }`.
+  invokes plus any usage waits. Payload `{ ids?, usage_wait?, work? }`. `work` is
+  the real work folder (default) or `/srv/projects/talk-metadata-control` for
+  the §6 topics control; any other path is refused.
   1. `step.try("pick")` first checks that the script is new enough
      (`talk_metadata.py version` reports `api` ≥ the workflow's `SCRIPT_API`,
-     now 3), then gets the pending talk IDs once, splits them into batches of
+     now 4), then gets the pending talk IDs once, splits them into batches of
      100, and saves the list. An empty `ids` list means no talks, never "all".
   2. For each batch: `invoke(\`batch-<n>-a<attempt>\`, talkBatch, { ids, attempt }, { key: \`<run id>/pv<N>/batch-<n>/a<attempt>/\` })`.
      `invoke` waits for the child to end, including while it is paused.
@@ -802,13 +994,21 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      child skips the talks in `final/` and the exhausted ones, does the rest,
      and counts its own failures afresh, so it asks again only if it crosses
      20% again.
-  5. At the end, return the counts. There's no retry pass: a talk in `failed/`
+  5. If a child reports `save_failed` (v4): `ask(\`save-<n>-a<attempt>\`)`
+     in Needs you, continue or stop, like the quality stop. Continue invokes
+     the same batch again; its `claim` validates the `raw/` answers the
+     failed save left waiting before any agent starts.
+  6. At the end, return the counts. There's no retry pass: a talk in `failed/`
      has already had its one retry (§3).
-- **Child, `talk-batch`:** payload `{ ids, attempt }`, about 150–250 saved
-  entries.
+- **Child, `talk-batch`:** payload `{ ids, attempt, work? }`, about 150–250
+  saved entries.
   1. Work through the ids in groups of 5, all 5 at a time. `claim` returns a
-     job per talk it may start, with its attempt: 2, and the stored errors,
-     for a talk that failed once and still has its retry. Each talk is
+     job per talk it may start, with its attempt: 2, the stored errors and
+     the previous answer, for a talk that failed once and still has its
+     retry. The retry's brief shows that answer as JSON and says "keep every
+     field that passed; change only what these errors name". Before claiming,
+     `claim` validates any `raw/` answer left waiting (unless another run
+     holds a fresh claim on the talk). Each talk is
      `agent.try(\`talk-<id>-a<attempt>\`, …)`. After each group,
      `step.try(\`save-<n>\`)` runs `validate`. A talk already in `final/` is
      skipped inside that step.
@@ -849,10 +1049,16 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      count as neither done nor failed: they weren't validated in this run. A
      retry whose agent failed (say, usage ran out mid-retry) can't raise a
      false quality stop.
-  7. Otherwise return `{ outcome: "done", done, failed }`.
+  7. **A failed `save-<n>`** (v4): `validate` itself failed, so the group's
+     talks wait in `raw/` with no verdict. The child ends at once with
+     `{ outcome: "save_failed", reasons }` and the parent asks. In the v0
+     pilot the save-9 crash ended "done" and three talks went uncounted.
+     `validate` also no longer crashes on an answer: a check that throws is a
+     `failed/` verdict, "check crashed: …", with the retry intact.
+  8. Otherwise return `{ outcome: "done", done, failed }`.
 - **Both workflows go in the same file,** so `invoke` gets the child
-  definition directly. Raise both versions together. They're at version 3
-  (the test pair at 2).
+  definition directly. Raise both versions together. They're at version 4
+  (the test pair at 3).
 - **Paths:** `SCRIPT` is
   `/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py`, a stable
   worktree with `talk-metadata/build` checked out, and `PYTHON` is the main
@@ -872,8 +1078,24 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
   - `bad_ids` / `bad_attempts`: an answer that fails our checks
   - `retry_fail_ids` / `retry_fail_reason` / `retry_fail_below_batch_attempt`:
     the retry's agent fails outright
+  - `answers`: `{id: answer}` to submit instead of `fake/<id>.json` (v4's
+    save-failure test used 5266's v0 answer against v0's validate)
 
-  `talk-meta-test` refuses the real work folder. Runs and results:
+  `talk-meta-test` refuses the real work folder and the control folder.
+
+  **v4 runs (2026-12-01, fake agent, no usage):**
+  - `v4-savefail-3`: 5 talks with 5266's v0 answer first, the script's
+    `validate` pointed at prompt_version 0's (which crashes on it). The child
+    ended `save_failed` with its claims dropped, the parent asked
+    `save-0-a1`; on "continue" attempt 2's `claim` validated all 5 waiting
+    answers (5266 with the fix "preview_paragraphs taken as []"), no agent ran
+    again, and the parent returned done 5, failed 0. (`v4-savefail-1` found
+    that the failed child's claims made attempt 2 skip all 5; hence
+    `release --with-raw`. `-2` found they went uncounted; claim's verdicts are
+    now counted.)
+  - `v4-regress-1`: 10 talks, usage blocked on attempt 1, two bad first
+    answers: `usage_blocked` → wait → attempt 2 done 10, failed 0, both
+    retries passed. Runs and results:
   SMOKE_TEST.md, "Before the 50-talk pilot".
 - **Where to watch:** in Open workflows, the parent shows overall progress
   and each child holds its batch's agent threads. Don't poll
@@ -891,7 +1113,8 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
     `effort` with low…max; the guide's `reasoningEffort` example is for
     another provider. The smoke test confirms the thread ran at `high`.
 - **`project`:** the separate work folder, registered as its own T3 project,
-  not `lds-sci-mcp`. Running in this project would load its CLAUDE.md and the
+  not `lds-sci-mcp`. A topics-control run uses the same project; its brief
+  names the control input by its absolute path. Running in this project would load its CLAUDE.md and the
   memory index into every one of the 5,911 sessions, and put full-access agents
   next to the code.
 - **`runtimeMode: "full-access"`.** T3 has no read-only mode for Claude agents in a workflow (checked
@@ -986,7 +1209,20 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      `t3 workflow start talk-meta --input '{"ids":[<the 50 from
      /srv/projects/talk-metadata-measured/sample/pilot50.json>]}' --key pilot-pv0-1`.
      Then `report` and `score-labels`, then William's review.
-5. **Full run.**
+5. **Pilot, prompt_version 0:** ran 2026-11-30, key `pilot-pv0-1`; gates
+   failed as run (42/50 first try). Results and William's decisions:
+   [PILOT.md](PILOT.md).
+6. **prompt_version 1** (2026-12-01): the decided changes (§4–§7), the proof
+   of the checks on the v0 answers (§6), workflow v4, and the topics control.
+   - Ready: the stable worktree pulled, `~/.t3/workflows/talk-meta.ts` = the
+     repo copy (v4), `prepare --ids` run for the pilot 50 in the work folder
+     and for the 20 control talks with `--topics-control` in
+     `/srv/projects/talk-metadata-control`, and a no-agent path check.
+   - Re-pilot, one after the other, never at once:
+     `t3 workflow start talk-meta --input '{"ids":[<pilot50.json>]}' --key pilot-pv1-1`,
+     then `t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[<topics_control.json>]}' --key <fresh>`.
+     Then `report`, `score-labels`, `score-topics` and the review.
+7. **Full run.**
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.

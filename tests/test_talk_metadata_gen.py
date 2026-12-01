@@ -157,37 +157,42 @@ _DROP = object()
     ({"kicker_paragraphs": [9]}, "don't all exist"),
     ({"kicker_source": "He hears us and answers"}, "not an exact copy"),
     ({"kicker": "Prayer brings peace to the weary soul … our Heavenly Father hears us and answers in His own time."}, "ellipsis"),
-    ({"kicker": "Prayer brings peace."}, "12–28"),
+    ({"kicker": "Prayer brings peace."}, "kicker words: 3; it must be 8–40"),
     ({"kicker": "Prayer brings calm serenity tranquility to tired hearts, and our Heavenly Father hears us in His own time."}, "overlap"),
     ({"kicker": None, "kicker_source": None, "kicker_paragraphs": []}, "skipped has no reason"),
     ({"kicker": _DROP, "kicker_source": _DROP, "kicker_paragraphs": _DROP}, "kicker must be returned"),
     ({"topics": ["Prayer", "Prayers"]}, "not on the list"),
-    ({"topics": ["Prayer"]}, "0 or 2–6"),
-    ({"topics": ["Prayer", "Prayer"]}, "duplicates"),
+    ({"topics": ["Prayer", "Faith", "Missionary Work", "Revelation", "Fathers", "A", "B", "C", "D"]}, "not on the list"),
     ({"topics": []}, "skipped has no reason"),
     ({"preview": "President Doe teaches that Heavenly Father hears every sincere prayer and answers it in His own time and way."}, "must start with Elder Doe"),
-    ({"preview": "Elder Doe teaches that God hears prayer."}, "15–35"),
+    ({"preview": "Elder Doe teaches " + "that prayer matters " * 16}, "preview words: 51; it must be 1–50"),
+    ({"preview": "John A. Doe teaches that Heavenly Father hears every sincere prayer and answers it in His own time."}, "must start with Elder Doe"),
+    ({"preview": None, "preview_paragraphs": []}, "preview is null but skipped has no reason"),
+    ({"preview": None, "preview_paragraphs": [3]}, "preview_paragraphs must be []"),
     ({"preview": "Elder Doe teaches that Heavenly Father hears every sincere prayer\nand answers it in His own time and way."}, "line break"),
-    ({"preview_paragraphs": [3, 4, 5, 6]}, "1–3"),
+    ({"preview_paragraphs": [1, 2, 3, 4, 5, 6]}, "preview_paragraphs count: 6; it must be 1–5"),
+    ({"preview_paragraphs": []}, "got none"),
     ({"preview_paragraphs": [42]}, "don't exist"),
-    ({"likely_questions": [{"q": "How do I pray?", "evidence": 3}]}, "0 or 5–8"),
-    ({"likely_questions": [{"q": f"How do I pray {i}", "evidence": 3} for i in range(5)]}, "end with '?'"),
-    ({"likely_questions": [{"q": "How do I pray?", "evidence": 3}] * 5}, "duplicate question"),
+    ({"likely_questions": [{"q": f"How do I pray {i}?", "evidence": 3} for i in range(11)]}, "likely_questions: 11; it must be 1–10"),
+    ({"likely_questions": []}, "likely_questions is [] but skipped has no reason"),
     ({"likely_questions": [{"q": f"How do I pray {i}?", "evidence": 30} for i in range(5)]}, "evidence P30"),
     ({"stories": [{"label": "mill", "kind": "family", "paragraph": 2, "quote": "my father took me to the new mill"}]}, "not copied exactly"),
-    ({"stories": [{"label": "a", "kind": "family", "paragraph": 2, "quote": "the old mill"}] * 2}, "duplicate story label"),
+    ({"stories": [{"label": "a", "kind": "family", "paragraph": 9, "quote": "the old mill"}]}, "P9 doesn't exist"),
     ({"stories": [{"label": "a", "kind": "dream", "paragraph": 2, "quote": "the old mill"}]}, "stories must be"),
-    ({"search_terms": ["prayer"]}, "5–15"),
-    ({"search_terms": ["Answered Prayer", "b", "c", "d", "e"]}, "lowercase"),
-    ({"search_terms": ["a b c d e f", "b", "c", "d", "e"]}, "over 5 words"),
+    ({"search_terms": ["prayer", "peace"]}, "search_terms: 2; it must be 3–18"),
+    ({"search_terms": [f"t{i}" for i in range(19)]}, "search_terms: 19; it must be 3–18"),
+    ({"search_terms": []}, "search_terms is [] but skipped has no reason"),
+    ({"search_terms": ["a b c d e f g h i", "b", "c", "d", "e"]}, "search term has 9 words"),
     ({"search_terms": ["faith", "b", "c", "d", "e"]}, "generic stop list"),
-    ({"search_terms": ["a", "a", "c", "d", "e"]}, "duplicates"),
+    ({"search_terms": ["Faith", "b", "c", "d", "e"]}, "generic stop list"),  # lowercased first, then checked
     ({"search_terms": ["john a. doe", "b", "c", "d", "e"]}, "names the speaker"),
     ({"search_terms": ["elder doe", "b", "c", "d", "e"]}, "names the speaker"),
     ({"search_terms": ["doe's mill", "b", "c", "d", "e"]}, "names the speaker"),
     ({"search_terms": ["october conference 1961", "b", "c", "d", "e"]}, "holds a date"),
     ({"extra": 1}, "unknown key"),
     ({"skipped": {"mood": "n/a"}}, "unknown field"),
+    ({"title": "Prayer Is Heard"}, "title must be absent"),
+    ({"content_type": "read_for_speaker"}, "needs read_for_speaker: true"),
 ])
 def test_each_check_fails(over, needle):
     assert needle in errs_for(**over)
@@ -337,8 +342,8 @@ def test_claims(work, monkeypatch):
 
 def test_hash_sees_any_new_file_except_the_skipped_ones(work):
     h0 = tm.cmd_hash(work)
-    put_raw(work, good_raw())
     tm.cmd_claim(work, "r-1", [1234])
+    put_raw(work, good_raw())
     assert tm.cmd_hash(work, [1234]) == h0
     (work.root / "inputs" / "stray.txt").write_text("x")
     assert tm.cmd_hash(work, [1234])["sha256"] != h0["sha256"]
@@ -780,3 +785,260 @@ def test_force_keeps_the_nonsermon_spread_and_never_undoes_an_earlier_force():
         c = {"nonsermon": list(chosen["nonsermon"])}
         g = tm._force(c, talks, pick2, random.Random(_), "test", [f] + [{"talk_id": t} for t in others[1:]])
         assert g["replaced"] == others[0] and pick in c["nonsermon"]
+
+
+# ---------------------------------------------------------------------------
+# prompt_version 1: what validate fixes itself, advisories, hard limits
+# ---------------------------------------------------------------------------
+
+
+def _ev(inp=None, **over):
+    r = good_raw()
+    for k, v in over.items():
+        if v is _DROP:
+            r.pop(k, None)
+        else:
+            r[k] = v
+    return tm.evaluate(r, inp or make_input())
+
+
+def test_topic_case_is_fixed_to_the_lists_spelling_and_a_name_off_the_list_still_fails():
+    ev = _ev(topics=["prayer", "FAITH", "Faith"])
+    assert ev["errors"] == []
+    assert ev["result"]["topics"] == ["Prayer", "Faith"]
+    assert any("spelled as the list has it" in f for f in ev["fixes"])
+    assert any("duplicate topic" in f for f in ev["fixes"])
+    assert "not on the list" in " | ".join(_ev(topics=["prayers", "Faith"])["errors"])
+
+
+def test_real_topic_names_never_differ_only_by_case():
+    need_core_db()
+    names = tm.topic_names()
+    assert len(names) == 335
+    assert len({n.lower() for n in names}) == len(names)
+
+
+def test_kicker_source_trailing_punctuation_is_ignored_but_words_must_be_exact():
+    # P3 has "…He answers in His own time." The source may end on "," "!" etc. (4806, 2301).
+    for end in (",", ";", ":", "!", "?", "", ". "):
+        assert _ev(kicker_source="He hears us and He answers in His own time" + end,
+                   kicker="As we pray to our Heavenly Father, He hears us and He answers in His own time.")["errors"] == [], end
+    errs = " | ".join(_ev(kicker_source="He hears us and He replies in His own time.")["errors"])
+    assert "not an exact copy" in errs
+
+
+def test_terms_questions_and_story_labels_are_normalized_not_failed():
+    qs = [{"q": "How do I know God hears my prayers", "evidence": 3},
+          {"q": "How do I know God hears my prayers?", "evidence": 3},
+          {"q": "Why are some prayers not answered right away.", "evidence": 4},
+          {"q": "How can I pray when I feel weary?", "evidence": 3},
+          {"q": "What is a sincere prayer?", "evidence": 4},
+          {"q": "How can prayer help me learn a language on a mission?", "evidence": 5}]
+    story = {"label": "the old mill wheel", "kind": "family", "paragraph": 2,
+             "quote": "my father took me to the old mill on the river"}
+    ev = _ev(search_terms=["Answered Prayer", "answered prayer", " Mission Language", "peace", "sincere prayer"],
+             likely_questions=qs, stories=[story, dict(story, quote="showed me how the great wheel turned")])
+    assert ev["errors"] == []
+    r = ev["result"]
+    assert r["search_terms"] == ["answered prayer", "mission language", "peace", "sincere prayer"]
+    assert [q["q"] for q in r["likely_questions"]][:2] == ["How do I know God hears my prayers?",
+                                                          "Why are some prayers not answered right away?"]
+    assert len(r["likely_questions"]) == 5 and len(r["stories"]) == 1
+    assert len(ev["fixes"]) >= 5
+
+
+@pytest.mark.parametrize("over,note", [
+    ({"kicker": "Heavenly Father hears us and He answers in His own time."}, "kicker words: 11 (12–28 asked)"),
+    ({"preview": "Elder Doe teaches that Heavenly Father hears prayer and answers."}, "preview words: 10 (15–35 asked)"),
+    ({"preview_paragraphs": [1, 2, 3, 4]}, "preview_paragraphs count: 4 (1–3 asked)"),
+    ({"likely_questions": [{"q": "How do I pray?", "evidence": 3}]}, "likely_questions: 1 (5–8 asked)"),
+    ({"likely_questions": [{"q": f"How do I pray {i}?", "evidence": 3} for i in range(9)]}, "likely_questions: 9"),
+    ({"search_terms": ["prayer", "peace", "mission"]}, "search_terms: 3 (5–15 asked)"),
+    ({"search_terms": [f"t{i}" for i in range(18)]}, "search_terms: 18 (5–15 asked)"),
+    ({"search_terms": ["blessed are they which do mourn", "b", "c", "d", "e"]}, "search term has 6 words (5 asked)"),
+    ({"search_terms": ["a b c d e f g h", "b", "c", "d", "e"]}, "search term has 8 words"),
+    ({"topics": ["Prayer"]}, "topics: 1 (2–6 asked)"),
+    ({"topics": ["Prayer", "Faith", "Missionary Work", "Revelation", "Fathers", "Prayer"]}, None),
+])
+def test_ranges_are_advisories_inside_the_hard_limits(over, note):
+    ev = _ev(**over)
+    assert ev["errors"] == []
+    if note:
+        assert any(note in n for n in ev["advisories"]), ev["advisories"]
+
+
+def test_seven_or_eight_topics_are_an_advisory():
+    topics = [f"T{i}" for i in range(8)]
+    ev = _ev(inp=make_input(topic_list=topics), topics=topics)
+    assert ev["errors"] == [] and "topics: 8 (2–6 asked)" in ev["advisories"]
+
+
+def test_zero_is_fine_with_a_reason():
+    ev = _ev(likely_questions=[], search_terms=[], topics=[], stories=[],
+             skipped={"likely_questions": "a prayer; it answers nothing", "search_terms": "nothing distinctive",
+                      "topics": "nothing fits"})
+    assert ev["errors"] == []
+
+
+def test_a_half_returned_group_counts_as_skipped_and_never_crashes():
+    # 5266: preview null with a reason and no preview_paragraphs.
+    ev = _ev(preview=None, preview_paragraphs=_DROP, skipped={"preview": "no title shown"})
+    assert ev["errors"] == [] and ev["result"]["preview_paragraphs"] == []
+    ev = _ev(kicker=None, kicker_source=_DROP, kicker_paragraphs=_DROP, skipped={"kicker": "a petition"})
+    assert ev["errors"] == [] and ev["result"]["kicker_paragraphs"] == []
+    # A whole group left out still fails (6160's retry dropped its preview with no reason).
+    assert "preview must be returned" in " | ".join(_ev(preview=_DROP, preview_paragraphs=_DROP)["errors"])
+    # A non-null value with its second key missing fails cleanly instead of crashing.
+    errs = " | ".join(_ev(preview_paragraphs=_DROP)["errors"])
+    assert "preview must be returned" in errs
+    errs = " | ".join(_ev(kicker_paragraphs=_DROP)["errors"])
+    assert "kicker must be returned" in errs
+
+
+def test_null_title_may_start_the_preview_with_the_full_name():
+    inp = make_input(speaker_title=None)
+    pv = "John A. Doe shares that Heavenly Father hears every sincere prayer and answers it in His own time and way."
+    assert _ev(inp=inp, preview=pv)["errors"] == []
+    # With a known title the full name isn't enough.
+    assert "must start with Elder Doe" in " | ".join(_ev(preview=pv)["errors"])
+
+
+def test_prayer_is_a_content_type_and_other_still_needs_a_reason():
+    assert _ev(content_type="prayer")["errors"] == []
+    assert "content_type_reason" in " | ".join(_ev(content_type="other")["errors"])
+
+
+def test_generated_title_only_for_untitled_talks():
+    inp = make_input(title="Untitled", generate=tm.ALWAYS + ["preview", "kicker", "topics", "title"])
+    assert "title must be returned" in " | ".join(_ev(inp=inp)["errors"])
+    assert _ev(inp=inp, title="Answers to Sincere Prayer")["errors"] == []
+    assert _ev(inp=inp, title=None, skipped={"title": "no message"})["errors"] == []
+    assert "skipped has no reason" in " | ".join(_ev(inp=inp, title=None)["errors"])
+    for bad, needle in (("Prayer", "1 words"), ("one two three four five six seven eight nine ten eleven", "11 words"),
+                        ("Untitled", "can't be 'Untitled'"), ("“Answers to Prayer”", "quotation marks"),
+                        ('"Answers to Prayer"', "quotation marks"), ("Answers to\nPrayer", "line break")):
+        assert needle in " | ".join(_ev(inp=inp, title=bad)["errors"]), bad
+
+
+def test_build_input_asks_for_a_title_only_when_untitled_and_drops_markup_paragraphs():
+    row = {"title": "Untitled", "speaker_given_names": "David O.", "speaker_last_names": "McKay",
+           "session_date": "1954-04-03", "talk_preview": None, "kicker": None, "topics_str": None}
+    inp = tm.build_input(687, row, None, ["One.", "Two.", "end #primary", " end #secondary "], ["faith"])
+    assert inp["generate"][-1] == "title" and [p["text"] for p in inp["paragraphs"]] == ["One.", "Two."]
+    inp2 = tm.build_input(1, dict(row, title="Faith"), None, ["One."], ["faith"])
+    assert "title" not in inp2["generate"]
+    assert not tm.is_junk_paragraph("The end #primary goal of life")
+
+
+def test_build_input_for_the_topics_control_hides_the_official_topics():
+    row = {"title": "Faith", "speaker_given_names": "A", "speaker_last_names": "B", "session_date": "2015-04-04",
+           "talk_preview": "x", "kicker": "y", "topics_str": "faith|prayer"}
+    inp = tm.build_input(1, row, None, ["One."], ["faith", "prayer"], topics_control=True)
+    assert inp["official"]["topics"] == [] and inp["official_missing"] == ["topics"]
+    assert "topics" in inp["generate"] and inp["topic_list"] == ["faith", "prayer"]
+    assert "prayer" not in json.dumps(inp["official"])
+
+
+def test_validate_records_fixes_and_advisories_and_testwork_strips_them(work, tmp_path):
+    put_raw(work, dict(good_raw(), topics=["prayer", "faith"],
+                       search_terms=["Answered Prayer", "waiting on the lord", "mission language", "peace",
+                                     "blessed are they which do mourn"]))
+    assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
+    rec = json.loads(work.final(1234).read_text())
+    assert rec["topics"] == ["Prayer", "Faith"] and rec["search_terms"][0] == "answered prayer"
+    assert rec["fixes"] and rec["advisories"]
+    out = tm.cmd_testwork(work, tm.Work(tmp_path / "t"), copies=1)
+    fake = json.loads((tmp_path / "t" / "fake" / f"{out['ids'][0]}.json").read_text())
+    assert not set(tm.RECORD_EXTRAS) & set(fake)
+
+
+def test_a_crashing_check_becomes_a_failed_verdict_with_its_retry(work, monkeypatch):
+    put_raw(work, good_raw())
+    monkeypatch.setattr(tm, "evaluate", lambda r, i: 1 / 0)
+    v = tm.cmd_validate(work, [1234])[0]
+    assert v["status"] == "failed" and v["retry"] and v["errors"][0].startswith("check crashed: ZeroDivisionError")
+    assert work.failed(1234).exists() and not work.raw(1234).exists()
+
+
+PILOT_WORK = Path("/srv/projects/talk-metadata-work")
+
+
+def test_5266s_raw_answer_validates_without_crashing():
+    """The pilot's save-9 crash: 5266 returned "preview": null with no preview_paragraphs."""
+    raw_path, inp_path = PILOT_WORK / "raw" / "5266.json", PILOT_WORK / "inputs" / "5266.json"
+    if not raw_path.exists() or not inp_path.exists():
+        pytest.skip("the pilot's raw/5266.json is gone (the v1 re-pilot moved on)")
+    raw, inp = json.loads(raw_path.read_text()), json.loads(inp_path.read_text())
+    assert "preview_paragraphs" not in raw and raw["preview"] is None
+    ev = tm.evaluate(raw, inp)
+    assert ev["errors"] == [] and ev["result"]["preview_paragraphs"] == []
+
+
+def test_claim_validates_a_waiting_raw_first_and_gives_a_retry_its_previous_answer(work):
+    put_raw(work, make_result(search_terms=["faith", "b", "c", "d", "e"]))
+    out = tm.cmd_claim(work, "r-2", [1234])
+    assert [v["status"] for v in out["validated"]] == ["failed"]
+    job = out["jobs"][0]
+    assert job["attempt"] == 2 and job["previous"]["search_terms"][0] == "faith"
+    assert any("generic stop list" in e for e in job["errors"])
+    # A raw under another run's fresh claim is that run's to validate.
+    put_raw(work, good_raw(), attempt=2)
+    out = tm.cmd_claim(work, "r-3", [1234])
+    assert out["validated"] == [] and "claimed by r-2" in out["skipped"][1234]
+    out = tm.cmd_claim(work, "r-2", [1234])
+    assert [v["status"] for v in out["validated"]] == ["final"] and out["skipped"] == {1234: "final"}
+
+
+def test_prepare_refuses_topics_control_in_the_real_folder_and_mixing(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="refuses the real work folder"):
+        tm.cmd_prepare(tm.Work(tm.DEFAULT_WORK), [1], topics_control=True)
+    w = tm.Work(tmp_path / "c")
+    tm.write_atomic(w.manifest, tm.dump({"topics_control": True}))
+    with pytest.raises(SystemExit, match="is a topics-control folder"):
+        tm.cmd_prepare(w, [1])
+
+
+def test_draw_topics_control_is_reproducible_and_keeps_to_its_pool():
+    talks = {i: {"year": 2005 + i % 20, "topics": ["faith"] if i % 3 else []} for i in range(400)}
+    a = tm.draw_topics_control(talks, seed=20261201, n=20, exclude={11, 13})
+    assert a == tm.draw_topics_control(talks, seed=20261201, n=20, exclude={11, 13})
+    assert len(a["ids"]) == 20 and a["ids"] == sorted(a["ids"])
+    assert all(talks[t]["year"] >= 2010 and talks[t]["topics"] and t not in (11, 13) for t in a["ids"])
+
+
+def test_score_topics(tmp_path):
+    w = tm.Work(tmp_path / "c")
+    control = {"talks": [{"talk_id": 1234, "official_topics": ["Prayer", "Faith", "Revelation", "Fathers"]},
+                         {"talk_id": 5, "official_topics": ["Prayer"]}]}
+    path = tmp_path / "topics_control.json"
+    path.write_text(json.dumps(control))
+    tm.write_atomic(w.input(1234), tm.dump(make_input()))
+    tm.write_atomic(w.manifest, tm.dump({}))
+    with pytest.raises(SystemExit, match="not a topics-control folder"):
+        tm.cmd_score_topics(w, control_path=path)
+    tm.write_atomic(w.manifest, tm.dump({"topics_control": True}))
+    tm.write_atomic(w.raw(1234), tm.dump(dict(good_raw(), topics=["Prayer", "Faith", "Missionary Work"])))
+    tm.cmd_validate(w, [1234])
+    out = tm.cmd_score_topics(w, control_path=path)
+    t = out["talks"][0]
+    assert (t["matched"], t["in_official"], t["recovered"]) == (["Prayer", "Faith"], 0.667, 0.5)
+    assert out["overall"]["in_official"] == 0.667 and out["overall"]["recovered"] == 0.5 and out["overall"]["pass"]
+    assert out["not_scored"] == {5: "no input"}
+
+
+def test_release_with_raw_drops_this_runs_claim_so_the_next_attempt_validates_it(work):
+    tm.cmd_claim(work, "r-1", [1234])
+    put_raw(work, good_raw())
+    assert tm.cmd_release(work, "r-1", [1234])["kept"] == {1234: "raw waiting for validate"}
+    assert "claimed by r-1" in tm.cmd_claim(work, "r-2", [1234])["skipped"][1234]
+    assert tm.cmd_release(work, "r-1", [1234], with_raw=True)["released"] == [1234]
+    out = tm.cmd_claim(work, "r-2", [1234])
+    assert [v["status"] for v in out["validated"]] == ["final"] and out["skipped"] == {1234: "final"}
+
+
+def test_an_empty_question_fails_and_a_damaged_meta_doesnt_crash_validate(work):
+    qs = [{"q": "", "evidence": 3}] + make_result()["likely_questions"]
+    assert "a question is empty" in " | ".join(_ev(likely_questions=qs)["errors"])
+    put_raw(work, good_raw())
+    work.raw_meta(1234).write_text("[1, 2]")
+    assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
