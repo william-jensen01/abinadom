@@ -869,7 +869,12 @@ How it runs (v1; the v0 pilot had no data for it):
   `final/`, and `next` there never sees these talks. `prepare
   --topics-control` refuses the real folder, and a folder can't mix the two
   kinds. The workflow takes `work` for this run (§7); the agents still run in
-  the work-folder project and read the control input by its absolute path.
+  the work-folder project and read the control input by its absolute path
+  (the brief says it's the only file to read). **Run the control before the
+  full `prepare`:** until then the real folder has no input for these 20
+  talks (they're outside the pilot 50), so an agent that wandered into the
+  real `inputs/` couldn't see their official topics.
+- `score-topics` refuses a folder whose manifest isn't `topics_control`.
 - **Scoring:** `talk_metadata.py --work /srv/projects/talk-metadata-control
   score-topics` gives, per talk and overall, the share of generated topics in
   the official list (target ≥ 60%) and the share of official topics

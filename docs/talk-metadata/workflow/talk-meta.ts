@@ -135,7 +135,7 @@ const brief = (prompt: string, work: string, id: number, errors: readonly string
     "",
     "---",
     "",
-    `Your talk: talk_id ${id}. Read ${work}/inputs/${id}.json and submit the result.`,
+    `Your talk: talk_id ${id}. Read ${work}/inputs/${id}.json, by that absolute path, and submit the result. It is the only file to read; ignore any other inputs/ folder.`,
     ...(errors.length
       ? [
           "",
@@ -240,7 +240,7 @@ const batchBody = (test: boolean) =>
     }
     const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
     yield* title(
-      `${test ? "talk-batch-test" : "talk-batch"}${work === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
+      `${test ? "talk-batch-test" : "talk-batch"}${path.resolve(work) === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
     );
 
     const setup = yield* step(
@@ -446,7 +446,8 @@ const batchBody = (test: boolean) =>
       if (claim.value.jobs.length === 0) continue;
 
       const first = yield* runGroup(`${g}`, claim.value.jobs);
-      // validate failed: its talks are still in raw/ with no verdict, so this child can't count them. Stop and let
+      // validate failed: its talks are still in raw/ with no verdict, so this child can't count them. (If it died
+      // partway, talks it already moved to final/ go uncounted in this run's totals; `report` stays right.) Stop and let
       // the parent ask a person (the pilot's save-9 crash ended "done" and left 3 talks uncounted). The next
       // attempt's claim validates the waiting raw/ files first.
       if (first.saveFailed) {
@@ -511,7 +512,7 @@ const parentBody = (test: boolean, child: any) =>
     const tm = tmIn(script, work);
     const usageWait: string = payload.usage_wait ?? USAGE_WAIT;
     yield* title(
-      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}${work === CONTROL_WORK ? " topics control" : ""}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
+      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}${path.resolve(work) === CONTROL_WORK ? " topics control" : ""}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
     );
     const pending = yield* step.try(
       "pick",

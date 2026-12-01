@@ -613,7 +613,7 @@ def normalize(r: Dict[str, Any], inp: Dict[str, Any]) -> tuple:
     terms: List[str] = []
     for t in r["search_terms"]:
         low = t.strip().lower()
-        if low != t:
+        if low != t and low:
             fixes.append(f"search term {t!r} lowercased: {low!r}")
         if low in terms:
             fixes.append(f"duplicate search term {low!r} dropped")
@@ -623,6 +623,9 @@ def normalize(r: Dict[str, Any], inp: Dict[str, Any]) -> tuple:
     qs, seen = [], set()
     for q in r["likely_questions"]:
         text = q["q"].strip()
+        if not text.rstrip(".!;:,? "):
+            qs.append(q)  # an empty question isn't fixed; evaluate fails it
+            continue
         if not text.endswith("?"):
             text = text.rstrip(".!;:, ") + "?"
             fixes.append(f"question {q['q']!r} given its '?'")
@@ -783,7 +786,7 @@ def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
                 errs.append(f"title has {words(t)} words; it must have {lo}–{hi}")
             if t.strip().lower() == UNTITLED.lower():
                 errs.append("title can't be 'Untitled'")
-            if t.strip()[:1] in QUOTE_MARKS and t.strip()[-1:] in QUOTE_MARKS:
+            if t.strip() and t.strip()[:1] in QUOTE_MARKS and t.strip()[-1:] in QUOTE_MARKS:
                 errs.append("title is wrapped in quotation marks")
             if "\n" in t or "\r" in t:
                 errs.append("title contains a line break")
@@ -795,6 +798,8 @@ def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
     elif "likely_questions" not in skipped:
         errs.append("likely_questions is [] but skipped has no reason for it")
     for q in lq:
+        if not q["q"].rstrip(".!;:,? "):
+            errs.append("a question is empty")
         if not para_ok(q["evidence"]):
             errs.append(f"question evidence P{q['evidence']} doesn't exist")
 
@@ -880,8 +885,11 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
                     "attempt": rec.get("attempt", 1), "retry": status == "failed", "already": True}
         return {"talk_id": tid, "status": "pending", "errors": ["no raw result"]}
 
-    meta = read_json(meta_path) if meta_path.exists() else {}
-    attempt = int(meta.get("attempt") or 1)
+    try:
+        meta = read_json(meta_path) if meta_path.exists() else {}
+        attempt = int(meta.get("attempt") or 1)
+    except (ValueError, TypeError, AttributeError, UnicodeDecodeError):  # a damaged meta file: attempt 1, no thread
+        meta, attempt = {}, 1
     ev: Dict[str, Any] = {"advisories": [], "fixes": []}
     try:
         raw = read_json(raw_path)
@@ -1790,6 +1798,9 @@ def cmd_score_topics(work: Work, measured: Path = DEFAULT_MEASURED, control_path
     that are in the official list (target >= 60%) and the share of official
     topics recovered (target >= 50%). Reads final/ of the control work folder;
     talks without a final answer are listed, not scored."""
+    if not (work.manifest.exists() and read_json(work.manifest).get("topics_control")):
+        raise SystemExit(f"{work.root} is not a topics-control folder (manifest topics_control); "
+                         f"run with --work {DEFAULT_CONTROL_WORK}")
     doc = read_json(control_path or Path(measured) / "sample" / "topics_control.json")
     per, unscored = [], {}
     for t in doc["talks"]:

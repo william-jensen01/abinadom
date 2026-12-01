@@ -1014,6 +1014,9 @@ def test_score_topics(tmp_path):
     path.write_text(json.dumps(control))
     tm.write_atomic(w.input(1234), tm.dump(make_input()))
     tm.write_atomic(w.manifest, tm.dump({}))
+    with pytest.raises(SystemExit, match="not a topics-control folder"):
+        tm.cmd_score_topics(w, control_path=path)
+    tm.write_atomic(w.manifest, tm.dump({"topics_control": True}))
     tm.write_atomic(w.raw(1234), tm.dump(dict(good_raw(), topics=["Prayer", "Faith", "Missionary Work"])))
     tm.cmd_validate(w, [1234])
     out = tm.cmd_score_topics(w, control_path=path)
@@ -1031,3 +1034,11 @@ def test_release_with_raw_drops_this_runs_claim_so_the_next_attempt_validates_it
     assert tm.cmd_release(work, "r-1", [1234], with_raw=True)["released"] == [1234]
     out = tm.cmd_claim(work, "r-2", [1234])
     assert [v["status"] for v in out["validated"]] == ["final"] and out["skipped"] == {1234: "final"}
+
+
+def test_an_empty_question_fails_and_a_damaged_meta_doesnt_crash_validate(work):
+    qs = [{"q": "", "evidence": 3}] + make_result()["likely_questions"]
+    assert "a question is empty" in " | ".join(_ev(likely_questions=qs)["errors"])
+    put_raw(work, good_raw())
+    work.raw_meta(1234).write_text("[1, 2]")
+    assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
