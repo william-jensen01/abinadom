@@ -2,8 +2,11 @@
 //   Parent `talk-meta` (concurrency 1) picks the pending talks and invokes one `talk-batch` child per 100.
 //   Each child runs one Haiku agent per talk, 5 at a time, in the work folder, writes raw/<id>.json from
 //   the typed result, and runs `talk_metadata.py validate`. Files in the work folder are the truth.
-//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv0
-//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv0-1
+//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv1
+//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv1-1
+//   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
+//     (§6: its own work folder, so its answers never reach the real final/ the loader copies; only the two
+//     folders in WORKS are accepted)
 //   Progress: talk_metadata.py report (not `t3 workflow show --json` in a loop).
 //   Plumbing tests, no agents and no usage: `talk-meta-test` / `talk-batch-test` below run the same bodies
 //   with a fake agent in a throwaway work folder made by `talk_metadata.py testwork` (SMOKE_TEST.md).
@@ -18,12 +21,14 @@ import { createHash } from "node:crypto";
 const { workflow, step, agent, invoke, sleep, ask, title } = T3;
 
 const WORK = "/srv/projects/talk-metadata-work";
+const CONTROL_WORK = "/srv/projects/talk-metadata-control"; // §6 topics control: inputs with the official topics hidden
+const WORKS = [WORK, CONTROL_WORK]; // the folders talk-meta / talk-batch accept as `work`
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
-const SCRIPT_API = 3; // talk_metadata.py `version` api: claim jobs, release --count-failure, parked talks
+const SCRIPT_API = 4; // talk_metadata.py `version` api: claim validates waiting raw/ and gives a retry its previous answer
 const T3_BIN = "/home/wbjen/.local/bin/t3";
-const PV = 0; // prompt_version, matches talk_metadata.py
+const PV = 1; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
 const GROUP = 5;
 const MAX_USAGE_WAITS = 48; // usage waits in a row (30 minutes each: a day) before the run stops
@@ -47,7 +52,7 @@ const TalkResult = Schema.Struct({
   talk_id: Schema.Number,
   official_preview_kind: Schema.Literals(["summary", "pull_quote", "opening_lines", "editorial_note", "missing"]),
   official_kicker_kind: Schema.Literals(["quote", "editorial_note", "missing"]),
-  content_type: Schema.Literals(["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "other"]),
+  content_type: Schema.Literals(["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "prayer", "other"]),
   content_type_reason: Schema.optional(Schema.NullOr(Schema.String)),
   read_for_speaker: Schema.Boolean,
   text_problems: Schema.Array(Schema.Literals(["garbled", "truncated", "multiple_speakers", "mostly_quotation"])),
@@ -55,6 +60,7 @@ const TalkResult = Schema.Struct({
   kicker_source: Schema.optional(Schema.NullOr(Schema.String)),
   kicker_paragraphs: Schema.optional(Schema.Array(Schema.Number)),
   topics: Schema.optional(Schema.Array(Schema.String)),
+  title: Schema.optional(Schema.NullOr(Schema.String)),
   preview: Schema.optional(Schema.NullOr(Schema.String)),
   preview_paragraphs: Schema.optional(Schema.Array(Schema.Number)),
   likely_questions: Schema.Array(Schema.Struct({ q: Schema.String, evidence: Schema.Number })),
@@ -121,36 +127,54 @@ const threadModel = (threadId: string) =>
       ),
   );
 
-const brief = (prompt: string, work: string, id: number, errors: readonly string[]) =>
+// A retry carries the previous answer and asks for only the named fixes: without it, 6160's retry dropped a
+// preview it had on try 1, and 525's retry broke a search term that had passed (pilot, prompt_version 0).
+const brief = (prompt: string, work: string, id: number, errors: readonly string[], previous?: unknown) =>
   [
     prompt.trimEnd(),
     "",
     "---",
     "",
-    `Your talk: talk_id ${id}. Read \`inputs/${id}.json\` (${work}/inputs/${id}.json) and submit the result.`,
+    `Your talk: talk_id ${id}. Read ${work}/inputs/${id}.json and submit the result.`,
     ...(errors.length
       ? [
           "",
-          "This is a retry. Your previous answer for this talk failed these checks; fix every one:",
+          "This is a retry. Your previous answer for this talk failed these checks:",
           ...errors.map((e) => `- ${e}`),
+          ...(previous !== undefined && previous !== null
+            ? [
+                "",
+                "Your previous answer:",
+                "```json",
+                typeof previous === "string" ? previous : JSON.stringify(previous, null, 1),
+                "```",
+                "",
+                "Keep every field that passed; change only what these errors name. Submit the whole answer again.",
+              ]
+            : ["", "Fix every one."]),
         ]
       : []),
   ].join("\n");
 
 const Setup = Schema.Struct({ prompt: Schema.String, prompt_sha256: Schema.String, started_at: Schema.String });
-const Job = Schema.Struct({ id: Schema.Number, attempt: Schema.Number, errors: Schema.Array(Schema.String) });
-const Claim = Schema.Struct({ jobs: Schema.Array(Job), skipped: Schema.Record(Schema.String, Schema.String), at: Schema.String });
+const Job = Schema.Struct({
+  id: Schema.Number,
+  attempt: Schema.Number,
+  errors: Schema.Array(Schema.String),
+  previous: Schema.optional(Schema.Unknown), // a retry's previous answer (failed/<id>.json raw)
+});
+const Verdict = Schema.Struct({
+  talk_id: Schema.Number,
+  status: Schema.String,
+  errors: Schema.Array(Schema.String),
+  attempt: Schema.optional(Schema.Number),
+  retry: Schema.optional(Schema.Boolean),
+  already: Schema.optional(Schema.Boolean),
+});
+// validated: answers a failed save left in raw/, which claim validates before claiming (counted like a save's)
+const Claim = Schema.Struct({ jobs: Schema.Array(Job), skipped: Schema.Record(Schema.String, Schema.String), validated: Schema.Array(Verdict), at: Schema.String });
 const Hash = Schema.Struct({ sha256: Schema.String, files: Schema.Number });
-const Validated = Schema.Array(
-  Schema.Struct({
-    talk_id: Schema.Number,
-    status: Schema.String,
-    errors: Schema.Array(Schema.String),
-    attempt: Schema.optional(Schema.Number),
-    retry: Schema.optional(Schema.Boolean),
-    already: Schema.optional(Schema.Boolean),
-  }),
-);
+const Validated = Schema.Array(Verdict);
 const RawWritten = Schema.Struct({ ended_at: Schema.String, model_actual: Schema.NullOr(Schema.String) });
 
 const TalkLog = Schema.Struct({
@@ -167,7 +191,7 @@ const TalkLog = Schema.Struct({
 const HashLog = Schema.Struct({ group: Schema.String, before: Schema.String, after: Schema.String, same: Schema.Boolean });
 
 const BatchResult = Schema.Struct({
-  outcome: Schema.Literals(["done", "usage_blocked", "quality_stop"]),
+  outcome: Schema.Literals(["done", "usage_blocked", "quality_stop", "save_failed"]),
   done: Schema.Number,
   failed: Schema.Number,
   reasons: Schema.Array(Schema.String),
@@ -186,12 +210,13 @@ const Fake = Schema.Struct({
   retry_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright on talk attempt 2…
   retry_fail_reason: Schema.optional(Schema.Literals(["usage", "timeout"])), // …with this reason (default timeout)…
   retry_fail_below_batch_attempt: Schema.optional(Schema.Number), // …while batch attempt < N (default always)
+  answers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), // id -> this answer instead of fake/<id>.json
 });
 // The fake's failures read like the real ones (see USAGE_RE).
 const FAKE_USAGE = "the agent's turn was cut short: Claude API rate limit reached. Try again later. (fake agent)";
 const FAKE_TIMEOUT = "the agent's turn was stopped: it was not done after 15m (fake agent)";
 
-const BatchPayload = Schema.Struct({ ids: Schema.Array(Schema.Number), attempt: Schema.Number });
+const BatchPayload = Schema.Struct({ ids: Schema.Array(Schema.Number), attempt: Schema.Number, work: Schema.optional(Schema.String) });
 const TestBatchPayload = Schema.Struct({
   ids: Schema.Array(Schema.Number),
   attempt: Schema.Number,
@@ -206,12 +231,17 @@ const TestBatchPayload = Schema.Struct({
 
 const batchBody = (test: boolean) =>
   Effect.fn(function* (payload: any, run: { id: string }) {
-    const work: string = test ? payload.work : WORK;
-    if (test && path.resolve(work) === WORK) {
-      return { outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch-test refuses the real work folder ${WORK}`], skipped: {}, talks: [], hashes: [] };
+    const work: string = test ? payload.work : (payload.work ?? WORK);
+    if (test && WORKS.includes(path.resolve(work))) {
+      return { outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch-test refuses the real work folder ${work}`], skipped: {}, talks: [], hashes: [] };
+    }
+    if (!test && !WORKS.includes(path.resolve(work))) {
+      return { outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch only runs in ${WORKS.join(" or ")}, not ${work}`], skipped: {}, talks: [], hashes: [] };
     }
     const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
-    yield* title(`${test ? "talk-batch-test" : "talk-batch"} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`);
+    yield* title(
+      `${test ? "talk-batch-test" : "talk-batch"}${work === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
+    );
 
     const setup = yield* step(
       "setup",
@@ -235,11 +265,13 @@ const batchBody = (test: boolean) =>
     let validatedCount = 0;
 
     // The agent for one talk: Haiku, or in the test workflow the fake. Both give agent.try's shape.
-    const runAgent = (id: number, attempt: number, errors: readonly string[]) => {
+    const runAgent = (id: number, attempt: number, errors: readonly string[], previous?: unknown) => {
       if (!test) {
+        // The agents always run in the WORK project (the registered T3 project); the brief names the input by
+        // its absolute path, so a control run's agents read the control folder's input.
         return agent.try(`talk-${id}-a${attempt}`, {
           project: WORK,
-          brief: brief(setup.prompt, WORK, id, errors),
+          brief: brief(setup.prompt, work, id, errors, previous),
           returns: TalkResult,
           model: HAIKU,
           runtimeMode: "full-access",
@@ -265,7 +297,10 @@ const batchBody = (test: boolean) =>
             ) {
               return yield* Effect.fail(new Error(fake.retry_fail_reason === "usage" ? FAKE_USAGE : FAKE_TIMEOUT));
             }
-            const good = yield* Effect.tryPromise(() => fs.readFile(`${work}/fake/${id}.json`, "utf8")).pipe(Effect.map(JSON.parse));
+            const given = (fake.answers ?? {})[String(id)];
+            const good = given !== undefined
+              ? (given as any)
+              : yield* Effect.tryPromise(() => fs.readFile(`${work}/fake/${id}.json`, "utf8")).pipe(Effect.map(JSON.parse));
             if ((fake.bad_ids ?? []).includes(id) && attempt <= (fake.bad_attempts ?? 2)) return { ...good, search_terms: ["faith"] };
             return good;
           }),
@@ -278,9 +313,9 @@ const batchBody = (test: boolean) =>
     };
 
     // One agent for one talk, then its raw file. A failed agent writes nothing: the talk stays pending.
-    const oneTalk = (id: number, attempt: number, errors: readonly string[], startedAt: string) =>
+    const oneTalk = (id: number, attempt: number, errors: readonly string[], previous: unknown, startedAt: string) =>
       Effect.gen(function* () {
-        const r: any = yield* runAgent(id, attempt, errors);
+        const r: any = yield* runAgent(id, attempt, errors, previous);
         const thread: string | null = r.thread?.threadId ?? null;
         let written: { ended_at: string; model_actual: string | null } | null = null;
         if (r.outcome === "done") {
@@ -312,13 +347,13 @@ const batchBody = (test: boolean) =>
         };
       });
 
-    const runGroup = (label: string, jobs: ReadonlyArray<{ id: number; attempt: number; errors: readonly string[] }>) =>
+    const runGroup = (label: string, jobs: ReadonlyArray<{ id: number; attempt: number; errors: readonly string[]; previous?: unknown }>) =>
       Effect.gen(function* () {
         const ids = jobs.map((j) => String(j.id));
         const before = yield* step.try(`hash-before-${label}`, { returns: Hash }, tm("hash", "--skip-written", ...ids));
         const startedAt = yield* step(`start-${label}`, { returns: Schema.String }, Effect.sync(() => new Date().toISOString()));
         const logs = yield* Effect.all(
-          jobs.map((j) => oneTalk(j.id, j.attempt, j.errors, startedAt)),
+          jobs.map((j) => oneTalk(j.id, j.attempt, j.errors, j.previous, startedAt)),
           { concurrency: GROUP },
         );
         const after = yield* step.try(`hash-after-${label}`, { returns: Hash }, tm("hash", "--skip-written", ...ids));
@@ -331,7 +366,8 @@ const batchBody = (test: boolean) =>
           const v = verdicts.find((x) => x.talk_id === l.id);
           talks.push({ ...l, status: v ? v.status : null });
         }
-        if (saved.outcome === "failed") reasons.push(`save-${label}: ${saved.reason}`);
+        const saveFailed = saved.outcome === "failed" ? `save-${label}: ${saved.reason}` : null;
+        if (saveFailed) reasons.push(saveFailed);
         // A talk with no raw/ file (its agent failed outright, or writing raw/ failed) left its claim behind; drop
         // it so the next attempt (a new run) can start the talk at once instead of waiting 30 minutes for the claim
         // to go stale. An outright failure that isn't a usage limit also counts against the talk: at 2 it's parked,
@@ -360,11 +396,18 @@ const batchBody = (test: boolean) =>
             writeAtomic(`${work}/runs/${run.id}.json`, JSON.stringify({ run_id: run.id, ids: payload.ids, attempt: payload.attempt, talks, hashes, reasons, skipped, updated_at: new Date().toISOString() }, null, 1)),
           ),
         );
-        return { logs, verdicts };
+        return { logs, verdicts, saveFailed };
       });
 
     const groups: number[][] = [];
     for (let i = 0; i < payload.ids.length; i += GROUP) groups.push(payload.ids.slice(i, i + GROUP));
+
+    // After a failed save the group's answers wait in raw/ under this run's claims. Drop the claims so the next
+    // attempt's claim validates those answers at once (a fresh claim from another run would make it skip them).
+    const releaseAfterSaveFailed = (label: string, ids: number[]) =>
+      step.try(`release-raw-${label}`, { returns: Schema.Unknown }, tm("release", "--run", run.id, "--with-raw", ...ids.map(String))).pipe(
+        Effect.tap((r: any) => Effect.sync(() => { if (r.outcome === "failed") reasons.push(`release-raw-${label}: ${r.reason}`); })),
+      );
 
     // Usage ran out: a failed agent whose reason looks like a usage or rate limit, or every agent of a round
     // failed and there were at least 2. One talk that times out on its own (a group of one, e.g. 1267) is not
@@ -391,16 +434,25 @@ const batchBody = (test: boolean) =>
       const claim = yield* step.try(
         `claim-${g}`,
         { returns: Claim },
-        tm("claim", "--run", run.id, ...groups[g].map(String)).pipe(Effect.map((c: any) => ({ jobs: c.jobs, skipped: c.skipped, at: new Date().toISOString() }))),
+        tm("claim", "--run", run.id, ...groups[g].map(String)).pipe(Effect.map((c: any) => ({ jobs: c.jobs, skipped: c.skipped, validated: c.validated ?? [], at: new Date().toISOString() }))),
       );
       if (claim.outcome === "failed") {
         reasons.push(`claim-${g}: ${claim.reason}`);
         continue;
       }
       Object.assign(skipped, claim.value.skipped);
+      // A failed one that this claim gives a retry job is counted when its retry is validated, not twice.
+      count(claim.value.validated.filter((v) => !claim.value.jobs.some((j) => j.id === v.talk_id)));
       if (claim.value.jobs.length === 0) continue;
 
       const first = yield* runGroup(`${g}`, claim.value.jobs);
+      // validate failed: its talks are still in raw/ with no verdict, so this child can't count them. Stop and let
+      // the parent ask a person (the pilot's save-9 crash ended "done" and left 3 talks uncounted). The next
+      // attempt's claim validates the waiting raw/ files first.
+      if (first.saveFailed) {
+        yield* releaseAfterSaveFailed(`${g}`, claim.value.jobs.map((j) => j.id));
+        return { outcome: "save_failed" as const, done, failed, reasons, skipped, talks, hashes };
+      }
       if (usageBlocked(first.logs)) {
         return { outcome: "usage_blocked" as const, done, failed, reasons: [...reasons, ...first.logs.filter((l) => l.agent === "failed").map((l) => `${l.id}: ${l.reason}`)], skipped, talks, hashes };
       }
@@ -414,7 +466,7 @@ const batchBody = (test: boolean) =>
         const reclaim = yield* step.try(
           `claim-${g}-retry`,
           { returns: Claim },
-          tm("claim", "--run", run.id, ...retryIds.map(String)).pipe(Effect.map((c: any) => ({ jobs: c.jobs, skipped: c.skipped, at: new Date().toISOString() }))),
+          tm("claim", "--run", run.id, ...retryIds.map(String)).pipe(Effect.map((c: any) => ({ jobs: c.jobs, skipped: c.skipped, validated: c.validated ?? [], at: new Date().toISOString() }))),
         );
         if (reclaim.outcome === "failed") reasons.push(`claim-${g}-retry: ${reclaim.reason}`);
         else {
@@ -422,6 +474,11 @@ const batchBody = (test: boolean) =>
           if (reclaim.value.jobs.length) {
             const second = yield* runGroup(`${g}-retry`, reclaim.value.jobs);
             roundVerdicts = [...roundVerdicts, ...second.verdicts];
+            if (second.saveFailed) {
+              yield* releaseAfterSaveFailed(`${g}-retry`, reclaim.value.jobs.map((j) => j.id));
+              count(roundVerdicts);
+              return { outcome: "save_failed" as const, done, failed, reasons, skipped, talks, hashes };
+            }
             if (usageBlocked(second.logs)) {
               count(roundVerdicts);
               return { outcome: "usage_blocked" as const, done, failed, reasons: [...reasons, ...second.logs.filter((l) => l.agent === "failed").map((l) => `${l.id}: ${l.reason}`)], skipped, talks, hashes };
@@ -438,8 +495,8 @@ const batchBody = (test: boolean) =>
     return { outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 3, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 2, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 4, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 3, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -447,13 +504,14 @@ const talkBatchTest = workflow("talk-batch-test", { version: 2, payload: TestBat
 
 const parentBody = (test: boolean, child: any) =>
   Effect.fn(function* (payload: any, run: { id: string }) {
-    const work: string = test ? payload.work : WORK;
+    const work: string = test ? payload.work : (payload.work ?? WORK);
     const script: string = test ? (payload.script ?? SCRIPT) : SCRIPT;
-    if (test && path.resolve(work) === WORK) return { error: `talk-meta-test refuses the real work folder ${WORK}` };
+    if (test && WORKS.includes(path.resolve(work))) return { error: `talk-meta-test refuses the real work folder ${work}` };
+    if (!test && !WORKS.includes(path.resolve(work))) return { error: `talk-meta only runs in ${WORKS.join(" or ")}, not ${work}` };
     const tm = tmIn(script, work);
     const usageWait: string = payload.usage_wait ?? USAGE_WAIT;
     yield* title(
-      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
+      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}${work === CONTROL_WORK ? " topics control" : ""}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
     );
     const pending = yield* step.try(
       "pick",
@@ -478,7 +536,7 @@ const parentBody = (test: boolean, child: any) =>
       for (;;) {
         const childPayload = test
           ? { ids: batches[n], attempt, work, script, fake: payload.fake ?? {} }
-          : { ids: batches[n], attempt };
+          : { ids: batches[n], attempt, work };
         const ended = yield* invoke(`batch-${n}-a${attempt}`, child, childPayload, {
           key: `${run.id}/pv${PV}/batch-${n}/a${attempt}/`,
         });
@@ -496,6 +554,21 @@ const parentBody = (test: boolean, child: any) =>
           yield* sleep(`usage-wait-${n}-a${attempt}`, usageWait);
           attempt++;
           continue; // the same batch again; talks already in final/ are skipped by claim
+        }
+        if (v.outcome === "save_failed") {
+          // validate failed inside the child: its talks wait in raw/. A person decides; continue runs the same
+          // batch again, whose claim validates the waiting raw/ first.
+          const answer = yield* ask(`save-${n}-a${attempt}`, {
+            title: `Talk metadata batch ${n}: validate failed (${v.reasons.filter((r: string) => r.startsWith("save-")).length} save step). Continue?`,
+            choices: ["continue", "stop"],
+            kind: "save",
+            data: { batch: n, attempt, reasons: v.reasons.slice(-10) },
+          });
+          if (Option.isNone(answer) || answer.value.choice === "stop") {
+            return { done, failed, stopped: `save failed at batch ${n}`, results };
+          }
+          attempt++;
+          continue;
         }
         if (v.outcome === "quality_stop") {
           const answer = yield* ask(`quality-${n}-a${attempt}`, {
@@ -516,7 +589,11 @@ const parentBody = (test: boolean, child: any) =>
     return { done, failed, results };
   });
 
-const ParentPayload = Schema.Struct({ ids: Schema.optional(Schema.Array(Schema.Number)), usage_wait: Schema.optional(Schema.String) });
+const ParentPayload = Schema.Struct({
+  ids: Schema.optional(Schema.Array(Schema.Number)),
+  usage_wait: Schema.optional(Schema.String),
+  work: Schema.optional(Schema.String), // WORK (default) or CONTROL_WORK (§6 topics control)
+});
 const TestParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
   usage_wait: Schema.optional(Schema.String),
@@ -527,7 +604,7 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 3, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop" } },
+  { version: 4, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
@@ -536,6 +613,6 @@ workflow(
 //     "usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 workflow(
   "talk-meta-test",
-  { version: 2, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)" } },
+  { version: 3, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );

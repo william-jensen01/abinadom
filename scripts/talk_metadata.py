@@ -11,12 +11,17 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 write inputs/<id>.json, the prompt copy and
                                 manifest.json. Run by hand, from the shell. In a
                                 git worktree point SCI_DB_DIR at the real dbs.
+                                --topics-control hides the official topics (§6),
+                                for the control's own --work folder
   next [--ids ...]              print the pending talk ids (JSON list); an
                                 empty --ids means none, not all
-  claim --run R <ids>           write claims/<id> for talks this run may start;
-                                gives each one's attempt (2 after one failure)
-  release --run R <ids> [--count-failure ids --reason R]
-                                drop this run's claims on talks with no raw/;
+  claim --run R <ids>           validate any raw/ left waiting, then write
+                                claims/<id> for talks this run may start; gives
+                                each one's attempt (2 after one failure, with the
+                                errors and the previous answer)
+  release --run R <ids> [--count-failure ids --reason R] [--with-raw]
+                                drop this run's claims on talks with no raw/
+                                (with --with-raw, on these talks regardless);
                                 count outright agent failures (parked at 2)
   validate <ids>                move raw/<id>.json to final/ (with provenance)
                                 or failed/ (with the reasons); prints a JSON list
@@ -29,6 +34,10 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
   sample [--seed N]             draw the §6 pilot sample into
                                 <measured>/sample/pilot50.json
   score-labels                  compare Haiku's labels with <measured>/labels.json
+  sample-topics-control         draw the §6 topics control (20 talks, 2010+, seed
+                                20261201) into <measured>/sample/topics_control.json
+  score-topics                  the control's generated topics against the official
+                                ones (run with --work /srv/projects/talk-metadata-control)
 
 --measured (default /srv/projects/talk-metadata-measured) must be outside the
 work folder: the agents run in the work folder with full access.
@@ -44,6 +53,7 @@ any command again is harmless.
 """
 
 import argparse
+import copy
 import hashlib
 import html
 import json
@@ -61,8 +71,8 @@ from typing import Any, Dict, Iterable, List, Optional
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
 
-PROMPT_VERSION = 0
-SCHEMA_VERSION = 1
+PROMPT_VERSION = 1
+SCHEMA_VERSION = 2  # 2: content_type `prayer`, the generated `title`
 PROMPT_SRC = REPO / "docs" / "talk-metadata" / f"prompt_v{PROMPT_VERSION}.md"
 PROMPT_NAME = f"prompt_v{PROMPT_VERSION}.md"
 MODEL = "claude-haiku-5-5"
@@ -73,6 +83,8 @@ MAX_ATTEMPTS = 2  # one try plus one retry with the errors in the brief (§3)
 # is parked: `next` and `claim` leave it out until agent_failures/<id>.json is removed.
 MAX_AGENT_FAILURES = 2
 DEFAULT_MEASURED = Path("/srv/projects/talk-metadata-measured")  # labels and sample: outside the agents' folder
+# §6 topics control: its own work folder, so its answers never sit in the real final/ that the loader copies.
+DEFAULT_CONTROL_WORK = Path("/srv/projects/talk-metadata-control")
 
 ALWAYS = ["content_type", "likely_questions", "stories", "search_terms"]
 OFFICIAL = ["preview", "kicker", "topics"]
@@ -81,7 +93,7 @@ PREVIEW_KINDS = ["summary", "pull_quote", "opening_lines", "editorial_note", "mi
 KICKER_KINDS = ["quote", "editorial_note", "missing"]
 PREVIEW_GENERATED_FOR = {"missing", "editorial_note", "opening_lines", "pull_quote"}
 KICKER_GENERATED_FOR = {"missing", "editorial_note"}
-CONTENT_TYPES = ["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "other"]
+CONTENT_TYPES = ["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "prayer", "other"]
 TEXT_PROBLEMS = ["garbled", "truncated", "multiple_speakers", "mostly_quotation"]
 STORY_KINDS = ["personal", "family", "historical", "scriptural", "analogy", "other"]
 TITLES = ["Elder", "President", "Sister", "Bishop", "Brother"]
@@ -95,10 +107,16 @@ REQUIRED_KEYS = [
 ]
 OPTIONAL_KEYS = [
     "kicker", "kicker_source", "kicker_paragraphs", "topics", "preview",
-    "preview_paragraphs", "content_type_reason",
+    "preview_paragraphs", "content_type_reason", "title",
 ]
 KICKER_GROUP = ["kicker", "kicker_source", "kicker_paragraphs"]
 PREVIEW_GROUP = ["preview", "preview_paragraphs"]
+# §4.8: a title is generated only for talks whose official title is exactly this (188 talks, 1942–1969).
+UNTITLED = "Untitled"
+# Keys validate adds to a final/ record beside the agent's answer.
+RECORD_EXTRAS = ("provenance", "advisories", "fixes")
+# Paragraphs that are leftover page markup, not talk text (8037, 8100, 8128, 8130, 8132; 2014–2015).
+JUNK_PARAGRAPH = re.compile(r"^\s*end #(primary|secondary)\s*$", re.I)
 
 
 # ---------------------------------------------------------------------------
@@ -356,18 +374,28 @@ class Work:
 # ---------------------------------------------------------------------------
 
 
+def is_junk_paragraph(text: str) -> bool:
+    return bool(JUNK_PARAGRAPH.match(text))
+
+
 def build_input(tid: int, row: Dict[str, Any], role: Optional[str], paragraphs: List[str],
-                topic_list: List[str]) -> Dict[str, Any]:
+                topic_list: List[str], topics_control: bool = False) -> Dict[str, Any]:
+    """The input for one talk. topics_control (§6): the official topics are
+    hidden (official.topics [] and "topics" in official_missing, exactly as for
+    a talk that has none), so the generated ones can be scored against them."""
     preview = unescape(row.get("talk_preview"))
     kicker = unescape(row.get("kicker"))
-    topics = [unescape(t) for t in (row.get("topics_str") or "").split("|") if t.strip()]
+    topics = [] if topics_control else [unescape(t) for t in (row.get("topics_str") or "").split("|") if t.strip()]
     official = {"preview": preview, "kicker": kicker, "topics": topics}
     missing = [f for f in OFFICIAL if not official[f]]
     given = unescape(row.get("speaker_given_names")) or ""
     surname = unescape(row.get("speaker_last_names")) or ""
+    title = unescape(row.get("title"))
+    # Leftover page markup ("end #primary"), not talk text; only ever at the end, so no paragraph is renumbered.
+    paragraphs = [t for t in paragraphs if not is_junk_paragraph(t)]
     out = {
         "talk_id": tid,
-        "title": unescape(row.get("title")),
+        "title": title,
         "speaker_name": " ".join(x for x in (given, surname) if x),
         "speaker_surname": preview_surname(surname),
         "speaker_title": speaker_title(role, row.get("session_date") or row.get("talk_date")),
@@ -377,7 +405,7 @@ def build_input(tid: int, row: Dict[str, Any], role: Optional[str], paragraphs: 
         "conference": unescape(row.get("conference_description")),
         "official": official,
         "official_missing": missing,
-        "generate": ALWAYS + missing,
+        "generate": ALWAYS + missing + (["title"] if title == UNTITLED else []),
         "paragraphs": [{"p": i + 1, "text": t} for i, t in enumerate(paragraphs)],
     }
     if "topics" in missing:
@@ -398,7 +426,7 @@ def topic_names() -> List[str]:
     return sorted(unescape(r["name"]) for r in core_db.select("SELECT name FROM conference_topic"))
 
 
-def build_inputs(ids: Iterable[int], topic_list: Optional[List[str]] = None):
+def build_inputs(ids: Iterable[int], topic_list: Optional[List[str]] = None, topics_control: bool = False):
     """Yield (talk_id, input dict or None, error or None): exactly what `prepare`
     writes to inputs/<id>.json. `labels` and `sample` read talks through this
     too, so the measurement sees the same text Haiku does."""
@@ -426,14 +454,22 @@ def build_inputs(ids: Iterable[int], topic_list: Optional[List[str]] = None):
             yield tid, None, "no paragraphs: " + "; ".join(warnings)
             continue
         yield tid, build_input(tid, row, unescape(role_row["role"]) if role_row else None,
-                               [p.text for p in tp.paragraphs], topic_list), None
+                               [p.text for p in tp.paragraphs], topic_list, topics_control), None
 
 
-def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
+def cmd_prepare(work: Work, ids: List[int], topics_control: bool = False) -> Dict[str, Any]:
+    """topics_control (§6): inputs with the official topics hidden, for the
+    control's own work folder. Refused for the real work folder, and a folder
+    is either a control folder or not (manifest `topics_control`)."""
+    if topics_control and work.root.resolve() == DEFAULT_WORK.resolve():
+        raise SystemExit(f"--topics-control refuses the real work folder {DEFAULT_WORK}; use {DEFAULT_CONTROL_WORK}")
+    if work.manifest.exists() and bool(read_json(work.manifest).get("topics_control")) != topics_control:
+        raise SystemExit(f"{work.root} is {'not ' if topics_control else ''}a topics-control folder per its manifest; "
+                         f"{'drop' if topics_control else 'add'} --topics-control or use another --work")
     topic_list = topic_names()
     prompt = PROMPT_SRC.read_bytes()
     written, unchanged, errors = [], [], {}
-    for tid, data, err in build_inputs(ids, topic_list):
+    for tid, data, err in build_inputs(ids, topic_list, topics_control):
         if err:
             errors[tid] = err
             continue
@@ -448,6 +484,7 @@ def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
         "prompt_sha256": sha256_bytes(prompt),
         "topic_list_sha256": sha256_bytes("\n".join(topic_list).encode("utf-8")),
         "topic_count": len(topic_list),
+        "topics_control": topics_control,
     }
     write_atomic(work.manifest, dump(manifest))
     return {"written": written, "unchanged": unchanged, "errors": errors, "manifest": manifest}
@@ -508,6 +545,7 @@ def check_shape(r: Any) -> List[str]:
     if not isinstance(sk, dict) or not all(isinstance(v, str) and v.strip() for v in sk.values()):
         errs.append("skipped must map field names to one-line reasons")
     for k, ok in (
+        ("title", lambda v: v is None or isinstance(v, str)),
         ("kicker", lambda v: v is None or isinstance(v, str)),
         ("kicker_source", lambda v: v is None or isinstance(v, str)),
         ("kicker_paragraphs", _is_int_list),
@@ -521,11 +559,100 @@ def check_shape(r: Any) -> List[str]:
     return errs
 
 
-def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
-    """All §4 checks and the §5 presence and label rules. Empty list = pass."""
-    errs = check_shape(r)
+# §4 ranges (prompt_version 1, William 2026-12-01). Each is (asked, hard limit): a value
+# inside `asked` passes quietly, one between the two passes with an advisory recorded in
+# final/, and one outside the hard limit fails the talk. A count of 0 is a separate rule:
+# fine whenever `skipped` gives a reason.
+LIMITS = {
+    "kicker_words": ((12, 28), (8, 40)),
+    "preview_words": ((15, 35), (1, 50)),
+    "preview_paragraphs": ((1, 3), (1, 5)),
+    "likely_questions": ((5, 8), (1, 10)),
+    "search_terms": ((5, 15), (3, 18)),
+    "term_words": ((1, 5), (1, 8)),
+    "topics": ((2, 6), (1, 8)),
+}
+TITLE_WORDS = (2, 10)  # §4.8, a hard check
+QUOTE_MARKS = "\"'“”‘’«»"
+SKIPPABLE = ALWAYS + OFFICIAL + ["read_for_speaker", "text_problems", "title"]
+
+
+def _in_range(name: str, n: int, what: str, errs: List[str], notes: List[str]) -> None:
+    (alo, ahi), (flo, fhi) = LIMITS[name]
+    if not flo <= n <= fhi:
+        errs.append(f"{what} {n}; it must be {flo}–{fhi} ({alo}–{ahi} asked)")
+    elif not alo <= n <= ahi:
+        notes.append(f"{what} {n} ({alo}–{ahi} asked)")
+
+
+def normalize(r: Dict[str, Any], inp: Dict[str, Any]) -> tuple:
+    """What validate fixes itself instead of failing the talk (§4, prompt_version 1).
+    Takes a result that passed check_shape; returns (a fixed copy, what was fixed)."""
+    r = copy.deepcopy(r)
+    fixes: List[str] = []
+    # A skipped group may come back as just its first key set to null (5266: "preview": null, no preview_paragraphs).
+    if "preview" in r and r["preview"] is None and "preview_paragraphs" not in r:
+        r["preview_paragraphs"] = []
+        fixes.append("preview is null: preview_paragraphs taken as []")
+    if "kicker" in r and r["kicker"] is None and ("kicker_source" not in r or "kicker_paragraphs" not in r):
+        r.setdefault("kicker_source", None)
+        r.setdefault("kicker_paragraphs", [])
+        fixes.append("kicker is null: kicker_source taken as null and kicker_paragraphs as []")
+    if isinstance(r.get("topics"), list):
+        by_case = {t.lower(): t for t in inp.get("topic_list") or []}
+        out: List[str] = []
+        for t in r["topics"]:
+            fixed = by_case.get(t.lower(), t) if isinstance(t, str) else t
+            if fixed != t:
+                fixes.append(f"topic {t!r} spelled as the list has it: {fixed!r}")
+            if fixed in out:
+                fixes.append(f"duplicate topic {fixed!r} dropped")
+            else:
+                out.append(fixed)
+        r["topics"] = out
+    terms: List[str] = []
+    for t in r["search_terms"]:
+        low = t.strip().lower()
+        if low != t:
+            fixes.append(f"search term {t!r} lowercased: {low!r}")
+        if low in terms:
+            fixes.append(f"duplicate search term {low!r} dropped")
+        else:
+            terms.append(low)
+    r["search_terms"] = terms
+    qs, seen = [], set()
+    for q in r["likely_questions"]:
+        text = q["q"].strip()
+        if not text.endswith("?"):
+            text = text.rstrip(".!;:, ") + "?"
+            fixes.append(f"question {q['q']!r} given its '?'")
+        key = norm(text)
+        if key in seen:
+            fixes.append(f"duplicate question {text!r} dropped")
+            continue
+        seen.add(key)
+        qs.append(dict(q, q=text))
+    r["likely_questions"] = qs
+    stories, labels = [], set()
+    for st in r["stories"]:
+        if st["label"] in labels:
+            fixes.append(f"story with a duplicate label {st['label']!r} dropped (P{st['paragraph']})")
+            continue
+        labels.add(st["label"])
+        stories.append(st)
+    r["stories"] = stories
+    return r, fixes
+
+
+def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
+    """Every §4 check and the §5 presence and label rules, on the answer as
+    normalize() fixes it. {result: the fixed answer (or raw when its shape is
+    wrong), errors: [] = pass, advisories, fixes}."""
+    errs = check_shape(raw)
     if errs:
-        return errs
+        return {"result": raw, "errors": errs, "advisories": [], "fixes": []}
+    r, fixes = normalize(raw, inp)
+    notes: List[str] = []
     tid = inp["talk_id"]
     paras = {p["p"]: p["text"] for p in inp["paragraphs"]}
     talk_text = " ".join(paras[n] for n in sorted(paras))
@@ -539,27 +666,29 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
     if r["talk_id"] != tid:
         errs.append(f"talk_id {r['talk_id']} is not {tid}")
     for k in skipped:
-        if k not in ALWAYS + OFFICIAL + ["read_for_speaker", "text_problems"]:
+        if k not in SKIPPABLE:
             errs.append(f"skipped names an unknown field {k!r}")
 
     # §5: the labels agree with the input.
     for field, kind in (("preview", r["official_preview_kind"]), ("kicker", r["official_kicker_kind"])):
-        if not official[field] and kind != "missing":
+        if not official.get(field) and kind != "missing":
             errs.append(f"official {field} is missing, so official_{field}_kind must be 'missing', not {kind!r}")
-        if official[field] and kind == "missing":
+        if official.get(field) and kind == "missing":
             errs.append(f"official {field} is present, so official_{field}_kind can't be 'missing'")
 
-    # §5: which optional fields must be present, and which absent.
+    # §5: which optional fields must be present, and which absent. Null with a reason counts as returned.
     need = {
         "preview": r["official_preview_kind"] in PREVIEW_GENERATED_FOR,
         "kicker": r["official_kicker_kind"] in KICKER_GENERATED_FOR,
         "topics": "topics" in generate,
+        "title": "title" in generate,
     }
-    groups = {"preview": PREVIEW_GROUP, "kicker": KICKER_GROUP, "topics": ["topics"]}
+    groups = {"preview": PREVIEW_GROUP, "kicker": KICKER_GROUP, "topics": ["topics"], "title": ["title"]}
     for field, keys in groups.items():
         present = [k for k in keys if k in r]
         if need[field] and len(present) != len(keys):
-            errs.append(f"{field} must be returned (fields {keys}); missing {sorted(set(keys) - set(present))}")
+            errs.append(f"{field} must be returned (fields {keys}; null with a reason in skipped counts); "
+                        f"missing {sorted(set(keys) - set(present))}")
         if not need[field] and present:
             errs.append(f"{field} must be absent (not in generate, and official kind doesn't call for it); got {present}")
 
@@ -572,7 +701,7 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
 
     # §4.2 kicker
     if need["kicker"] and "kicker" in r:
-        k, src, kp = r["kicker"], r["kicker_source"], r["kicker_paragraphs"]
+        k, src, kp = r["kicker"], r.get("kicker_source"), r.get("kicker_paragraphs") or []
         if k is None:
             if src is not None or kp:
                 errs.append("kicker is null, so kicker_source must be null and kicker_paragraphs []")
@@ -587,16 +716,16 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
                 errs.append(f"kicker_paragraphs {kp} don't all exist (talk has P1–P{len(paras)})")
             elif src:
                 source_text = " ".join(paras[n] for n in kp)
-                if loose(src) not in loose(source_text):
+                # Trailing punctuation is ignored: a trimmed sentence may end on "." where the talk has "," (4806, 2301).
+                words_only = src.rstrip().rstrip(".,;:!?").rstrip()
+                if not words_only or loose(words_only) not in loose(source_text):
                     errs.append(f"kicker_source is not an exact copy of text in P{'+P'.join(map(str, kp))}")
                 ov = kicker_overlap(k, source_text, talk_text)
                 if ov < KICKER_OVERLAP_MIN:
                     missing_words = sorted(set(content(k)) - set(content(source_text)))
                     errs.append(f"kicker word overlap {ov:.2f} < {KICKER_OVERLAP_MIN} with its source "
                                 f"paragraph(s); words not from the source: {missing_words}")
-            n = words(k)
-            if not 12 <= n <= 28:
-                errs.append(f"kicker has {n} words; it must have 12–28")
+            _in_range("kicker_words", words(k), "kicker words:", errs, notes)
             if "…" in k or "..." in k or "[" in k:
                 errs.append("kicker contains an ellipsis or a bracket")
 
@@ -606,86 +735,106 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
         allowed = set(inp.get("topic_list") or [])
         bad = [t for t in topics if t not in allowed]
         if bad:
-            errs.append(f"topics not on the list (copy names exactly): {bad}")
-        if len(set(topics)) != len(topics):
-            errs.append("topics has duplicates")
-        if not (len(topics) == 0 or 2 <= len(topics) <= 6):
-            errs.append(f"topics has {len(topics)} names; it must have 0 or 2–6")
-        if not topics and "topics" not in skipped:
+            errs.append(f"topics not on the list (copy names from topic_list): {bad}")
+        if topics:
+            _in_range("topics", len(topics), "topics:", errs, notes)
+        elif "topics" not in skipped:
             errs.append("topics is [] but skipped has no reason for it")
 
     # §4.4 preview
     if need["preview"] and "preview" in r:
-        pv, pp = r["preview"], r["preview_paragraphs"]
+        pv, pp = r["preview"], r.get("preview_paragraphs") or []
         if pv is None:
             if pp:
                 errs.append("preview is null, so preview_paragraphs must be []")
             if "preview" not in skipped:
                 errs.append("preview is null but skipped has no reason for it")
         else:
-            n = words(pv)
-            if not 15 <= n <= 35:
-                errs.append(f"preview has {n} words; it must have 15–35")
+            _in_range("preview_words", words(pv), "preview words:", errs, notes)
             if "\n" in pv or "\r" in pv:
                 errs.append("preview contains a line break")
             surname = inp["speaker_surname"]
             titles = [inp["speaker_title"]] if inp.get("speaker_title") else TITLES
-            if not any(pv.startswith(f"{t} {sn} ") for t in titles for sn in surname_forms(surname)):
+            starts = [f"{t} {sn} " for t in titles for sn in surname_forms(surname)]
+            # A null title with none shown in the talk: the speaker's full name instead (5266).
+            if not inp.get("speaker_title") and inp.get("speaker_name"):
+                starts.append(f"{inp['speaker_name']} ")
+            if not any(pv.startswith(x) for x in starts):
                 want = f"{inp['speaker_title']} {surname}" if inp.get("speaker_title") else \
-                    f"one of {TITLES} then {surname!r}"
+                    f"one of {TITLES} then {surname!r}, or the full name {inp.get('speaker_name')!r}"
                 errs.append(f"preview must start with {want}")
-            if not 1 <= len(pp) <= 3:
-                errs.append(f"preview_paragraphs must list 1–3 paragraphs, got {len(pp)}")
+            if not pp:
+                errs.append("preview_paragraphs must list 1–3 paragraphs, got none")
+            else:
+                _in_range("preview_paragraphs", len(pp), "preview_paragraphs count:", errs, notes)
             bad = [n for n in pp if not para_ok(n)]
             if bad:
                 errs.append(f"preview_paragraphs {bad} don't exist (talk has P1–P{len(paras)})")
 
+    # §4.8 title (only for talks titled "Untitled")
+    if need["title"] and "title" in r:
+        t = r["title"]
+        if t is None:
+            if "title" not in skipped:
+                errs.append("title is null but skipped has no reason for it")
+        else:
+            lo, hi = TITLE_WORDS
+            if not lo <= words(t) <= hi:
+                errs.append(f"title has {words(t)} words; it must have {lo}–{hi}")
+            if t.strip().lower() == UNTITLED.lower():
+                errs.append("title can't be 'Untitled'")
+            if t.strip()[:1] in QUOTE_MARKS and t.strip()[-1:] in QUOTE_MARKS:
+                errs.append("title is wrapped in quotation marks")
+            if "\n" in t or "\r" in t:
+                errs.append("title contains a line break")
+
     # §4.5 likely_questions
     lq = r["likely_questions"]
-    if not (len(lq) == 0 or 5 <= len(lq) <= 8):
-        errs.append(f"likely_questions has {len(lq)}; it must have 0 or 5–8")
-    if not lq and "likely_questions" not in skipped:
+    if lq:
+        _in_range("likely_questions", len(lq), "likely_questions:", errs, notes)
+    elif "likely_questions" not in skipped:
         errs.append("likely_questions is [] but skipped has no reason for it")
-    seen = set()
     for q in lq:
-        if not q["q"].rstrip().endswith("?"):
-            errs.append(f"question doesn't end with '?': {q['q']!r}")
-        nq = norm(q["q"])
-        if nq in seen:
-            errs.append(f"duplicate question: {q['q']!r}")
-        seen.add(nq)
         if not para_ok(q["evidence"]):
             errs.append(f"question evidence P{q['evidence']} doesn't exist")
 
     # §4.6 stories
-    labels = set()
-    for s in r["stories"]:
-        if not para_ok(s["paragraph"]):
-            errs.append(f"story {s['label']!r} paragraph P{s['paragraph']} doesn't exist")
-        elif loose(s["quote"]) not in loose(paras[s["paragraph"]]):
-            errs.append(f"story {s['label']!r} quote is not copied exactly from P{s['paragraph']}")
-        if s["label"] in labels:
-            errs.append(f"duplicate story label {s['label']!r}")
-        labels.add(s["label"])
+    for st in r["stories"]:
+        if not para_ok(st["paragraph"]):
+            errs.append(f"story {st['label']!r} paragraph P{st['paragraph']} doesn't exist")
+        elif loose(st["quote"]) not in loose(paras[st["paragraph"]]):
+            errs.append(f"story {st['label']!r} quote is not copied exactly from P{st['paragraph']}")
+        if not 3 <= words(st["label"]) <= 8:
+            notes.append(f"story label {st['label']!r} has {words(st['label'])} words (3–8 asked)")
+        if not 5 <= words(st["quote"]) <= 20:
+            notes.append(f"story {st['label']!r} quote has {words(st['quote'])} words (5–20 asked)")
 
     # §4.7 search_terms
     terms = r["search_terms"]
-    if not 5 <= len(terms) <= 15:
-        errs.append(f"search_terms has {len(terms)}; it must have 5–15")
+    if terms:
+        _in_range("search_terms", len(terms), "search_terms:", errs, notes)
+    elif "search_terms" not in skipped:
+        errs.append("search_terms is [] but skipped has no reason for it")
     for t in terms:
-        if t != t.lower():
-            errs.append(f"search term not lowercase: {t!r}")
-        if words(t) > 5:
-            errs.append(f"search term over 5 words: {t!r}")
-        if t.strip() in GENERIC_TERMS:
+        (alo, ahi), (flo, fhi) = LIMITS["term_words"]
+        if words(t) > fhi:
+            errs.append(f"search term has {words(t)} words; at most {fhi} ({ahi} asked): {t!r}")
+        elif words(t) > ahi:
+            notes.append(f"search term has {words(t)} words ({ahi} asked): {t!r}")
+        if not t:
+            errs.append("search term is empty")
+        if t in GENERIC_TERMS:
             errs.append(f"search term is on the generic stop list: {t!r}")
         if names_speaker(t, inp, talk_text):
             errs.append(f"search term names the speaker: {t!r}")
         if YEAR.search(t):
             errs.append(f"search term holds a date: {t!r}")
-    if len(set(terms)) != len(terms):
-        errs.append("search_terms has duplicates")
-    return errs
+    return {"result": r, "errors": errs, "advisories": notes, "fixes": fixes}
+
+
+def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
+    """The errors evaluate() finds. Empty list = pass."""
+    return evaluate(r, inp)["errors"]
 
 
 YEAR = re.compile(r"\b(18|19|20)\d\d\b")
@@ -705,17 +854,6 @@ def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
     given = set(norm(inp.get("speaker_name") or "").split()) - set(sur.split())
     titles = {x.lower() for x in TITLES} | ({inp["speaker_title"].lower()} if inp.get("speaker_title") else set())
     return any(f" {w} " in t for w in given | titles if len(w) > 1)
-
-
-def advisories(r: Dict[str, Any]) -> List[str]:
-    """§4 ranges with no "Check:" line of their own. Recorded in final/, never fail a talk."""
-    notes = []
-    for s in r.get("stories") or []:
-        if not 3 <= words(s["label"]) <= 8:
-            notes.append(f"story label {s['label']!r} has {words(s['label'])} words (3–8 asked)")
-        if not 5 <= words(s["quote"]) <= 20:
-            notes.append(f"story {s['label']!r} quote has {words(s['quote'])} words (5–20 asked)")
-    return notes
 
 
 def _remove(path: Path) -> None:
@@ -744,11 +882,19 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
 
     meta = read_json(meta_path) if meta_path.exists() else {}
     attempt = int(meta.get("attempt") or 1)
+    ev: Dict[str, Any] = {"advisories": [], "fixes": []}
     try:
         raw = read_json(raw_path)
-        errors = check_result(raw, read_json(inp_path))
-    except json.JSONDecodeError as e:
-        raw, errors = raw_path.read_text(encoding="utf-8"), [f"raw is not JSON: {e}"]
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raw, errors = raw_path.read_text(encoding="utf-8", errors="replace"), [f"raw is not JSON: {e}"]
+    else:
+        # A check that crashes must never stop validate: the talk goes to failed/ and keeps its retry (save-9, 5266).
+        try:
+            ev = evaluate(raw, read_json(inp_path))
+            errors = ev["errors"]
+        except Exception as e:  # noqa: BLE001
+            ev = {"advisories": [], "fixes": []}
+            errors = [f"check crashed: {type(e).__name__}: {e}"]
     prov = {
         "input_sha256": work.input_sha(tid),
         "prompt_version": PROMPT_VERSION,
@@ -765,10 +911,11 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
         "attempt": attempt,
     }
     if not errors:
-        record = dict(raw)
-        notes = advisories(raw)
-        if notes:
-            record["advisories"] = notes
+        record = dict(ev["result"])  # the answer as validate fixed it; `fixes` says what changed
+        if ev["advisories"]:
+            record["advisories"] = ev["advisories"]
+        if ev["fixes"]:
+            record["fixes"] = ev["fixes"]
         if work.failed(tid).exists():
             # Keep the answers that failed (§6 label check and pilot review read them); failed/ is for talks still failing.
             prev = read_json(work.failed(tid))
@@ -1111,36 +1258,60 @@ def cmd_claim(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
     """Claim the talks this run may start (§7 Avoiding clashes). A claim from
     another run younger than CLAIM_STALE_SECONDS is respected; an older one is
     stale and taken over. `jobs` gives each claimed talk's attempt: 2, with the
-    stored errors, for a talk that failed once and still has its retry."""
-    claimed, skipped, jobs = [], {}, []
+    stored errors and the previous answer, for a talk that failed once and
+    still has its retry.
+
+    A raw/ answer left waiting (a run whose `save` failed) is validated first,
+    unless another run holds a fresh claim on the talk, so a finished agent's
+    answer is never thrown away and redone."""
+    claimed, skipped, jobs, validated = [], {}, [], []
+    manifest = read_json(work.manifest) if work.manifest.exists() else {}
+
+    def held_by_other(path: Path) -> Optional[str]:
+        if not path.exists():
+            return None
+        c = read_claim(path)
+        if c.get("run") != run and time.time() - float(c.get("at_epoch", 0)) < CLAIM_STALE_SECONDS:
+            return str(c.get("run"))
+        return None
+
     for tid in ids:
-        st = work.status(tid) if work.input(tid).exists() else "no input"
-        if st in ("final", "exhausted", "parked", "no input"):
-            skipped[tid] = st
+        if not work.input(tid).exists():
+            skipped[tid] = "no input"
             continue
         path = work.claim(tid)
-        if path.exists():
-            c = read_claim(path)
-            if c.get("run") != run and time.time() - float(c.get("at_epoch", 0)) < CLAIM_STALE_SECONDS:
-                skipped[tid] = f"claimed by {c.get('run')}"
-                continue
+        holder = held_by_other(path)
+        if holder is None and work.raw(tid).exists():
+            validated.append(validate_one(work, tid, manifest))
+        st = work.status(tid)
+        if st in ("final", "exhausted", "parked"):
+            skipped[tid] = st
+            continue
+        if holder is not None:
+            skipped[tid] = f"claimed by {holder}"
+            continue
         write_atomic(path, dump({"run": run, "at": now_iso(), "at_epoch": time.time()}))
         claimed.append(tid)
         if st == "failed":
             rec = read_json(work.failed(tid))
-            jobs.append({"id": tid, "attempt": int(rec.get("attempt", 1)) + 1, "errors": rec.get("reasons", [])})
+            jobs.append({"id": tid, "attempt": int(rec.get("attempt", 1)) + 1, "errors": rec.get("reasons", []),
+                         "previous": rec.get("raw")})
         else:
             jobs.append({"id": tid, "attempt": 1, "errors": []})
-    return {"claimed": claimed, "skipped": skipped, "jobs": jobs}
+    return {"claimed": claimed, "skipped": skipped, "jobs": jobs, "validated": validated}
 
 
 def cmd_release(work: Work, run: str, ids: List[int], count_failure: Iterable[int] = (),
-                reason: str = "") -> Dict[str, Any]:
+                reason: str = "", with_raw: bool = False) -> Dict[str, Any]:
     """Drop this run's claims on talks with no raw/ file (the agent failed
     outright, or writing raw/ failed), so the next attempt of the batch, a new
     run, can take them at once instead of waiting for the claim to go stale.
     Claims held by other runs are left alone. Talks in count_failure get one
-    more outright agent failure recorded; at MAX_AGENT_FAILURES they're parked."""
+    more outright agent failure recorded; at MAX_AGENT_FAILURES they're parked.
+
+    with_raw: drop this run's claims even where raw/ is waiting. A child whose
+    `save` failed does this, so the next attempt's claim validates those
+    answers instead of skipping talks this run still holds."""
     released, kept, parked = [], {}, []
     for tid in count_failure:
         if not work.input(tid).exists():
@@ -1159,7 +1330,7 @@ def cmd_release(work: Work, run: str, ids: List[int], count_failure: Iterable[in
         holder = read_claim(path).get("run")
         if holder != run:
             kept[tid] = f"held by {holder}"
-        elif work.raw(tid).exists():
+        elif work.raw(tid).exists() and not with_raw:
             kept[tid] = "raw waiting for validate"
         else:
             _remove(path)
@@ -1229,7 +1400,7 @@ def _attempts(work: Work, tid: int) -> List[Dict[str, Any]]:
             out.append({"attempt": e.get("attempt"), "status": "failed", "reasons": e.get("reasons") or [],
                         "raw": e.get("raw"), "thread_id": e.get("thread_id"), "provenance": None})
         if status == "final":
-            raw = {k: v for k, v in rec.items() if k not in ("provenance", "advisories")}
+            raw = {k: v for k, v in rec.items() if k not in RECORD_EXTRAS}
             out.append({"attempt": prov.get("attempt"), "status": "final", "reasons": [], "raw": raw,
                         "thread_id": prov.get("thread_id"), "provenance": prov})
         else:
@@ -1347,7 +1518,8 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
 
 # Raised when the workflow needs a command or output this script didn't have
 # before; the workflow refuses to start against an older script.
-SCRIPT_API = 3
+# 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
+SCRIPT_API = 4
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -1564,6 +1736,93 @@ def cmd_score_labels(work: Work, measured: Path = DEFAULT_MEASURED, labels_path:
             "no_official_value": unlabelled, "input_changed_since_measured": stale}
 
 
+# ---------------------------------------------------------------------------
+# §6 topics control
+# ---------------------------------------------------------------------------
+
+TOPICS_CONTROL_SEED = 20261201
+TOPICS_CONTROL_N = 20
+TOPICS_CONTROL_FROM_YEAR = 2010
+TOPICS_PRECISION_MIN = 0.60  # share of generated topics that are in the official list
+TOPICS_RECALL_MIN = 0.50  # share of official topics recovered
+
+
+def draw_topics_control(talks: Dict[int, Dict[str, Any]], seed: int = TOPICS_CONTROL_SEED,
+                        n: int = TOPICS_CONTROL_N, exclude: Iterable[int] = ()) -> Dict[str, Any]:
+    """talks: {id: {year, topics}}. The pool is every talk from 2010 on with at
+    least one official topic, minus `exclude`; drawn like `sample` (sorted pool,
+    random.Random(seed).sample), so the same seed gives the same talks."""
+    import random
+    excluded = set(exclude)
+    pool = sorted(t for t, v in talks.items()
+                  if v["year"] >= TOPICS_CONTROL_FROM_YEAR and v["topics"] and t not in excluded)
+    return {"pool": len(pool), "ids": sorted(random.Random(seed).sample(pool, n))}
+
+
+def cmd_sample_topics_control(work: Work, measured: Path = DEFAULT_MEASURED, seed: int = TOPICS_CONTROL_SEED,
+                              n: int = TOPICS_CONTROL_N, out_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Draw the §6 topics control into <measured>/sample/topics_control.json,
+    with each talk's official topics: outside both work folders, because the
+    control inputs hide them. The pilot sample and smoke-test talks are left out."""
+    out_path = outside_work(Work(DEFAULT_CONTROL_WORK), outside_work(work, out_path or Path(measured) / "sample" / "topics_control.json"))
+    pilot = Path(measured) / "sample" / "pilot50.json"
+    exclude = set(SMOKE_TEST_IDS) | (set(read_json(pilot)["ids"]) if pilot.exists() else set())
+    talks, info = {}, {}
+    for tid, inp, err in build_inputs(gc_talk_ids()):
+        if err:
+            continue
+        talks[tid] = {"year": int((inp.get("date") or "0")[:4]), "topics": inp["official"]["topics"]}
+        info[tid] = {"date": inp.get("date"), "title": inp.get("title"), "speaker": inp.get("speaker_name")}
+    drawn = draw_topics_control(talks, seed, n, exclude)
+    doc = {
+        "seed": seed, "generated_at": now_iso(), "n": n, "from_year": TOPICS_CONTROL_FROM_YEAR,
+        "definition": f"GC talks from {TOPICS_CONTROL_FROM_YEAR} on with at least one official topic, minus the "
+                      "pilot sample (pilot50.json) and the smoke-test talks; draw_topics_control() in talk_metadata.py",
+        "pool": drawn["pool"], "excluded": sorted(exclude), "ids": drawn["ids"],
+        "talks": [{"talk_id": t, **info[t], "official_topics": talks[t]["topics"]} for t in drawn["ids"]],
+    }
+    write_atomic(out_path, dump(doc))
+    return {"path": str(out_path), "seed": seed, "pool": drawn["pool"], "ids": drawn["ids"]}
+
+
+def cmd_score_topics(work: Work, measured: Path = DEFAULT_MEASURED, control_path: Optional[Path] = None) -> Dict[str, Any]:
+    """§6 topics control: per talk and overall, the share of generated topics
+    that are in the official list (target >= 60%) and the share of official
+    topics recovered (target >= 50%). Reads final/ of the control work folder;
+    talks without a final answer are listed, not scored."""
+    doc = read_json(control_path or Path(measured) / "sample" / "topics_control.json")
+    per, unscored = [], {}
+    for t in doc["talks"]:
+        tid, off = t["talk_id"], list(t["official_topics"])
+        if not work.input(tid).exists():
+            unscored[tid] = "no input"
+            continue
+        st = work.status(tid)
+        if st != "final":
+            unscored[tid] = st
+            continue
+        gen = read_json(work.final(tid)).get("topics") or []
+        hit = [x for x in gen if x in off]
+        per.append({"talk_id": tid, "generated": gen, "official": off, "matched": hit,
+                    "in_official": round(len(hit) / len(gen), 3) if gen else None,
+                    "recovered": round(len(set(hit)) / len(off), 3) if off else None})
+    g = sum(len(p["generated"]) for p in per)
+    o = sum(len(p["official"]) for p in per)
+    m = sum(len(p["matched"]) for p in per)
+    rec = sum(len(set(p["matched"])) for p in per)
+    overall = {
+        "talks_scored": len(per),
+        "generated": g, "official": o, "matched": m,
+        "in_official": round(m / g, 3) if g else None,
+        "recovered": round(rec / o, 3) if o else None,
+        "targets": {"in_official": TOPICS_PRECISION_MIN, "recovered": TOPICS_RECALL_MIN},
+    }
+    overall["pass"] = bool(g and o and overall["in_official"] >= TOPICS_PRECISION_MIN
+                           and overall["recovered"] >= TOPICS_RECALL_MIN)
+    return {"control": str(control_path or Path(measured) / "sample" / "topics_control.json"),
+            "overall": overall, "talks": per, "not_scored": unscored}
+
+
 def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = None) -> Dict[str, Any]:
     """A synthetic work folder for plumbing tests with a fake agent: for each
     current final/ record in src, `copies` new talks (id 900000 + 10000*k + id)
@@ -1575,7 +1834,7 @@ def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = N
         if src.status(tid) != "final":
             continue
         inp = read_json(src.input(tid))
-        answer = {k: v for k, v in read_json(src.final(tid)).items() if k not in ("provenance", "advisories")}
+        answer = {k: v for k, v in read_json(src.final(tid)).items() if k not in RECORD_EXTRAS}
         for k in range(copies):
             new = 900000 + 10000 * k + tid
             write_atomic(out.input(new), dump(dict(inp, talk_id=new)))
@@ -1605,6 +1864,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--ids", type=int, nargs="+", required=True)
+    p.add_argument("--topics-control", action="store_true",
+                   help=f"hide the official topics (§6 control); for its own --work, e.g. {DEFAULT_CONTROL_WORK}")
     p = sub.add_parser("next")
     p.add_argument("--ids", type=int, nargs="*")
     p = sub.add_parser("claim")
@@ -1614,6 +1875,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--run", required=True)
     p.add_argument("--count-failure", type=int, nargs="*", default=[])
     p.add_argument("--reason", default="")
+    p.add_argument("--with-raw", action="store_true")
     p.add_argument("ids", type=int, nargs="*")
     p = sub.add_parser("validate")
     p.add_argument("ids", type=int, nargs="+")
@@ -1631,6 +1893,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("score-labels")
     p.add_argument("--labels", type=Path)
     p.add_argument("--ids", type=int, nargs="*")
+    p = sub.add_parser("sample-topics-control")
+    p.add_argument("--seed", type=int, default=TOPICS_CONTROL_SEED)
+    p.add_argument("--n", type=int, default=TOPICS_CONTROL_N)
+    p.add_argument("--out", type=Path)
+    p = sub.add_parser("score-topics")
+    p.add_argument("--control", type=Path)
     p = sub.add_parser("testwork")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--copies", type=int, default=1)
@@ -1639,13 +1907,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     work = Work(a.work)
     if a.cmd == "prepare":
-        out: Any = cmd_prepare(work, a.ids)
+        out: Any = cmd_prepare(work, a.ids, a.topics_control)
     elif a.cmd == "next":
         out = cmd_next(work, a.ids)
     elif a.cmd == "claim":
         out = cmd_claim(work, a.run, a.ids)
     elif a.cmd == "release":
-        out = cmd_release(work, a.run, a.ids, a.count_failure, a.reason)
+        out = cmd_release(work, a.run, a.ids, a.count_failure, a.reason, a.with_raw)
     elif a.cmd == "validate":
         out = cmd_validate(work, a.ids)
     elif a.cmd == "report":
@@ -1656,6 +1924,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_sample(work, a.measured, a.seed, a.out)
     elif a.cmd == "score-labels":
         out = cmd_score_labels(work, a.measured, a.labels, a.ids)
+    elif a.cmd == "sample-topics-control":
+        out = cmd_sample_topics_control(work, a.measured, a.seed, a.n, a.out)
+    elif a.cmd == "score-topics":
+        out = cmd_score_topics(work, a.measured, a.control)
     elif a.cmd == "testwork":
         out = cmd_testwork(work, Work(a.out), a.copies, a.ids)
     elif a.cmd == "version":
