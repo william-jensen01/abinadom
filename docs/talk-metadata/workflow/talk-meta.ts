@@ -2,8 +2,8 @@
 //   Parent `talk-meta` (concurrency 1) picks the pending talks and invokes one `talk-batch` child per 100.
 //   Each child runs one Haiku agent per talk, 5 at a time, in the work folder, writes raw/<id>.json from
 //   the typed result, and runs `talk_metadata.py validate`. Files in the work folder are the truth.
-//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv1
-//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv1-1
+//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv2
+//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv2-1
 //   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
 //     (§6: its own work folder, so its answers never reach the real final/ the loader copies; only the two
 //     folders in WORKS are accepted)
@@ -28,7 +28,7 @@ const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
 const SCRIPT_API = 4; // talk_metadata.py `version` api: claim validates waiting raw/ and gives a retry its previous answer
 const T3_BIN = "/home/wbjen/.local/bin/t3";
-const PV = 1; // prompt_version, matches talk_metadata.py
+const PV = 2; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
 const GROUP = 5;
 const MAX_USAGE_WAITS = 48; // usage waits in a row (30 minutes each: a day) before the run stops
@@ -496,8 +496,8 @@ const batchBody = (test: boolean) =>
     return { outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 4, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 3, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 5, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 4, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -605,7 +605,7 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 4, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
+  { version: 5, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
@@ -614,6 +614,6 @@ workflow(
 //     "usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 workflow(
   "talk-meta-test",
-  { version: 3, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 4, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );

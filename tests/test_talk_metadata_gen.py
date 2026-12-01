@@ -5,6 +5,7 @@ import ast
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -690,6 +691,28 @@ def test_version_reports_the_api_the_workflow_needs():
     assert tm.cmd_version()["api"] == tm.SCRIPT_API
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
     assert f"const SCRIPT_API = {tm.SCRIPT_API};" in ts
+
+
+def test_prompt_version_matches_the_workflow_and_prompt_file():
+    v = tm.cmd_version()
+    assert v["prompt_version"] == tm.PROMPT_VERSION == 2
+    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    assert f"const PV = {tm.PROMPT_VERSION};" in ts
+    assert tm.PROMPT_SRC.name == "prompt_v2.md" == tm.PROMPT_NAME
+    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 2)\n")
+    # older prompts stay as history
+    for old in (0, 1):
+        assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
+
+
+def test_prompt_v2_rules_for_every_field_are_numbered_in_order():
+    text = tm.PROMPT_SRC.read_text()
+    section = text.split("## Rules for every field", 1)[1].split("\n## ", 1)[0]
+    nums = [int(m) for m in re.findall(r"^(\d+)\. ", section, re.M)]
+    assert nums == list(range(1, 8))
+    # the content-type rule is rule 5, and the cross-reference names it
+    assert re.search(r"^5\. \*\*The content type is a label only", section, re.M)
+    assert "follows rule 5:" in text and "rule 7" not in text
 
 
 # ---------------------------------------------------------------------------
