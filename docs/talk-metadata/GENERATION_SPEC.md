@@ -1,4 +1,4 @@
-# Talk metadata generation spec (draft, prompt_version 1)
+# Talk metadata generation spec (draft, prompt_version 2)
 
 Haiku 5.5 fills in talk metadata that is missing, using one agent per talk,
 started by a T3 Code workflow (§7) on the Claude Pro subscription only, never
@@ -15,8 +15,23 @@ after the pilot"). Haiku decides more and the checks fail less: validate fixes
 what it safely can (§4, "What validate fixes"), ranges become advisories with
 wide hard limits, the content type never switches a field off, prayers get
 their own type, and the 188 "Untitled" talks get a generated title (§4.8).
-The prompt is [prompt_v1.md](prompt_v1.md); [prompt_v0.md](prompt_v0.md)
-stays as history.
+[prompt_v0.md](prompt_v0.md) stays as history.
+
+**prompt_version 2** (2026-12-01) follows the v1 re-pilot (branch
+`talk-metadata/pilot-v1-results`, `PILOT_V1.md`) and William's decisions on
+it (§8, step 7). It changes only what Haiku is told: kicker sources grounded
+in the Church's 2023+ kickers (§4.2), no questions about facts that change
+over time (§4.5), and the "Rules for every field" numbered 1–7 in order. The
+topics instructions, the checks and the schema (`schema_version` 2) are
+unchanged. The prompt is [prompt_v2.md](prompt_v2.md);
+[prompt_v1.md](prompt_v1.md) stays as history.
+
+Why a new version for a small change: the skip rule (§3) counts a talk done
+only when its record's `prompt_version` matches, so any change to what Haiku
+is told is a new version, however small. Editing prompt_v1.md in place would
+label answers from two prompts as one. Nothing of the full run exists yet;
+only the 70 v1 pilot and control answers become stale, and they stay on
+disk.
 
 ---
 
@@ -254,15 +269,18 @@ data folder for the loader.
 4. When a field can't be done honestly, return `null` (or `[]`) and give a
    one-line reason in `skipped`. Never fill a field just to fill it. A skipped
    group keeps its keys: `preview: null, preview_paragraphs: []`.
-5. Write plain text only: no markdown, no surrounding quotation marks, no
-   trailing notes.
-6. Copied text means exactly as printed: same words, same order, no `…`, no
-   `[ ]`, no changes to capitalization.
-7. **The content type is a label only; it never switches a field off**
+5. **The content type is a label only; it never switches a field off**
    (v1, William). Every field is judged on what the text holds: generated if
    the talk supports it, else null/[] with a reason. Examples: 3130
    (sustaining plus the 1978 priesthood revelation) should get questions;
    8037 (a welcome with broadcast and temple milestones) may.
+6. Write plain text only: no markdown, no surrounding quotation marks, no
+   trailing notes.
+7. Copied text means exactly as printed: same words, same order, no `…`, no
+   `[ ]`, no changes to capitalization.
+
+v2 numbers these 1–7 in order in the prompt too (v1's prompt read 1, 2, 3,
+4, 7, 5, 6); the content-type rule is now rule 5 there as here.
 
 ### What validate fixes, and what it only notes (prompt_version 1)
 
@@ -318,7 +336,7 @@ Also: `text_problems`, a list drawn from `garbled`, `truncated`,
 `multiple_speakers`, `mostly_quotation`, or empty.
 
 For anything other than `sermon`: write the preview as a plain description of
-what happened (see 4.4). Every other field follows rule 7; the content type
+what happened (see 4.4). Every other field follows rule 5; the content type
 never empties a field by itself. (v0 said to leave kicker, questions and
 stories empty unless they genuinely apply, and to return `[]` questions for
 sustaining, report and brief remarks; v1 drops both.)
@@ -331,9 +349,8 @@ Follow the Church's 2023+ convention (§2).
   central message in the speaker's words: a principle, a promise, an
   invitation, or a testimony.
   - The closing testimony or promise often works.
-  - The first paragraph almost never does.
-  - A plain petition is not one (525's v0 kicker came from a prayer's "We
-    ask that these services…").
+  - The first paragraph almost never does (1 of the 268 2023+ kickers,
+    8686).
 - **Return it as `kicker_source`,** copied exactly, with
   `kicker_paragraphs`: one paragraph number, or two consecutive ones. It may
   be up to two consecutive sentences, or two short lines from the same
@@ -358,11 +375,54 @@ Follow the Church's 2023+ convention (§2).
   - synonyms
   - ellipses (`…`) or brackets
   - changing the speaker's claim
-- **Never use as a source:**
+- **Never use as a source** (prompt_version 2):
   - greetings or "In the name of Jesus Christ, amen"
-  - sentences about the occasion ("It is a privilege to stand before you")
-  - a quotation of another person or of scripture
   - a sentence that is only a story beat
+  - a sentence about the occasion ("It is a privilege to stand before you"),
+    unless the talk is a short procedural address (an introduction or closing
+    remarks), where its main announcement or testimony is the source
+  - a line that is itself quoted material: a scripture verse, another
+    person's words, a hymn or song lyric, or a letter or statement read aloud
+  - A sentence in the speaker's own voice that contains a short quoted
+    phrase is allowed; keep its quotation marks.
+  - In a prayer, a line addressed to God (a petition or a tribute) is not a
+    source; return null if nothing else qualifies. (This replaces v1's "a
+    plain petition is not one": 525's v0 kicker was a petition, its v1
+    kicker a tribute, "Thy worthy servant has kept thy commandments…".)
+- **Why these sources** (measured 2026-12-01, the Church's 268 official
+  kickers dated 2023+). Method: the official kickers from
+  `/srv/projects/talk-metadata-measured/labels.json`; paragraphs read-only
+  from Weaviate `ConferenceTalkParagraphs`; for each kicker the best
+  paragraph, or consecutive pair when it scores more than 0.05 better, by the
+  [kicker_overlap.py](measurements/kicker_overlap.py) normalization and
+  overlap; every case that wasn't the speaker's own unquoted words read by
+  hand, plus a random 30 of those (seed 42), all confirmed. Summary:
+  [measurements/kicker_sources_2023plus.md](measurements/kicker_sources_2023plus.md);
+  per kicker: [kicker_sources_2023plus.json](measurements/kicker_sources_2023plus.json);
+  script: [kicker_sources.py](measurements/kicker_sources.py).
+
+  | Source of the official kicker | 2023+ kickers | Base rate in 2023+ talks |
+  |---|---|---|
+  | The speaker's own unquoted words | 258 | |
+  | A scripture verse | 1 (8652 "Christlike Poise", Mark 4:39) | |
+  | Another person's words | 0 | 266 of 268 talks contain quotations |
+  | A hymn or song lyric | 0 | about 40 talks quote one |
+  | A letter or statement read aloud | 0 | about 11 talks quote one |
+  | The speaker's own sentence with a short quoted phrase, quotation marks kept | 8 (8752, 8692, 8746, …) | |
+  | Other (8738: a Church-written summary not in the talk) | 1 | |
+  | A greeting or "amen" | 0 | |
+  | The first paragraph | 1 (8686) | |
+  | An occasion line | 0 in ordinary talks; 3 of the 4 short procedural addresses (Oaks introductions and closing remarks 8801, 8835, 8906; the fourth, 8869, used its testimony) | |
+  | A prayer | none to measure | 0 prayers among 2023+ talks |
+
+  - The prayer rule is a **policy choice**: there are no 2023+ prayers to
+    measure (no real prayer text in the corpus after the 1950s). It comes
+    from 525 in the v1 re-pilot.
+  - The procedural-occasion exception rests on **3 of 4** talks, all by one
+    speaker.
+  - The re-pilot's banned sources this rule names: 3130 (a First Presidency
+    letter read aloud), 4725 (the Primary song "I Am a Child of God") and
+    525 (a tribute inside a prayer).
 - If nothing qualifies, return `null`.
 - **Checks:**
   - `kicker_source` is an exact substring of the `kicker_paragraphs` text
@@ -505,6 +565,13 @@ this run.
   - Leave out the speaker, the title, the date, and words a searcher wouldn't know.
 - **The talk must answer each question substantially,** not just mention the
   subject. Give each question a paragraph number in `evidence`.
+- **Ask about what the talk teaches and how someone would find it**
+  (prompt_version 2, William). Never a question whose answer is a fact that
+  changes over time: membership or missionary counts, the number of
+  temples, who "the current prophet" is, anything true "today". From the v1
+  re-pilot: 8037 "How many members does the Church have today?" and "How
+  many missionaries are serving right now?" (2014's answers), 8293 "Who is
+  the current prophet…". If that leaves none, `[]` with a reason is fine.
 - **Mix:**
   - at least 2 personal or practical questions ("how do I…")
   - at least 1 doctrinal question ("why…" or "what is…")
@@ -934,6 +1001,13 @@ it was made from.
   run 2026-12-01 against `/srv/projects/talk-metadata-work` (the v0 inputs
   the answers were made from).
 
+### Gates under prompt_version 2
+
+The same gates, read the same way as under v1; v2 changes no check. v2 is
+re-piloted on the same 50 talks (`pilot50.json`). The topics control is not
+rerun: the topics instructions are unchanged, and William decided the
+control doesn't drive the prompt (§8, step 7).
+
 ---
 
 ## 7. Running it in T3
@@ -1222,7 +1296,26 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      `t3 workflow start talk-meta --input '{"ids":[<pilot50.json>]}' --key pilot-pv1-1`,
      then `t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[<topics_control.json>]}' --key <fresh>`.
      Then `report`, `score-labels`, `score-topics` and the review.
-7. **Full run.**
+   - Ran 2026-12-01 (keys `pilot-pv1-1`, `control-pv1-1`): every mechanical gate passes; topics
+     control 50% in the official list against the 60% target. Write-up: `PILOT_V1.md` on branch
+     `talk-metadata/pilot-v1-results` (PR #38).
+7. **prompt_version 2** (2026-12-01): the kicker-source rules (§4.2), the
+   dated-facts rule (§4.5) and the rules renumbered; workflow `talk-meta` and
+   `talk-batch` version 5 (`talk-meta-test` and `talk-batch-test` 4), `PV = 2`.
+   - **Decided 2026-12-01 (William), after the v1 re-pilot:**
+     1. The topic list is fixed and never pruned.
+     2. The topics control doesn't drive the prompt: no topics change in v2,
+        and the control isn't rerun.
+     3. Questions whose answer is a dated fact are out (§4.5).
+     4. Kicker source rules are grounded in the Church's 2023+ kickers
+        (§4.2), not in the pilot alone.
+   - Ready: the stable worktree pulled, `~/.t3/workflows/talk-meta.ts` = the
+     repo copy (v5, `PV = 2`), `prepare --ids <pilot50>` run in the work
+     folder (it writes `prompt_v2.md` and the manifest), and a no-agent path
+     check.
+   - Re-pilot: `t3 workflow start talk-meta --input '{"ids":[<pilot50.json>]}' --key pilot-pv2-1`.
+     Then `report`, `score-labels` and the review.
+8. **Full run.**
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.
