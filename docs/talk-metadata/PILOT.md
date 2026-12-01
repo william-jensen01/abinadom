@@ -434,6 +434,54 @@ If both are taken, prompt changes 1 and 2 become belt-and-braces.
    week isn't used up for everything else.
 8. **Batch size 100:** the wake delay (3 s) gives no reason to change it.
 
+## Decided after the pilot (2026-12-01, William)
+
+William's answers to the list above. Prompt_version 1 and its re-pilot are
+built from these; the evidence above stays as it was.
+
+1. **Haiku keeps labelling**, with the non-sermon summary line (change 3).
+   Supersedes decision 1's alternative of driver-assigned labels.
+2. **Prayers get their own `content_type`, `prayer`** (invocations,
+   benedictions, dedicatory prayers; 525). **Content type is a label only and
+   never switches a field off:** every field is judged on what the text holds,
+   generated if the talk supports it, else null/[] with a reason. A kicker
+   still needs a principle, promise, invitation or testimony in the speaker's
+   words, and a plain petition isn't one. Supersedes change 5 ("`other` or
+   `brief_remarks`", "never from a prayer") and the §4.1 rule that leaves
+   kicker, questions and stories empty for non-sermons.
+3. **Both tolerant checks: yes, and more.** Validate fixes what it safely can
+   instead of failing the talk:
+   - topics matched ignoring case, stored in the list's spelling
+   - trailing `.,;:!?` ignored at the end of `kicker_source` (the words stay exact)
+   - search terms lowercased; duplicate terms, questions and story labels
+     dropped; a missing "?" added
+   - a skipped field with a reason is accepted; `preview: null` without
+     `preview_paragraphs` counts as `[]`, and the same for the kicker group (5266)
+   - with a null title and none in the talk, a preview may start with the
+     speaker's full name (supersedes change 4's two options)
+
+   **Ranges become advisories** recorded in `final/`, each with a wide outer
+   limit that still fails (kicker 8–40 words, preview ≤ 50, preview_paragraphs
+   1–5, questions ≤ 10, terms 3–18 of ≤ 8 words, topics ≤ 8). Supersedes
+   change 6's reminders as the fix for 6160, 525 and 8293. The hard checks
+   (exact quotes and kicker source, overlap, topics on the list, paragraph
+   numbers, labels, preview title and surname, no speaker name or year in
+   terms) stay.
+4. **The 15-talk scores:** not given; the same 15 ids are re-read under v1.
+5. **Re-pilot under v1: all 50 plus the 20-talk topics control** (the
+   recommended option), with the topics hidden in the control inputs and their
+   answers kept out of the real `final/`.
+6. **8293 and 5266:** no v0 retry; the v1 re-pilot supersedes them.
+7. **New field `title`**, generated only for the 188 talks titled exactly
+   "Untitled" (ids 4–1474, 1942–1969; 687 in the pilot), stored beside the
+   official title and never replacing it.
+8. **Code fixes 7–10 as proposed:** the retry brief carries the previous
+   answer, `check_result` never crashes, a failed `save` asks a person
+   (workflow version 4), and `prepare` drops the `end #primary` /
+   `end #secondary` paragraphs.
+9. **Pacing the full run and batch size:** not decided yet; after the
+   re-pilot.
+
 ## Appendix: the 15 review talks' answers
 
 Format: the header gives the group, where the record is, the title, speaker
