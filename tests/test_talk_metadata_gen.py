@@ -396,6 +396,8 @@ def test_validate_moves_raw_to_final_with_provenance_and_reruns_harmlessly(work)
     before = work.final(1234).read_bytes()
     [again] = tm.cmd_validate(work, [1234])
     assert again["status"] == "final" and again["already"]
+    # api 7: the re-run names the thread that wrote the record, so the workflow can tell its own verdict (1386).
+    assert again["thread_id"] == "t-1" and again["attempt"] == 1
     assert work.final(1234).read_bytes() == before
     assert tm.cmd_next(work) == []
     assert tm.cmd_report(work)["counts"]["final"] == 1
@@ -417,6 +419,8 @@ def test_failure_then_retry_then_exhausted(work):
     assert tm.cmd_next(work) == [1234]  # one retry left
     [again] = tm.cmd_validate(work, [1234])  # no raw: reports the stored failure, changes nothing
     assert again["status"] == "failed" and again["already"]
+    # api 7 (PILOT_V5, 1386): a save step the engine ran twice gets this, and must still see its retry.
+    assert again["retry"] and again["attempt"] == 1 and again["thread_id"] == rec["provenance"]["thread_id"]
     put_raw(work, make_result(search_terms=["faith"]), attempt=2)
     [res2] = tm.cmd_validate(work, [1234])
     assert res2["status"] == "failed" and not res2["retry"]
@@ -554,6 +558,41 @@ def test_a_surname_that_is_an_ordinary_word_needs_a_name_or_title():
     assert tm.names_speaker("elder child", inp, paras[0]["text"])
     assert tm.names_speaker("john child talk", inp, paras[0]["text"])
     assert not tm.YEAR.search("ten virgins") and tm.YEAR.search("1830 restoration")
+
+
+def test_a_namesake_named_in_the_talk_is_not_the_speaker():
+    # PILOT_V5 1386 / 8006: the speaker's ancestor, named with his own given name in the talk.
+    text = "my great-great-grandfather, John Tanner, joined the Church. John Tanner believed them."
+    inp = make_input(speaker_name="N. Eldon Tanner", speaker_surname="Tanner", paragraphs=[{"p": 1, "text": text}])
+    assert not tm.names_speaker("john tanner", inp, text)
+    assert not tm.names_speaker("john tanner's conversion", inp, text)
+    assert tm.names_speaker("eldon tanner", inp, text)
+    assert tm.names_speaker("president tanner", inp, text)
+    assert tm.names_speaker("tanner", inp, text)  # "tanner" is in 1 GC talk in lowercase, below the minimum
+    assert tm.names_speaker("tanner on morality", inp, text)
+    # A given name the talk never puts before the surname is no namesake.
+    assert tm.names_speaker("william tanner", inp, text)
+
+
+def test_a_surname_used_as_an_ordinary_word_in_other_talks_needs_a_name_or_title():
+    # PILOT_V5 325: Elder Young's talk never writes "young" in lowercase, but 3,469 GC talks do.
+    text = "Brother Young, I find it much harder here to withstand temptation."
+    inp = make_input(speaker_name="Clifford E. Young", speaker_surname="Young", paragraphs=[{"p": 1, "text": text}])
+    assert tm.surname_words()["young"] >= tm.ORDINARY_WORD_MIN_TALKS
+    assert not tm.names_speaker("temptation for young people", inp, text)
+    assert tm.names_speaker("elder young", inp, text) and tm.names_speaker("clifford young", inp, text)
+    # Below the minimum (typos, URLs, one-offs) the bare surname still names the speaker.
+    assert tm.surname_words().get("nelson", 0) < tm.ORDINARY_WORD_MIN_TALKS
+    inp2 = make_input(speaker_name="Russell M. Nelson", speaker_surname="Nelson", paragraphs=[{"p": 1, "text": "x"}])
+    assert tm.names_speaker("nelson on prophets", inp2, "x")
+    # Accented surnames are one word, not split ("González" -> "gonzález").
+    assert tm.surname_key("González") == "gonzález" and "lez" not in tm.surname_words()
+
+
+def test_surname_words_file_covers_the_corpus():
+    d = json.loads(tm.SURNAME_WORDS.read_text())
+    assert d["talks"] == 5911 and not d["errors"] and d["min_talks"] == tm.ORDINARY_WORD_MIN_TALKS
+    assert {"young", "child", "strong", "oaks"} <= {k for k, n in d["talks_lowercase"].items() if n >= d["min_talks"]}
 
 
 # ---------------------------------------------------------------------------
@@ -812,9 +851,10 @@ def test_prompt_version_matches_the_workflow_and_prompt_file():
     # older prompts stay as history
     for old in (0, 1, 2, 3, 4):
         assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
-    # a prompt bump raises every workflow version (PR #39 pattern): talk-meta/talk-batch 8, the test pair 7
-    assert 'workflow("talk-batch", { version: 8,' in ts and 'workflow("talk-batch-test", { version: 7,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 8,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 7,', ts)
+    # a prompt bump raises every workflow version (PR #39 pattern); v9 (PILOT_V5's save re-run fix) raised them
+    # again with the prompt unchanged: talk-meta/talk-batch 9, the test pair 8
+    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 8,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 8,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -1461,10 +1501,21 @@ def test_draw_sample_forces_untitled_talks_up_to_the_minimum_and_keeps_pilot50s_
                if talks[t].get("untitled")) == 5
 
 
+def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
+    # PILOT_V5 1386: the engine ran save- again, the second validate returned `already`, the retry was skipped.
+    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    assert "thread_id: Schema.optional(Schema.NullOr(Schema.String))" in ts
+    assert "if (verdict?.already && log.thread && verdict.thread_id === log.thread) {" in ts
+    assert "verdict = { ...verdict, already: false };" in ts
+    # The retry and the counts still read `already` only after that: an old record stays old.
+    assert "!v.already && !first.saveFailed" in ts and "if (v.already) continue;" in ts
+    assert "save_twice_ids" in ts
+
+
 def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
-    assert 'workflow("talk-batch", { version: 8,' in ts and 'workflow("talk-batch-test", { version: 7,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 8,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 7,', ts)
+    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 8,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 8,', ts)
     assert "const POOL = 10;" in ts and "GROUP" not in ts
     # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
     for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",

@@ -911,20 +911,60 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
 YEAR = re.compile(r"\b(18|19|20)\d\d\b")
 
 
+SURNAME_WORDS = REPO / "docs" / "talk-metadata" / "measurements" / "surname_words.json"
+# A surname counts as an ordinary word when at least this many GC talks use it in lowercase. Measured
+# (PILOT_V5, all 5,911 talks): the words in 1–2 talks are typos, URLs and one-offs ("teh", "facebook.com/
+# russell.m.nelson", "the tanner's vat", "smith" misprinted for "saith"); from 3 on they're real words
+# ("oaks", "hawk", "mason", "young" 3,469). gong and jack (2 each) fall below: the bare surname still counts.
+ORDINARY_WORD_MIN_TALKS = 3
+_surname_words: Optional[Dict[str, int]] = None
+
+
+def surname_key(surname: str) -> str:
+    """The surname's last word, lowercased, accents kept ("González" -> "gonzález")."""
+    parts = (surname or "").split()
+    return parts[-1].lower() if parts else ""
+
+
+def surname_words() -> Dict[str, int]:
+    """surname_key -> how many GC talks use that word in lowercase ("young" 3,469,
+    "tanner" 1). Built once from every talk's prepared text by `surname-words`
+    (§4.7, PILOT_V5). {} when the file is missing: names_speaker then falls back
+    to the talk's own text alone."""
+    global _surname_words
+    if _surname_words is None:
+        _surname_words = read_json(SURNAME_WORDS)["talks_lowercase"] if SURNAME_WORDS.exists() else {}
+    return _surname_words
+
+
+def lowercase_use(word: str, text: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) is not None
+
+
 def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
-    """§4.7 "leave out speaker names". The surname counts on its own only when
-    the talk never uses it as an ordinary lowercase word (Elder Child, Elder
-    Strong); otherwise the term must also hold a given name or the title."""
+    """§4.7 "leave out speaker names". A term holding the surname with one of the
+    speaker's given names or a title names the speaker. The bare surname does
+    too, except (PILOT_V5, 325/1386/8006):
+    (a) after another given name that the talk itself puts before that surname:
+        "john tanner" in N. Eldon Tanner's talk about his great-great-grandfather,
+        "heinrich eyring" in Henry B. Eyring's;
+    (b) when the surname is also an ordinary lowercase word, in this talk or in
+        at least ORDINARY_WORD_MIN_TALKS GC talks (surname_words): "temptation for
+        young people" (Elder Young), Elder Child, Elder Strong."""
     t = f" {norm(term)} "
     sur = norm(inp.get("speaker_surname") or "")
     if not sur or f" {sur} " not in t:
         return False
-    lowercase_use = re.search(rf"(?<![A-Za-z]){re.escape(sur.split()[-1])}(?![A-Za-z])", talk_text) is not None
-    if not lowercase_use:
-        return True
     given = set(norm(inp.get("speaker_name") or "").split()) - set(sur.split())
     titles = {x.lower() for x in TITLES} | ({inp["speaker_title"].lower()} if inp.get("speaker_title") else set())
-    return any(f" {w} " in t for w in given | titles if len(w) > 1)
+    if any(f" {w} " in t for w in given | titles if len(w) > 1):
+        return True
+    before = re.search(rf" (\S+) {re.escape(sur)} ", t)
+    if (before and before[1] not in given and before[1] not in titles and re.search(
+            rf"(?<![A-Za-z]){re.escape(before[1])}\s+{re.escape(inp['speaker_surname'])}(?![A-Za-z])", talk_text, re.I)):
+        return False
+    key = surname_key(inp.get("speaker_surname") or "")
+    return not (lowercase_use(key, talk_text) or surname_words().get(key, 0) >= ORDINARY_WORD_MIN_TALKS)
 
 
 def _remove(path: Path) -> None:
@@ -942,13 +982,20 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
     raw_path, meta_path = work.raw(tid), work.raw_meta(tid)
     if status == "final":
         # Already done for this input/prompt/schema: a leftover raw file is a re-run step's copy.
+        # `thread_id` (api 7): the agent thread that wrote the stored record. The workflow takes an `already`
+        # verdict from its own attempt's thread as its own: the engine ran this save step again after the first
+        # run had already validated (PILOT_V5, 1386), so this is that first run's verdict, not an old record.
         _remove(raw_path); _remove(meta_path); _remove(work.claim(tid))
-        return {"talk_id": tid, "status": "final", "errors": [], "already": True}
+        rec = read_json(work.final(tid))
+        return {"talk_id": tid, "status": "final", "errors": [], "already": True,
+                "attempt": (rec.get("provenance") or {}).get("attempt", 1),
+                "thread_id": (rec.get("provenance") or {}).get("thread_id")}
     if not raw_path.exists():
         if status in ("failed", "exhausted"):
             rec = read_json(work.failed(tid))
             return {"talk_id": tid, "status": "failed", "errors": rec["reasons"],
-                    "attempt": rec.get("attempt", 1), "retry": status == "failed", "already": True}
+                    "attempt": rec.get("attempt", 1), "retry": status == "failed", "already": True,
+                    "thread_id": (rec.get("provenance") or {}).get("thread_id")}
         return {"talk_id": tid, "status": "pending", "errors": ["no raw result"]}
 
     try:
@@ -1704,7 +1751,8 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 # before; the workflow refuses to start against an older script.
 # 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
 # 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it).
-SCRIPT_API = 6  # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7)
+# 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7).
+SCRIPT_API = 7  # 7: validate's `already` verdicts carry the stored record's `thread_id` (workflow v9, PILOT_V5 1386)
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -1756,6 +1804,39 @@ def _db_paths() -> Dict[str, str]:
     sys.path.insert(0, str(REPO))
     import db
     return {"core": db.CORE_DB_PATH, "content": db.CONTENT_DB_PATH}
+
+
+def cmd_surname_words(out: Path = SURNAME_WORDS, ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """For every GC speaker surname (surname_key), how many GC talks use that word
+    in lowercase, from exactly the text `prepare` writes (build_inputs).
+    names_speaker reads it (rule (b), PILOT_V5). Run by hand once; the result is
+    committed, and the corpus doesn't change during a run."""
+    ids = ids or gc_talk_ids()
+    per_talk: List[set] = []
+    keys: set = set()
+    errors: Dict[int, str] = {}
+    for tid, data, err in build_inputs(ids):
+        if err:
+            errors[tid] = err
+            continue
+        text = " ".join(p["text"] for p in data["paragraphs"])
+        per_talk.append({w for w in re.findall(r"[^\W\d_]+", text) if w.islower()})
+        if surname_key(data.get("speaker_surname") or ""):
+            keys.add(surname_key(data["speaker_surname"]))
+    counts = {k: sum(1 for t in per_talk if k in t) for k in sorted(keys)}
+    result = {
+        "source": "talk_metadata.py surname-words: build_inputs() text of every GC talk (gc_talk_ids); "
+                  "a word counts once per talk that uses it in lowercase",
+        "built_at": now_iso(),
+        "talks": len(per_talk),
+        "errors": errors,
+        "min_talks": ORDINARY_WORD_MIN_TALKS,
+        "talks_lowercase": {k: n for k, n in counts.items() if n},
+    }
+    write_atomic(out, dump(result))
+    return {"out": str(out), "talks": len(per_talk), "errors": len(errors), "surnames": len(keys),
+            "ordinary_words": sorted(k for k, n in counts.items() if n >= ORDINARY_WORD_MIN_TALKS),
+            "below_min": sorted(k for k, n in counts.items() if 0 < n < ORDINARY_WORD_MIN_TALKS)}
 
 
 def outside_work(work: Work, path: Path) -> Path:
@@ -2147,6 +2228,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--copies", type=int, default=1)
     p.add_argument("--ids", type=int, nargs="*")
+    p = sub.add_parser("surname-words")
+    p.add_argument("--out", type=Path, default=SURNAME_WORDS)
+    p.add_argument("--ids", type=int, nargs="*")
     sub.add_parser("version")
     a = ap.parse_args(argv)
     work = Work(a.work)
@@ -2174,6 +2258,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_score_topics(work, a.measured, a.control)
     elif a.cmd == "testwork":
         out = cmd_testwork(work, Work(a.out), a.copies, a.ids)
+    elif a.cmd == "surname-words":
+        out = cmd_surname_words(a.out, a.ids)
     elif a.cmd == "version":
         out = cmd_version()
     else:

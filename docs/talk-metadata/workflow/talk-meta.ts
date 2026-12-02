@@ -27,7 +27,8 @@ const WORKS = [WORK, CONTROL_WORK]; // the folders talk-meta / talk-batch accept
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
-const SCRIPT_API = 6; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6)
+const SCRIPT_API = 7; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
+// validate's `already` verdicts carry the stored record's `thread_id` (7)
 const T3_BIN = "/home/wbjen/.local/bin/t3";
 const PV = 5; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
@@ -197,6 +198,7 @@ const Verdict = Schema.Struct({
   attempt: Schema.optional(Schema.Number),
   retry: Schema.optional(Schema.Boolean),
   already: Schema.optional(Schema.Boolean),
+  thread_id: Schema.optional(Schema.NullOr(Schema.String)), // SCRIPT_API 7: the stored record's agent thread, on `already`
 });
 // validated: answers a failed save left in raw/, which claim validates before claiming (counted like a save's).
 // stopped: the pool had stopped (usage, a failed save, the quality stop) when this talk's turn came, so it
@@ -252,6 +254,9 @@ const Fake = Schema.Struct({
   retry_fail_below_batch_attempt: Schema.optional(Schema.Number), // …while batch attempt < N (default always)
   answers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), // id -> this answer instead of fake/<id>.json
   delays: Schema.optional(Schema.Record(Schema.String, Schema.String)), // id -> a durable sleep ("20 seconds") before it answers (v8: overlapping agents)
+  // v9: these talks' save steps run validate twice and keep the second result, as the engine does when it runs
+  // an interrupted step again after its command finished (PILOT_V5, 1386: the retry was lost).
+  save_twice_ids: Schema.optional(Schema.Array(Schema.Number)),
 });
 // The fake's failures read like the real ones (see USAGE_RE).
 const FAKE_USAGE = "the agent's turn was cut short: Claude API rate limit reached. Try again later. (fake agent)";
@@ -460,8 +465,20 @@ const batchBody = (test: boolean) =>
         let verdict: typeof Verdict.Type | null = null;
         let saveFailed: string | null = null;
         if (log.ended_at !== null) {
-          const saved = yield* step.try(`save-${id}-a${attempt}`, { returns: Validated }, tm("validate", String(id)));
+          const twice = test && (payload.fake.save_twice_ids ?? []).includes(id);
+          const saved = yield* step.try(
+            `save-${id}-a${attempt}`,
+            { returns: Validated },
+            twice ? tm("validate", String(id)).pipe(Effect.flatMap(() => tm("validate", String(id)))) : tm("validate", String(id)),
+          );
           if (saved.outcome === "done") verdict = saved.value.find((v) => v.talk_id === id) ?? null;
+          // v9 (PILOT_V5, 1386): the engine runs a step again when the run was interrupted after the step's command
+          // finished but before its result was journaled (pool fibers are cut off when the run suspends). A second
+          // `validate` then finds raw/ gone and returns the stored record as `already`. When that record was written
+          // by this attempt's own agent thread, it's this attempt's verdict: retry it if it failed, count it if final.
+          if (verdict?.already && log.thread && verdict.thread_id === log.thread) {
+            verdict = { ...verdict, already: false };
+          }
           else {
             saveFailed = `save-${id}-a${attempt}: ${saved.reason}`;
             reasons.push(saveFailed);
@@ -574,8 +591,8 @@ const batchBody = (test: boolean) =>
     return { outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 8, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 7, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 9, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 8, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -684,7 +701,7 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 8, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
+  { version: 9, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
@@ -693,6 +710,6 @@ workflow(
 //     "usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 workflow(
   "talk-meta-test",
-  { version: 7, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 8, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );
