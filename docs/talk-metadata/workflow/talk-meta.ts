@@ -2,8 +2,8 @@
 //   Parent `talk-meta` (concurrency 1) picks the pending talks and invokes one `talk-batch` child per 100.
 //   Each child runs one Haiku agent per talk, 5 at a time, in the work folder, writes raw/<id>.json from
 //   the typed result, and runs `talk_metadata.py validate`. Files in the work folder are the truth.
-//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv3
-//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv3-1
+//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv4
+//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv4-1
 //   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
 //     (§6: its own work folder, so its answers never reach the real final/ the loader copies; only the two
 //     folders in WORKS are accepted)
@@ -26,9 +26,9 @@ const WORKS = [WORK, CONTROL_WORK]; // the folders talk-meta / talk-batch accept
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
-const SCRIPT_API = 4; // talk_metadata.py `version` api: claim validates waiting raw/ and gives a retry its previous answer
+const SCRIPT_API = 5; // talk_metadata.py `version` api: claim's jobs carry `generate`, which picks each talk's `returns` schema
 const T3_BIN = "/home/wbjen/.local/bin/t3";
-const PV = 3; // prompt_version, matches talk_metadata.py
+const PV = 4; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
 const GROUP = 5;
 const MAX_USAGE_WAITS = 48; // usage waits in a row (30 minutes each: a day) before the run stops
@@ -48,33 +48,51 @@ const HAIKU = { instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [
 // §5 output schema (validate in talk_metadata.py checks the same shape plus every §4 check)
 // ---------------------------------------------------------------------------------------------------------
 
-const TalkResult = Schema.Struct({
-  talk_id: Schema.Number,
-  official_preview_kind: Schema.Literals(["summary", "pull_quote", "opening_lines", "editorial_note", "missing"]),
-  official_kicker_kind: Schema.Literals(["quote", "editorial_note", "missing"]),
-  content_type: Schema.Literals(["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "prayer", "other"]),
-  content_type_reason: Schema.optional(Schema.NullOr(Schema.String)),
-  read_for_speaker: Schema.Boolean,
-  text_problems: Schema.Array(Schema.Literals(["garbled", "truncated", "multiple_speakers", "mostly_quotation"])),
-  kicker: Schema.optional(Schema.NullOr(Schema.String)),
-  kicker_source: Schema.optional(Schema.NullOr(Schema.String)),
-  kicker_paragraphs: Schema.optional(Schema.Array(Schema.Number)),
-  topics: Schema.optional(Schema.Array(Schema.String)),
-  title: Schema.optional(Schema.NullOr(Schema.String)),
-  preview: Schema.optional(Schema.NullOr(Schema.String)),
-  preview_paragraphs: Schema.optional(Schema.Array(Schema.Number)),
-  likely_questions: Schema.Array(Schema.Struct({ q: Schema.String, evidence: Schema.Number })),
-  stories: Schema.Array(
-    Schema.Struct({
-      label: Schema.String,
-      kind: Schema.Literals(["personal", "family", "historical", "scriptural", "analogy", "other"]),
-      paragraph: Schema.Number,
-      quote: Schema.String,
-    }),
-  ),
-  search_terms: Schema.Array(Schema.String),
-  skipped: Schema.Record(Schema.String, Schema.String),
+// prompt_version 4 (William, 2026-12-02: one fixed shape, code decides what to keep). Every talk returns the
+// preview and kicker groups, so they're required here: T3's submit tool checks the result against this schema
+// as a closed JSON Schema (missing keys and keys not listed are both rejected) and has the agent fix it in the
+// same session. v1–v3 had them optional, and four v3 answers that dropped a label-driven preview got through
+// to fail validate. `title` and `topics` are listed only for the talks whose input `generate` asks for them,
+// so an unasked `"title": null` (3130 v3 run 1, 2009 v3 run 2) is bounced too. validate keeps or discards.
+const STORY = Schema.Struct({
+  label: Schema.String,
+  kind: Schema.Literals(["personal", "family", "historical", "scriptural", "analogy", "other"]),
+  paragraph: Schema.Number,
+  quote: Schema.String,
 });
+const talkResultFor = (withTopics: boolean, withTitle: boolean) =>
+  Schema.Struct({
+    talk_id: Schema.Number,
+    official_preview_kind: Schema.Literals(["summary", "pull_quote", "opening_lines", "editorial_note", "missing"]),
+    official_kicker_kind: Schema.Literals(["quote", "editorial_note", "missing"]),
+    content_type: Schema.Literals(["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "prayer", "other"]),
+    content_type_reason: Schema.optional(Schema.NullOr(Schema.String)),
+    read_for_speaker: Schema.Boolean,
+    text_problems: Schema.Array(Schema.Literals(["garbled", "truncated", "multiple_speakers", "mostly_quotation"])),
+    kicker: Schema.NullOr(Schema.String),
+    kicker_source: Schema.NullOr(Schema.String),
+    kicker_paragraphs: Schema.Array(Schema.Number),
+    ...(withTopics ? { topics: Schema.Array(Schema.String) } : {}),
+    ...(withTitle ? { title: Schema.NullOr(Schema.String) } : {}),
+    preview: Schema.NullOr(Schema.String),
+    preview_paragraphs: Schema.Array(Schema.Number),
+    likely_questions: Schema.Array(Schema.Struct({ q: Schema.String, evidence: Schema.Number })),
+    stories: Schema.Array(STORY),
+    search_terms: Schema.Array(Schema.String),
+    skipped: Schema.Record(Schema.String, Schema.String),
+  });
+const TALK_RESULTS = {
+  plain: talkResultFor(false, false),
+  topics: talkResultFor(true, false),
+  title: talkResultFor(false, true),
+  topicsTitle: talkResultFor(true, true),
+};
+// The schema for one talk, from its input's `generate` (claim passes it on each job).
+const talkResult = (generate: readonly string[]) => {
+  const topics = generate.includes("topics");
+  const title = generate.includes("title");
+  return topics && title ? TALK_RESULTS.topicsTitle : topics ? TALK_RESULTS.topics : title ? TALK_RESULTS.title : TALK_RESULTS.plain;
+};
 
 // ---------------------------------------------------------------------------------------------------------
 // Helpers (kept in this file: a helper in lib/ needs a server restart)
@@ -162,7 +180,9 @@ const Job = Schema.Struct({
   attempt: Schema.Number,
   errors: Schema.Array(Schema.String),
   previous: Schema.optional(Schema.Unknown), // a retry's previous answer (failed/<id>.json raw)
+  generate: Schema.Array(Schema.String), // the input's `generate`: picks the talk's `returns` schema (SCRIPT_API 5)
 });
+type JobT = { id: number; attempt: number; errors: readonly string[]; previous?: unknown; generate: readonly string[] };
 const Verdict = Schema.Struct({
   talk_id: Schema.Number,
   status: Schema.String,
@@ -265,14 +285,16 @@ const batchBody = (test: boolean) =>
     let validatedCount = 0;
 
     // The agent for one talk: Haiku, or in the test workflow the fake. Both give agent.try's shape.
-    const runAgent = (id: number, attempt: number, errors: readonly string[], previous?: unknown) => {
+    const runAgent = (job: JobT) => {
+      const { id, attempt, errors, previous } = job;
+      const returns = talkResult(job.generate);
       if (!test) {
         // The agents always run in the WORK project (the registered T3 project); the brief names the input by
         // its absolute path, so a control run's agents read the control folder's input.
         return agent.try(`talk-${id}-a${attempt}`, {
           project: WORK,
           brief: brief(setup.prompt, work, id, errors, previous),
-          returns: TalkResult,
+          returns,
           model: HAIKU,
           runtimeMode: "full-access",
           workspace: { type: "root" },
@@ -284,7 +306,7 @@ const batchBody = (test: boolean) =>
       return step
         .try(
           `talk-${id}-a${attempt}`,
-          { returns: TalkResult },
+          { returns },
           Effect.gen(function* () {
             if (fake.agent_fail_below_batch_attempt && payload.attempt < fake.agent_fail_below_batch_attempt) {
               return yield* Effect.fail(new Error(FAKE_USAGE));
@@ -301,8 +323,12 @@ const batchBody = (test: boolean) =>
             const good = given !== undefined
               ? (given as any)
               : yield* Effect.tryPromise(() => fs.readFile(`${work}/fake/${id}.json`, "utf8")).pipe(Effect.map(JSON.parse));
-            if ((fake.bad_ids ?? []).includes(id) && attempt <= (fake.bad_attempts ?? 2)) return { ...good, search_terms: ["faith"] };
-            return good;
+            const answer = (fake.bad_ids ?? []).includes(id) && attempt <= (fake.bad_attempts ?? 2) ? { ...good, search_terms: ["faith"] } : good;
+            // As T3's submit tool checks a real agent's result: against the talk's schema, closed (a key it doesn't
+            // list is an error, not dropped). A real agent gets up to 2 corrections; the fake fails at once.
+            return yield* Schema.decodeUnknownEffect(returns)(answer, { onExcessProperty: "error", errors: "all" }).pipe(
+              Effect.mapError((e) => new Error(`the agent's result did not fit: ${String(e)} (fake agent)`)),
+            );
           }),
         )
         .pipe(
@@ -313,9 +339,10 @@ const batchBody = (test: boolean) =>
     };
 
     // One agent for one talk, then its raw file. A failed agent writes nothing: the talk stays pending.
-    const oneTalk = (id: number, attempt: number, errors: readonly string[], previous: unknown, startedAt: string) =>
+    const oneTalk = (job: JobT, startedAt: string) =>
       Effect.gen(function* () {
-        const r: any = yield* runAgent(id, attempt, errors, previous);
+        const { id, attempt } = job;
+        const r: any = yield* runAgent(job);
         const thread: string | null = r.thread?.threadId ?? null;
         let written: { ended_at: string; model_actual: string | null } | null = null;
         if (r.outcome === "done") {
@@ -347,13 +374,13 @@ const batchBody = (test: boolean) =>
         };
       });
 
-    const runGroup = (label: string, jobs: ReadonlyArray<{ id: number; attempt: number; errors: readonly string[]; previous?: unknown }>) =>
+    const runGroup = (label: string, jobs: ReadonlyArray<JobT>) =>
       Effect.gen(function* () {
         const ids = jobs.map((j) => String(j.id));
         const before = yield* step.try(`hash-before-${label}`, { returns: Hash }, tm("hash", "--skip-written", ...ids));
         const startedAt = yield* step(`start-${label}`, { returns: Schema.String }, Effect.sync(() => new Date().toISOString()));
         const logs = yield* Effect.all(
-          jobs.map((j) => oneTalk(j.id, j.attempt, j.errors, j.previous, startedAt)),
+          jobs.map((j) => oneTalk(j, startedAt)),
           { concurrency: GROUP },
         );
         const after = yield* step.try(`hash-after-${label}`, { returns: Hash }, tm("hash", "--skip-written", ...ids));
@@ -496,8 +523,8 @@ const batchBody = (test: boolean) =>
     return { outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 6, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 5, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 7, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 6, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -605,7 +632,7 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 6, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
+  { version: 7, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
@@ -614,6 +641,6 @@ workflow(
 //     "usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 workflow(
   "talk-meta-test",
-  { version: 5, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 6, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );
