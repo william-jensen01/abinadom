@@ -854,8 +854,8 @@ def test_prompt_version_matches_the_workflow_and_prompt_file():
         assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
     # a prompt bump raises every workflow version (PR #39 pattern); v9 (PILOT_V5's save re-run fix) raised them
     # again with the prompt unchanged: talk-meta/talk-batch 9, the test pair 8
-    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 8,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 8,', ts)
+    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -1517,8 +1517,8 @@ def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
 
 def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
-    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 8,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 8,', ts)
+    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
     assert "const POOL = 10;" in ts and "GROUP" not in ts
     # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
     for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",
@@ -1579,6 +1579,43 @@ def test_usage_reset_gives_the_blocked_windows_reset_from_the_newest_rate_limit_
     # A newest line older than the lookback doesn't count.
     assert tm.cmd_usage_reset(logs2, now + tm.USAGE_LOG_LOOKBACK_SECONDS + 60)["reset_at"] is None
     assert tm.main(["usage-reset", "--provider-logs", str(logs2)]) == 0
+
+
+def test_usage_reset_finds_rate_limit_info_at_any_depth(tmp_path):
+    # T3 also reads a rejection from inside an assistant message (isClaudeBlockedAssistantRateLimit:
+    # api_error_params.rate_limit_info); usage-reset must find it there as well as at the top level.
+    now = tm.time.time()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+
+    def write(name, stamp, event, where=logs):
+        with open(where / f"events.{name}.log", "a", encoding="utf-8") as f:
+            f.write(f"[{stamp}] NTIVE: {json.dumps(event)}\n")
+
+    nested = {"event": {"payload": {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "text", "text": "API Error: Request rejected (429)"}],
+        "api_error_params": {"rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour",
+                                                 "resetsAt": int(now + 1234)}}}}}}
+    write("a", _stamp(now - 20), nested)
+    out = tm.cmd_usage_reset(logs, now)
+    assert out["reset_at"] == int(now + 1234)
+    # Nested at/over-limit windows count the same way as top-level ones; an allowed nested info doesn't block.
+    write("a", _stamp(now - 10), {"event": {"payload": {"message": {"api_error_params": {"rate_limit_info": {
+        "status": "allowed", "unifiedWindows": {"seven_day": {"utilization": 1.0, "resetsAt": int(now + 9000)}}}}}}}})
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] == int(now + 9000)
+    assert tm.cmd_usage_reset(logs, now)["blocked"] == ["seven_day"]
+    write("a", _stamp(now - 5), {"event": {"payload": {"message": {"api_error_params": {"rate_limit_info": {
+        "status": "allowed", "resetsAt": int(now + 50)}}}}}})
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] is None
+    # A newer top-level rejected info (the old shape) still wins.
+    _rate_log(logs, "b", _stamp(now - 1), {"status": "rejected", "resetsAt": int(now + 777)})
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] == int(now + 777)
+    # Several infos in one event: the blocked one is used.
+    logs2 = tmp_path / "logs2"
+    logs2.mkdir()
+    write("c", _stamp(now - 3), {"event": {"payload": {"rate_limit_info": {"status": "allowed"},
+        "message": {"api_error_params": {"rate_limit_info": {"status": "rejected", "resetsAt": int(now + 42)}}}}}}, logs2)
+    assert tm.cmd_usage_reset(logs2, now)["reset_at"] == int(now + 42)
 
 
 def test_release_counts_one_failure_once_per_run_and_attempt(work):
@@ -1757,7 +1794,7 @@ def test_workflow_v9_counts_only_talk_specific_failures():
               "the agent's turn was cut short: You've hit your limit · resets 3pm"):
         assert not counts(r), r
     # Decided inside the journaled release step, with the wall-time guard on timeouts, and recorded per attempt.
-    assert 'const counted = log.agent === "failed" && talkSpecific(log.reason) && !slept;' in ts
+    assert 'const counted = log.agent === "failed" && talkSpecific(log.reason) && !slept && !probe;' in ts
     assert '"release", "--run", run.id, "--attempt", String(attempt), String(id),' in ts
     assert "const TIMEOUT_WALL_MAX_S = 20 * 60;" in ts
 
@@ -1775,3 +1812,19 @@ def test_workflow_v9_streak_waits_and_final_pass():
     # The final pass and the children's run ids it releases.
     assert '"sweep-pick"' in ts and "`sweep-${n}`" in ts and 'run_id: Schema.String' in ts
     assert 'childRuns.flatMap((r) => ["--run", r])' in ts
+
+
+def test_workflow_v9_probe_is_never_counted_and_only_an_answer_unblocks():
+    # Review fix 1: in a hanging outage the probe's timeout must not count a second strike against its talk, and a
+    # probe that failed outright for any reason is still blocked (the pool of 10 doesn't start).
+    ts = WORKFLOW_TS.read_text()
+    assert "probe: Schema.optional(Schema.Boolean)," in ts
+    assert "const probe = payload.probe === true;" in ts
+    assert 'log.agent === "failed" && (probe || looksLikeUsage(log.reason) || nextStreak >= FAIL_STREAK)' in ts
+    assert "childPayload(first, attempt, true)" in ts
+    assert "const blocked = probeTalks.length > 0 && probeTalks.every((t) => t.ended_at === null);" in ts
+    assert "took(`${label} probe`, attempt, pr.value, blocked);" in ts and "if (!blocked) blockedSince = null;" in ts
+    # Each probe takes a talk not yet probed in this batch, so one talk that always times out can't block every probe.
+    assert "const fresh = left.filter((id) => !probed.includes(id));" in ts and "probed.push(...first);" in ts
+    # Unique, stable step and child names.
+    assert "`probe-pick-${label}-a${attempt}`" in ts and "key: `${run.id}/pv${PV}/${label}/a${attempt}/probe/`," in ts

@@ -116,7 +116,8 @@ review of it (§8, step 11):
   be there: `version` reports it and the run refuses to start without it).
 - Usage waits sleep until the blocked window resets, read from T3's
   provider logs, with a one-talk probe after each wait and a 9-day cap
-  instead of 48 waits (§7).
+  instead of 48 waits (§7). A probe is never counted against its talk, and
+  only a probe that produced an answer lets the pool go (review fix 1).
 - Only failures about the talk itself count against it (timeout, no result,
   a result that didn't fit, context overflow); outages don't. A counted
   failure is recorded once per run and attempt, so a step the engine runs
@@ -1665,18 +1666,34 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
   3. **Usage waits (v9).** If a child reports `usage_blocked`, the step
      `usage-reset-batch-<n>-a<attempt>` runs `talk_metadata.py usage-reset`
      and journals the clock with its answer: the newest `rate_limit_info` in
-     T3's provider logs (every session runs on the one account), and the
-     latest `resetsAt` of any window it shows at or over its limit (or
-     `rejected`). Then `sleep(\`usage-wait-batch-<n>-a<attempt>\`)` until
+     T3's provider logs (every session runs on the one account), found at any
+     depth of a logged event (a `rate_limit_event`'s payload, or an assistant
+     message's `api_error_params.rate_limit_info`, which T3 also reads as a
+     rejection), and the latest `resetsAt` of any window it shows at or over
+     its limit (or `rejected`). Then `sleep(\`usage-wait-batch-<n>-a<attempt>\`)` until
      that reset plus 2 minutes (at most 6 hours at a time, so a window reset
      early by hand is noticed), or for `usage_wait` (30 minutes; the tests
      pass "1 minute") when no reset is known (an overloaded API, an outage
      read from `FAIL_STREAK`, no fresh log). Both are in journaled steps, so a
      replay sleeps the same sleep. After the wait, **one talk goes first**: a
-     `probe-pick-…` step takes the batch's first pending talk and a child of
-     that one talk runs (`probe-batch-<n>-a<attempt>`); if it is blocked too,
-     wait again; otherwise the same batch runs with `attempt` + 1 and the full
-     pool (talks in `final/` are skipped by `claim`). So a block costs one
+     `probe-pick-…` step takes the batch's first pending talk not yet probed
+     in this batch (all probed: the first pending) and a child of that one
+     talk runs as a probe (`probe-batch-<n>-a<attempt>`, payload `probe`).
+     The probe child never counts a failure against its talk (release only,
+     no `--count-failure`), and any outright failure stops it as
+     `usage_blocked`. Only a probe whose agent produced an answer (`raw/`
+     written; final, failed or a failed save) lets the pool go: the same
+     batch runs with `attempt` + 1 and the full pool (talks in `final/` are
+     skipped by `claim`). A probe that failed outright for any reason (a
+     usage limit, a timeout in a hanging outage, a connection error) is still
+     blocked: wait again, with the same reset/backoff and the 9-day cap. (A
+     probe whose talk ran no agent, because `claim` skipped it, is no
+     evidence; the pool goes.) Before the review fix, any probe that wasn't a
+     usage failure let the pool go: in an outage that hangs, the probe's
+     timeout counted a second strike on a talk already counted when the pool
+     stopped (parking it), then the pool let 9 more time out. Rotating the
+     probe's talk keeps one talk that always times out (uncounted as a probe)
+     from blocking every probe. So a block costs one
      failed agent per wait, not ten. v8 slept 30 minutes and re-ran the pool
      each time, and stopped after 48 waits in a row (a day): a seven-day
      block would have ended the run. From v9 the run stops only when usage
@@ -1824,7 +1841,8 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      `report`'s `in_flight` under the pool.
 - **Both workflows go in the same file,** so `invoke` gets the child
   definition directly. Raise both versions together. They're at version 9
-  (the test pair at 8) from the v9 hardening, still prompt_version 5 (8 and
+  (the test pair 9 too after the review fixes; 8 before) from the v9
+  hardening, still prompt_version 5 (8 and
   7 for the pilot, 7 and 6 from prompt_version 4).
 - **Paths:** `SCRIPT` is
   `/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py`, a stable
@@ -1853,7 +1871,9 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
     `outage_below_batch_attempt` and `retry_fail_reason: "outage"` (API
     connection error); `release_twice_ids` (the release step runs twice);
     `claim_fail_ids` (the first claim step writes its claim, then fails,
-    once); `timeout_wall_max_s` (the timeout wall-time guard). The test
+    once); `timeout_wall_max_s` (the timeout wall-time guard);
+    `timeout_below_batch_attempt` (every agent times out while the batch
+    attempt is below N: an outage that hangs). The test
     parent's `provider_logs` points `usage-reset` at a folder with a fake
     `rate_limit_info`.
 
@@ -2184,7 +2204,8 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      Then `report --ids <the 200>` (with `stories`, `tools`, `in_flight`),
      `score-labels --ids <the 200>`, and the §6 v5 measures.
 11. **v9 before the full run** (2026-12-02, branch `talk-metadata/v9-fixes`):
-   workflow `talk-meta`/`talk-batch` 9 (the test pair 8), script api 8,
+   workflow `talk-meta`/`talk-batch` 9 (the test pair 9 too, since the review
+   fixes changed its code), script api 8,
    `prompt_version` 5 and `schema_version` 3 unchanged. From the 200-talk
    pilot (PILOT_V5) and a read-only review of it:
    - **Save re-run keeps its retry** (1386): an `already` verdict written by
@@ -2197,6 +2218,23 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      most 6 h per sleep), from `usage-reset` in a journaled step; 30 minutes
      when unknown; a one-talk probe after each wait; a 9-day cap. Proof:
      `test_usage_reset_…`, runs `v9fix-B` and `v9fix-C`.
+   - **Review fix 1, the probe:** a probe is never counted against its talk,
+     any outright failure keeps it blocked, only an answer unblocks; the
+     probe takes a talk not yet probed. Proof:
+     `test_workflow_v9_probe_is_never_counted_and_only_an_answer_unblocks`,
+     run `tmcand-probe-outage-1` (candidate names, 12 talks, pool 3,
+     `timeout_below_batch_attempt` 4: every agent times out on batch
+     attempts 1–3, an outage that hangs). Attempt 1: 7 talks timed out,
+     each counted once, streak → `usage_blocked`; probe a2 (900119, already
+     counted) timed out, not counted, still blocked; probe a3 took 900189
+     (not yet probed), timed out, not counted, blocked; probe a4 (900288)
+     answered → the pool at a4: done 12, failed 0, nothing parked, every
+     `agent_failures/` count 1 (attempt 1 only), `left` [], no claim or
+     `raw/` left.
+   - **Review fix 2, `usage-reset` at any depth:** `rate_limit_info` is found
+     anywhere in a logged event (an assistant message's `api_error_params`
+     too), with the same at/over-limit or `rejected` rule. Proof:
+     `test_usage_reset_finds_rate_limit_info_at_any_depth`.
    - **B4, only talk-specific failures count** (timeout under 20 min wall,
      no result, didn't fit, context overflow). Proof:
      `test_workflow_v9_counts_only_talk_specific_failures` (T3's own
@@ -2220,12 +2258,28 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
    - **S5, `surname_words.json` required:** `version` reports it, `pick`
      refuses to start without it, `validate` fails as a command (the answer
      waits in `raw/`). Proof: `test_a_missing_surname_words_file_is_loud`.
-   - Deploy, on William's go: merge into `talk-metadata/build`; pull the
-     stable worktree; copy `talk-meta.ts` into `~/.t3/workflows/` and
-     confirm `talk-meta@9` registered (and `version` reports api 8,
-     `surname_words` non-null); the full `prepare`, checking the 199 pv5
-     finals still read `final` (input hashes unchanged); `revalidate 1386`;
-     `cf-scan` over all inputs.
+   - Deploy, on William's go, in this order:
+     1. Merge into `talk-metadata/build`.
+     2. Pull the stable worktree `/srv/projects/lds-sci-mcp-talk-metadata`.
+     3. Run the talk-metadata tests there, then `talk_metadata.py version`
+        (api 8, `surname_words` present).
+     4. Confirm Claude Code's `autoContinueAtUsageLimit` and T3's
+        `autoResumeLimitedThreads` are off, and pause T3's nightly
+        auto-updates for the run if possible.
+     5. Copy `talk-meta.ts` to `~/.t3/workflows/talk-meta.ts`; confirm
+        `talk-meta@9` and `talk-batch@9` registered and no "definitions file
+        was not loaded" in the server log.
+     6. A no-agent path check: `t3 workflow start talk-meta --input
+        '{"ids":[<one id already final>]}' --key orch-pathcheck-pv5-v9`,
+        expecting 0 chosen talks, a v9 run, `left: []`.
+     7. The full `prepare` (all GC talks), checking the 199 pv5 finals still
+        read `final` (input hashes unchanged).
+     8. `revalidate 1386` (after `prepare`, before the run).
+     9. `cf-scan` over all inputs.
+     10. Start the full run.
+
+     The 3 version-0 finals in the work folder get overwritten by the run
+     (optionally move them to `v0-leftover/` first).
 12. **Full run.**
 
 **Still to decide or confirm:**

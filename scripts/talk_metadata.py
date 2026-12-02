@@ -1677,9 +1677,35 @@ def _blocked_until(info: Dict[str, Any]) -> Optional[int]:
     return max(resets) if resets else None
 
 
+def _rate_limit_infos(obj: Any) -> List[Dict[str, Any]]:
+    """Every `rate_limit_info` object anywhere in one logged event: at the top of a
+    rate_limit_event's payload, or inside an assistant message's
+    `api_error_params` (T3's isClaudeBlockedAssistantRateLimit reads that one)."""
+    out: List[Dict[str, Any]] = []
+    stack = [obj]
+    while stack:
+        o = stack.pop()
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == "rate_limit_info" and isinstance(v, dict):
+                    out.append(v)
+                stack.append(v)
+        elif isinstance(o, list):
+            stack.extend(o)
+    return out
+
+
+def _merged_info(infos: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One logged event's infos as one: the blocked one (latest reset) when any is."""
+    blocked = [i for i in infos if _blocked_until(i) is not None]
+    return max(blocked, key=_blocked_until) if blocked else infos[0]
+
+
 def cmd_usage_reset(logs: Optional[Path] = None, now: Optional[float] = None) -> Dict[str, Any]:
     """When the subscription's usage block ends (§7 usage waits, v9 review B3).
-    Reads the newest `rate_limit_info` in T3's provider logs (every session runs on
+    Reads the newest `rate_limit_info` in T3's provider logs, found at any depth of a
+    logged event (a rate_limit_event's payload, or an assistant message's
+    `api_error_params`; every session runs on
     the same account, so the newest one says where the account stands) and gives
     the latest `resetsAt` of any window that is at or over its limit or
     `rejected`. `reset_at` is null when the newest info shows no window blocked,
@@ -1702,12 +1728,11 @@ def cmd_usage_reset(logs: Optional[Path] = None, now: Optional[float] = None) ->
                         if not m or i < 0 or (newest and m[1] <= newest[0]):
                             continue
                         try:
-                            payload = (json.loads(line[i:]).get("event") or {}).get("payload") or {}
-                        except json.JSONDecodeError:
+                            infos = _rate_limit_infos(json.loads(line[i:]))
+                        except (json.JSONDecodeError, RecursionError):
                             continue
-                        info = payload.get("rate_limit_info")
-                        if isinstance(info, dict):
-                            newest = (m[1], info, path.name)
+                        if infos:
+                            newest = (m[1], _merged_info(infos), path.name)
             except OSError:
                 continue
     out: Dict[str, Any] = {"now": int(now), "reset_at": None, "seen_at": None, "blocked": [], "source": None}

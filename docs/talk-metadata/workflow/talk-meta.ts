@@ -6,7 +6,9 @@
 //   v9 (the full run's version; prompt_version stays 5): an interrupted save keeps its retry; usage waits sleep
 //   until the blocked window resets (`usage-reset`), probe with one talk, and stop only after 9 days blocked; only
 //   talk-specific agent failures count against a talk, once per run and attempt; a final pass runs whatever the
-//   batches left pending. GENERATION_SPEC.md §7 and §8 step 11.
+//   batches left pending. A probe (one talk after a usage wait) is never counted against its talk, and only a probe
+//   that produced an answer lets the pool go; any outright failure is still blocked (v9 review fix 1).
+//   GENERATION_SPEC.md §7 and §8 step 11.
 //   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv5
 //   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv5-1
 //   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
@@ -276,6 +278,8 @@ const BatchResult = Schema.Struct({
 const Fake = Schema.Struct({
   agent_fail_below_batch_attempt: Schema.optional(Schema.Number), // every agent fails (usage) while batch attempt < N
   agent_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright (a timeout), every time
+  // v9 review: every agent fails with a timeout (a hanging outage) while batch attempt < N.
+  timeout_below_batch_attempt: Schema.optional(Schema.Number),
   bad_ids: Schema.optional(Schema.Array(Schema.Number)), // these answers fail our checks (search_terms ["faith"])
   bad_attempts: Schema.optional(Schema.Number), // ...on talk attempts up to N (default 2: both tries)
   retry_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright on talk attempt 2…
@@ -303,7 +307,14 @@ const FAKE_USAGE = "the agent's turn was cut short: Claude API rate limit reache
 const FAKE_TIMEOUT = "the agent's turn was stopped: it was not done after 15m (fake agent)";
 const FAKE_OUTAGE = "the agent's turn was cut short: API Error: Connection error. (fake agent)";
 
-const BatchPayload = Schema.Struct({ ids: Schema.Array(Schema.Number), attempt: Schema.Number, work: Schema.optional(Schema.String) });
+// probe: the parent's one-talk check after a usage wait. Its agent's failure is never counted against the talk
+// (release only), and any outright failure stops it as usage_blocked (v9 review fix 1).
+const BatchPayload = Schema.Struct({
+  ids: Schema.Array(Schema.Number),
+  attempt: Schema.Number,
+  work: Schema.optional(Schema.String),
+  probe: Schema.optional(Schema.Boolean),
+});
 const TestBatchPayload = Schema.Struct({
   ids: Schema.Array(Schema.Number),
   attempt: Schema.Number,
@@ -311,6 +322,7 @@ const TestBatchPayload = Schema.Struct({
   script: Schema.String,
   fake: Fake,
   pool: Schema.optional(Schema.Number), // test only: a smaller pool, so a few talks show it rolling
+  probe: Schema.optional(Schema.Boolean),
 });
 
 // ---------------------------------------------------------------------------------------------------------
@@ -327,8 +339,9 @@ const batchBody = (test: boolean) =>
       return { run_id: run.id, outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch only runs in ${WORKS.join(" or ")}, not ${work}`], skipped: {}, talks: [], hashes: [] };
     }
     const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
+    const probe = payload.probe === true;
     yield* title(
-      `${test ? "talk-batch-test" : "talk-batch"}${path.resolve(work) === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
+      `${probe ? "probe " : ""}${test ? "talk-batch-test" : "talk-batch"}${path.resolve(work) === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
     );
 
     const setup = yield* step(
@@ -396,6 +409,9 @@ const batchBody = (test: boolean) =>
               return yield* Effect.fail(new Error(FAKE_USAGE));
             }
             if ((fake.agent_fail_ids ?? []).includes(id)) return yield* Effect.fail(new Error(FAKE_TIMEOUT));
+            if (fake.timeout_below_batch_attempt && payload.attempt < fake.timeout_below_batch_attempt) {
+              return yield* Effect.fail(new Error(FAKE_TIMEOUT));
+            }
             if ((fake.outage_ids ?? []).includes(id) && payload.attempt < (fake.outage_below_batch_attempt ?? Infinity)) {
               return yield* Effect.fail(new Error(FAKE_OUTAGE));
             }
@@ -556,7 +572,8 @@ const batchBody = (test: boolean) =>
             Effect.gen(function* () {
               const wall = (Date.now() - Date.parse(startedAt)) / 1000;
               const slept = TIMEOUT_RE.test(log.reason ?? "") && wall > wallMax;
-              const counted = log.agent === "failed" && talkSpecific(log.reason) && !slept;
+              // A probe's failure is never counted: it reads the service, not the talk (v9 review fix 1).
+              const counted = log.agent === "failed" && talkSpecific(log.reason) && !slept && !probe;
               const args = [
                 "release", "--run", run.id, "--attempt", String(attempt), String(id),
                 "--count-failure", ...(counted ? [String(id)] : []),
@@ -592,7 +609,7 @@ const batchBody = (test: boolean) =>
           Effect.gen(function* () {
             const s: "usage_blocked" | "save_failed" | "quality_stop" | null = saveFailed
               ? "save_failed"
-              : log.agent === "failed" && (looksLikeUsage(log.reason) || nextStreak >= FAIL_STREAK)
+              : log.agent === "failed" && (probe || looksLikeUsage(log.reason) || nextStreak >= FAIL_STREAK)
                 ? "usage_blocked"
                 : validatedCount >= 10 && failed / validatedCount > 0.2
                   ? "quality_stop"
@@ -666,7 +683,7 @@ const batchBody = (test: boolean) =>
   });
 
 const talkBatch = workflow("talk-batch", { version: 9, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 8, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatchTest = workflow("talk-batch-test", { version: 9, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -708,16 +725,18 @@ const parentBody = (test: boolean, child: any) =>
     // stops when usage has been blocked for MAX_BLOCKED_MS, never after a count of waits.
     let blockedSince: number | null = null;
 
-    const childPayload = (ids: readonly number[], attempt: number) =>
-      test
+    const childPayload = (ids: readonly number[], attempt: number, probe = false) => ({
+      ...(test
         ? { ids, attempt, work, script, fake: payload.fake ?? {}, ...(payload.pool ? { pool: payload.pool } : {}) }
-        : { ids, attempt, work };
-    const took = (label: string, attempt: number, v: any) => {
+        : { ids, attempt, work }),
+      ...(probe ? { probe: true } : {}),
+    });
+    const took = (label: string, attempt: number, v: any, blocked: boolean = v.outcome === "usage_blocked") => {
       done += v.done;
       failed += v.failed;
       childRuns.push(v.run_id);
-      results.push({ batch: label, attempt, outcome: v.outcome, value: v });
-      if (v.outcome !== "usage_blocked") blockedSince = null;
+      results.push({ batch: label, attempt, outcome: blocked && v.outcome !== "usage_blocked" ? `${v.outcome} (probe: no answer)` : v.outcome, value: v });
+      if (!blocked) blockedSince = null;
     };
 
     // One usage wait: until the blocked window resets (+ USAGE_MARGIN_S), or usageWait when no reset time is known.
@@ -757,31 +776,48 @@ const parentBody = (test: boolean, child: any) =>
       Effect.gen(function* () {
         let attempt = 1;
         let probe = false; // after a usage wait: one talk first
+        // Talks this batch has already probed (from journaled picks, so a replay picks the same). A probe's failure
+        // isn't counted, so a talk that always times out on its own would block every probe if it were picked
+        // again and again: each probe takes the first pending talk not yet probed (all probed: start over).
+        const probed: number[] = [];
         for (;;) {
           if (probe) {
             probe = false;
             const first = yield* step(
               `probe-pick-${label}-a${attempt}`,
               { returns: Schema.Array(Schema.Number) },
-              tm("next", "--ids", ...ids.map(String)).pipe(Effect.map((v: any) => (v as number[]).slice(0, 1))),
+              tm("next", "--ids", ...ids.map(String)).pipe(
+                Effect.map((v: any) => {
+                  const left = v as number[];
+                  const fresh = left.filter((id) => !probed.includes(id));
+                  return (fresh.length ? fresh : left).slice(0, 1);
+                }),
+              ),
             );
+            probed.push(...first);
             if (first.length) {
-              const pr = yield* invoke(`probe-${label}-a${attempt}`, child, childPayload(first, attempt), {
+              const pr = yield* invoke(`probe-${label}-a${attempt}`, child, childPayload(first, attempt, true), {
                 key: `${run.id}/pv${PV}/${label}/a${attempt}/probe/`,
               });
               if (pr.outcome !== "completed") {
                 results.push({ batch: `${label} probe`, attempt, outcome: pr.outcome, value: pr.reason });
                 return `${label} probe: ${pr.outcome}`;
               }
-              took(`${label} probe`, attempt, pr.value);
-              if (pr.value.outcome === "usage_blocked") {
+              // v9 review fix 1: only a probe whose agent produced an answer (raw/ written) lets the pool go. Any
+              // outright failure (a usage limit, a timeout in a hanging outage, a connection error) or an answer
+              // that couldn't be written is still blocked: wait again (never counted against the talk: the child
+              // runs it as a probe). A probe whose talk ran no agent (claim skipped it) is no evidence: the pool goes.
+              const probeTalks: ReadonlyArray<{ ended_at: string | null }> = pr.value.talks;
+              const blocked = probeTalks.length > 0 && probeTalks.every((t) => t.ended_at === null);
+              took(`${label} probe`, attempt, pr.value, blocked);
+              if (blocked) {
                 const why = yield* usageWaitFor(label, attempt);
                 if (why) return why;
                 attempt++;
                 probe = true;
                 continue;
               }
-              // Anything else (done, or a failed save the batch's claim will validate) lets the pool go.
+              // An answer (final, failed, or a failed save the batch's claim will validate) lets the pool go.
             }
           }
           const ended = yield* invoke(`${label}-a${attempt}`, child, childPayload(ids, attempt), {
@@ -881,6 +917,6 @@ workflow(
 //   "provider_logs":"<dir>" points the usage wait's `usage-reset` at a folder holding a fake rate_limit_info.'
 workflow(
   "talk-meta-test",
-  { version: 8, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 9, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );
