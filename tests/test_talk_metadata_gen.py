@@ -640,7 +640,7 @@ def test_report_breaks_failures_down_and_reads_usage(work, tmp_path):
     [(key, entry)] = [(k, v) for k, v in rep["failures_by_reason"].items() if "generic stop list" in k]
     assert entry == {"count": 1, "talks": [1234]}
     assert list(rep["agent_failures"].values()) == [{"count": 1, "talks": [5678]}]
-    assert rep["time"]["wall_s_group_start_to_raw"]["max"] == 41.0
+    assert rep["time"]["wall_s_start_to_raw"]["max"] == 41.0
     assert rep["usage"]["largest_request_tokens"] == 72000 and rep["usage"]["largest_request_talk"] == 1234
     assert rep["usage"]["five_hour_utilization_seen"] == [0.04, 0.04]
     assert rep["time"]["agent_s"]["max"] == 41.0
@@ -803,18 +803,18 @@ def test_version_reports_the_api_the_workflow_needs():
 
 def test_prompt_version_matches_the_workflow_and_prompt_file():
     v = tm.cmd_version()
-    assert v["prompt_version"] == tm.PROMPT_VERSION == 4
-    assert v["schema_version"] == tm.SCHEMA_VERSION == 3  # v4 changes the output contract (§5)
+    assert v["prompt_version"] == tm.PROMPT_VERSION == 5
+    assert v["schema_version"] == tm.SCHEMA_VERSION == 3  # v4 changed the output contract (§5); v5 doesn't
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
     assert f"const PV = {tm.PROMPT_VERSION};" in ts
-    assert tm.PROMPT_SRC.name == "prompt_v4.md" == tm.PROMPT_NAME
-    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 4)\n")
+    assert tm.PROMPT_SRC.name == "prompt_v5.md" == tm.PROMPT_NAME
+    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 5)\n")
     # older prompts stay as history
-    for old in (0, 1, 2, 3):
+    for old in (0, 1, 2, 3, 4):
         assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
-    # a prompt bump raises every workflow version (PR #39 pattern): talk-meta/talk-batch 7, the test pair 6
-    assert 'workflow("talk-batch", { version: 7,' in ts and 'workflow("talk-batch-test", { version: 6,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 7,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 6,', ts)
+    # a prompt bump raises every workflow version (PR #39 pattern): talk-meta/talk-batch 8, the test pair 7
+    assert 'workflow("talk-batch", { version: 8,' in ts and 'workflow("talk-batch-test", { version: 7,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 8,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 7,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -837,8 +837,9 @@ def test_prompt_v3_is_no_longer_than_v2_and_v4_no_longer_than_v3():
 
 def test_prompt_v4_always_asks_for_the_preview_and_kicker():
     """William, 2026-12-02: one fixed shape, code decides what to keep. No line may make the preview or kicker
-    depend on a label or on `generate`; topics and title still follow `generate`."""
-    text = tm.PROMPT_SRC.read_text()
+    depend on a label or on `generate`; topics and title still follow `generate`. (v5 is v4 plus one stories
+    line: test_prompt_v5_is_v4_plus_the_stories_line_and_nothing_else.)"""
+    text = (ROOT / "docs" / "talk-metadata" / "prompt_v4.md").read_text()
     v3 = (ROOT / "docs" / "talk-metadata" / "prompt_v3.md").read_text()
     for gone in ("Do you generate one?", "Generate a preview (`preview`, `preview_paragraphs`) whenever",
                  "a `summary` needs none", "Your labels\n  of the official fields can add", "Leave out the `kicker` group",
@@ -1329,3 +1330,146 @@ def test_an_empty_question_fails_and_a_damaged_meta_doesnt_crash_validate(work):
     put_raw(work, good_raw())
     work.raw_meta(1234).write_text("[1, 2]")
     assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
+
+
+# ---------------------------------------------------------------------------
+# prompt_version 5 (William, 2026-12-02): the stories line, the rolling pool (workflow v8), the 200-talk pilot
+# ---------------------------------------------------------------------------
+
+V5_STORIES_LINE = """- One story is one event told as a whole. When the speaker walks through
+  several moments of one account (a life, a journey, a sequence of events),
+  return it once, labelled for the whole. A passing mention of an event in a
+  clause isn't a story.
+"""
+
+
+def test_prompt_v5_is_v4_plus_the_stories_line_and_nothing_else():
+    d = ROOT / "docs" / "talk-metadata"
+    v4, v5 = (d / "prompt_v4.md").read_text(), (d / "prompt_v5.md").read_text()
+    assert v5.count(V5_STORIES_LINE) == 1
+    assert v5.replace(V5_STORIES_LINE, "", 1) == v4.replace("(prompt_version 4)", "(prompt_version 5)", 1)
+    # It goes in the stories section, right after "Include every story…"; the plea and 8752 lines are not added.
+    stories = _section(v5, "stories")
+    assert stories.index("Include every story") < stories.index("One story is one event") < stories.index("For each story:")
+    assert "plea" not in v5.lower()
+    assert _section(v5, "kicker") == _section(v4, "kicker")
+
+
+def test_hash_without_outputs_ignores_only_the_folders_the_workflow_writes(work):
+    h0 = tm.cmd_hash(work, without_outputs=True)
+    for d in tm.WORKFLOW_OUTPUT_DIRS:
+        (work.root / d).mkdir(exist_ok=True)
+        (work.root / d / "x.json").write_text("{}")
+    assert tm.cmd_hash(work, without_outputs=True) == h0
+    assert tm.cmd_hash(work)["sha256"] != h0["sha256"]  # the full hash still sees them
+    for stray in (work.root / "inputs" / "raw" / "x.json", work.root / "notes.txt", work.root / "new" / "x"):
+        stray.parent.mkdir(parents=True, exist_ok=True)
+        stray.write_text("x")
+        assert tm.cmd_hash(work, without_outputs=True)["sha256"] != h0["sha256"], stray
+        stray.unlink()
+    assert tm.cmd_hash(work, without_outputs=True) == h0  # only files are hashed; every stray one is gone
+    (work.root / "manifest.json").write_text("{}")
+    assert tm.cmd_hash(work, without_outputs=True)["sha256"] != h0["sha256"]
+
+
+def test_report_counts_stories_sharing_a_paragraph(work):
+    s = good_raw()["stories"][0]  # P2
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    put_raw(work, dict(good_raw(), stories=[s, dict(s, label="the mill on the river"), dict(s, label="a third one")]))
+    assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
+    rep = tm.cmd_report(work)
+    assert rep["stories"] == {"total": 3, "talks": 1, "sharing_a_paragraph": 2, "by_talk": {1234: 2}}
+
+
+def test_report_audits_each_sessions_tools_and_the_agents_in_flight(work, tmp_path):
+    put_raw(work, good_raw())
+    tm.cmd_validate(work, [1234])
+    logs = tmp_path / "logs"
+    _provider_log(logs, "t-1", [49000], 41000, 0.04)
+    f = logs / "events.t-1.log"
+
+    def tool(name, path=None):
+        x = {"event": {"payload": {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": name, "input": {"file_path": path} if path else {}}]}}}}
+        return f"[2026-11-30T09:16:40.002Z] NTIVE: {json.dumps(x)}\n"
+
+    own = str(work.root / "inputs" / "1234.json")
+    f.write_text(f.read_text() + tool("Read", own) + tool("ToolSearch") + tool("mcp__t3-code__t3_submit_output"))
+    rep = tm.cmd_report(work, provider_logs=logs)
+    assert rep["tools"] == {"patterns": {"Read + ToolSearch + mcp__t3-code__t3_submit_output": 1}, "unexpected": []}
+    f.write_text(f.read_text() + tool("Read", "/srv/projects/talk-metadata-measured/labels.json") + tool("Write", own))
+    [bad] = tm.cmd_report(work, provider_logs=logs)["tools"]["unexpected"]
+    assert bad["talk_id"] == 1234 and "Write" in bad["tools"] and bad["mentions_measured"]
+    # Three agents: two overlap (09:00:00–09:01:00 and 09:00:30–09:01:30), the third alone.
+    tm.write_atomic(work.root / "runs" / "r-1.json", tm.dump({"talks": [
+        {"id": 1234, "agent": "done", "started_at": "2026-11-30T09:00:00Z", "ended_at": "2026-11-30T09:01:00Z"},
+        {"id": 1234, "agent": "done", "started_at": "2026-11-30T09:00:30Z", "ended_at": "2026-11-30T09:01:30Z"},
+        {"id": 1234, "agent": "done", "started_at": "2026-11-30T09:02:00Z", "ended_at": "2026-11-30T09:03:00Z"},
+    ]}))
+    fl = tm.cmd_report(work, provider_logs=logs)["time"]["in_flight"]
+    assert fl["max"] == 2 and fl["span_s"] == 180.0 and fl["mean"] == round(180 / 150, 2)
+
+
+def test_sample_with_a_base_draws_new_talks_the_same_way_and_marks_both_sets(tmp_path, monkeypatch):
+    talks = _pool()
+
+    def fake_survey(ids=None):
+        for tid, t in sorted(talks.items()):
+            inp = {"date": "1960-04-06", "title": "Untitled" if tid in (1, 2) else f"T{tid}", "speaker_name": "S",
+                   "official_missing": ["preview", "kicker", "topics"]}
+            yield {"talk_id": tid, "inp": inp, "labels": {"preview_kind": None, "kicker_kind": None},
+                   "words": t["words"], "nonsermon": None, **t}
+
+    monkeypatch.setattr(tm, "survey", fake_survey)
+    work, m = tm.Work(tmp_path / "work"), tmp_path / "measured"
+    base = tm.cmd_sample(work, measured=m, seed=7)
+    control = m / "sample" / "control.json"
+    tm.write_atomic(control, tm.dump({"ids": [3, 4, 6]}))
+    ns_before = (m / "sample" / "nonsermons.json").read_bytes()
+    with pytest.raises(SystemExit):
+        tm.cmd_sample(work, measured=m, seed=8, base=m / "sample" / "pilot50.json")  # never overwrites the base
+    out = m / "sample" / "pilot200.json"
+    got = tm.cmd_sample(work, measured=m, seed=8, out_path=out, per_group=3,
+                        base=m / "sample" / "pilot50.json", exclude_from=[control])
+    doc = json.loads(out.read_text())
+    assert doc["sets"]["pilot50"] == base["ids"] and doc["sets"]["new"] == got["ids"]
+    assert doc["ids"] == base["ids"] + got["ids"] and len(got["ids"]) == 15 == len(set(got["ids"]))
+    assert not set(got["ids"]) & (set(base["ids"]) | {3, 4, 6, *tm.SMOKE_TEST_IDS})
+    assert [r["set"] for r in doc["talks"]] == ["pilot50"] * 50 + ["new"] * 15
+    # The same draw as draw_sample with those exclusions: reproducible from the seed.
+    excluded = set(tm.SMOKE_TEST_IDS) | set(base["ids"]) | {3, 4, 6}
+    again = tm.draw_sample(talks, 8, 3, exclude=sorted(excluded))
+    assert got["groups"] == again["chosen"]
+    assert (m / "sample" / "nonsermons.json").read_bytes() == ns_before
+    assert set(doc["untitled"]["pilot50"]) | set(doc["untitled"]["new"]) <= {1, 2}
+
+
+def test_draw_sample_forces_untitled_talks_up_to_the_minimum_and_keeps_pilot50s_draw():
+    talks = _pool()
+    plain = tm.draw_sample(talks, seed=7)
+    for t in (11, 12, 13, 16, 17):  # Untitled, all pre1971 (i % 5 == 1)
+        talks[t]["untitled"] = True
+    assert tm.draw_sample(talks, seed=7) == plain  # min_untitled 0: the same random sequence as before
+    out = tm.draw_sample(talks, seed=7, min_untitled=4)
+    ids = [t for ts in out["chosen"].values() for t in ts]
+    assert len(ids) == 50 == len(set(ids)) and sum(1 for t in ids if talks[t].get("untitled")) == 4
+    assert all(len(ts) == 10 for ts in out["chosen"].values())
+    assert all(f["why"] == "at least 4 Untitled talks" for f in out["forced"][1:])
+    assert out == tm.draw_sample(talks, seed=7, min_untitled=4)
+    # never more forcing than there are Untitled talks to find
+    assert sum(1 for t in [x for ts in tm.draw_sample(talks, seed=7, min_untitled=9)["chosen"].values() for x in ts]
+               if talks[t].get("untitled")) == 5
+
+
+def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
+    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    assert 'workflow("talk-batch", { version: 8,' in ts and 'workflow("talk-batch-test", { version: 7,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 8,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 7,', ts)
+    assert "const POOL = 10;" in ts and "GROUP" not in ts
+    # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
+    for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",
+                 "`save-${id}-a${attempt}`", "`release-${id}-a${attempt}`", "`after-${id}-a${job.attempt}`",
+                 "`after-${id}-a${job2.attempt}`",
+                 "`release-raw-${id}-a${attempt}`", '"hash-before"', '"hash-after"'):
+        assert name in ts, name
+    assert '"hash", "--without-outputs"' in ts and "--skip-written" not in ts
