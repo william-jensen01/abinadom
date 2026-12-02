@@ -103,6 +103,28 @@ decisions on it (§8, step 10):
   it); discarded fields are never checked; the extra output tokens on
   summary/quote talks (about +3–5% of the full run's cost) are accepted.
 
+**Workflow v9 / script api 8** (2026-12-02, branch `talk-metadata/v9-fixes`)
+hardens the run before the full 5,911 talks, which must run unattended,
+once, without stopping early or parking talks wrongly. Nothing Haiku is told
+changes: `prompt_version` stays 5 and `schema_version` 3. From the 200-talk
+pilot (PILOT_V5, branch `talk-metadata/pilot-v5-results`) and a read-only
+review of it (§8, step 11):
+- An interrupted save keeps its retry (1386): a `validate` verdict marked
+  `already` that this run's own attempt wrote is taken as that attempt's.
+- The speaker check spares namesakes the talk itself names and surnames that
+  are ordinary words in ≥3 GC talks (§4.7; `surname_words.json`, which must
+  be there: `version` reports it and the run refuses to start without it).
+- Usage waits sleep until the blocked window resets, read from T3's
+  provider logs, with a one-talk probe after each wait and a 9-day cap
+  instead of 48 waits (§7).
+- Only failures about the talk itself count against it (timeout, no result,
+  a result that didn't fit, context overflow); outages don't. A counted
+  failure is recorded once per run and attempt, so a step the engine runs
+  again can't park a talk (§3, §7).
+- A final pass over talks left pending; `revalidate` for a stored answer
+  that today's checks pass; the exact-copy checks drop invisible format
+  characters (Unicode Cf, U+FEFF in 4 pilot inputs; §3, `cf-scan`).
+
 Why a new version for a small change: the skip rule (§3) counts a talk done
 only when its record's `prompt_version` matches, so any change to what Haiku
 is told is a new version, however small. Editing prompt_v1.md in place would
@@ -283,7 +305,25 @@ data folder for the loader.
     talks a run may start, and gives a retry its errors and previous answer.
   - `validate <ids>`: move each talk's `raw/` file to `final/` or `failed/`.
     A check that crashes is a `failed/` verdict ("check crashed: …"), never
-    a crashed command.
+    a crashed command. A missing `surname_words.json` is the one exception
+    (v9): the command fails and the answer waits in `raw/`, attempt intact.
+    The exact-copy and word-overlap checks (§4.2 kicker source, §4.6 story
+    quotes, §4.7 speaker names) drop Unicode format characters (category Cf:
+    U+FEFF, soft hyphen, zero-width and bidi marks) on both sides first. They
+    are invisible, so this is not a looser check: 8452 P2 reads "Sacred
+    Grove\ufeff\ufeff—namely", and a quote copied as it reads failed v8's
+    check.
+  - `revalidate <ids>` (v9): validate a `failed/` record's stored answer
+    again under today's checks, with its provenance (run, thread, attempt,
+    times) restored. A pass goes to `final/` as that attempt (provenance
+    `revalidated` keeps the old reasons); a fail rewrites `failed/` with the
+    same retry. Run by hand only; it leaves a talk with `raw/` or a claim
+    alone.
+  - `release --run R [--run R2 …] <ids> [--count-failure … --attempt N]`:
+    drop claims, count an outright failure against a talk (§7).
+  - `usage-reset` (v9): when the usage block ends (§7, usage waits).
+  - `cf-scan` (v9): count Unicode format characters in the inputs; run it
+    after the full `prepare`.
   - `report`: progress counts.
   - `score-labels`, `sample-topics-control`, `score-topics`: §6.
 - **The input** holds:
@@ -330,7 +370,8 @@ data folder for the loader.
     from scratch: 6160 dropped its preview, 525 broke a passing term).
   - After a second failure it stays in `failed/` and the run continues.
   - An agent that fails outright (timeout, exhausted usage, session error)
-    writes nothing, so the talk stays pending.
+    writes nothing, so the talk stays pending. From v9 only a failure about
+    the talk itself counts against it (§7); two such failures park it.
 - **Atomic writes:** every write goes to a temp file and is then renamed into
   place, and running `validate` again is harmless. The guide warns that steps
   can run more than once.
@@ -828,6 +869,12 @@ this run.
     or a title, or the surname alone when the talk never uses it as an
     ordinary lowercase word. 67 of the 473 GC surnames are ordinary words
     (Child, Strong, Golden), so a bare surname alone isn't enough for those.
+  - v9 (PILOT_V5: 325, 1386, 8006): the bare surname doesn't name the speaker
+    after another given name the talk itself puts before it ("john tanner"
+    in N. Eldon Tanner's talk), or when the surname is an ordinary lowercase
+    word in this talk or in ≥3 GC talks
+    (`docs/talk-metadata/measurements/surname_words.json`, built by
+    `surname-words`; "young" 3,469 talks). The file is required.
   - Added after the smoke test: talk 1158 returned "henry d. moyle" and
     "semi-annual conference 1961", which the first check list let through
     ([SMOKE_TEST.md](SMOKE_TEST.md)).
@@ -1609,15 +1656,32 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
   the §6 topics control; any other path is refused.
   1. `step.try("pick")` first checks that the script is new enough
      (`talk_metadata.py version` reports `api` ≥ the workflow's `SCRIPT_API`,
-     now 6: `claim`'s jobs carry the input's `generate`, and `hash --without-outputs`), then gets the pending talk IDs once, splits them into batches of
-     100, and saves the list. An empty `ids` list means no talks, never "all".
+     now 8) and that it has `surname_words.json` (v9; without it the speaker
+     check would quietly get stricter), then gets the pending talk IDs once,
+     splits them into batches of 100, and saves the list. An empty `ids` list
+     means no talks, never "all".
   2. For each batch: `invoke(\`batch-<n>-a<attempt>\`, talkBatch, { ids, attempt }, { key: \`<run id>/pv<N>/batch-<n>/a<attempt>/\` })`.
      `invoke` waits for the child to end, including while it is paused.
-  3. If a child reports `usage_blocked`: `sleep(\`usage-wait-<n>-a<attempt>\`, usage_wait)`,
-     then invoke the same batch again with `attempt` + 1. `usage_wait`
-     defaults to 30 minutes; the tests pass "1 minute". Talks already in
-     `final/` are skipped. After 48 usage waits in a row (a day) the run
-     stops. Any child that isn't `usage_blocked` resets the count.
+  3. **Usage waits (v9).** If a child reports `usage_blocked`, the step
+     `usage-reset-batch-<n>-a<attempt>` runs `talk_metadata.py usage-reset`
+     and journals the clock with its answer: the newest `rate_limit_info` in
+     T3's provider logs (every session runs on the one account), and the
+     latest `resetsAt` of any window it shows at or over its limit (or
+     `rejected`). Then `sleep(\`usage-wait-batch-<n>-a<attempt>\`)` until
+     that reset plus 2 minutes (at most 6 hours at a time, so a window reset
+     early by hand is noticed), or for `usage_wait` (30 minutes; the tests
+     pass "1 minute") when no reset is known (an overloaded API, an outage
+     read from `FAIL_STREAK`, no fresh log). Both are in journaled steps, so a
+     replay sleeps the same sleep. After the wait, **one talk goes first**: a
+     `probe-pick-…` step takes the batch's first pending talk and a child of
+     that one talk runs (`probe-batch-<n>-a<attempt>`); if it is blocked too,
+     wait again; otherwise the same batch runs with `attempt` + 1 and the full
+     pool (talks in `final/` are skipped by `claim`). So a block costs one
+     failed agent per wait, not ten. v8 slept 30 minutes and re-ran the pool
+     each time, and stopped after 48 waits in a row (a day): a seven-day
+     block would have ended the run. From v9 the run stops only when usage
+     has stayed blocked for **9 days** (`MAX_BLOCKED_MS`) with no child
+     getting through.
   4. If a child reports `quality_stop`: `ask(\`quality-<n>-a<attempt>\`)` in
      Needs you, with the choices continue or stop. Stop (or no answer) ends
      the run. Continue invokes the same batch again with `attempt` + 1. That
@@ -1628,8 +1692,19 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      in Needs you, continue or stop, like the quality stop. Continue invokes
      the same batch again; its `claim` validates the `raw/` answers the
      failed save left waiting before any agent starts.
-  6. At the end, return the counts. There's no retry pass: a talk in `failed/`
-     has already had its one retry (§3).
+  6. **The final pass (v9).** After the last batch, `sweep-pick` runs `next`
+     again and drops every child's claims on what's left (all children have
+     ended; `release --run <each child> --with-raw`). A talk can be left
+     pending by its batch's last attempt: its `claim-` step failed, or a
+     `claim-` step the engine ran again journaled `stopped` after writing a
+     claim file, which then blocked the talk for 30 minutes. What `next`
+     lists (pending, or failed once with its retry left; never parked or
+     exhausted) runs once more in batches of 100 (`sweep-<n>`), with the same
+     waits and questions. Then `left` journals what is still pending, and the
+     run returns `{ done, failed, results, swept, left }`. There's no second
+     pass: a talk in `failed/` has already had its one retry (§3), and a talk
+     still pending after the final pass failed for reasons that aren't its
+     own (an outage at its turn), which a later run can retry.
 - **Child, `talk-batch`:** payload `{ ids, attempt, work? }`. From v8
   (prompt_version 5) it runs a **rolling pool of `POOL` = 10 talks**: a new
   talk starts as soon as any talk ends, so no agent waits for a slower one.
@@ -1655,10 +1730,21 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
        failed), `release-<id>-a<attempt>`: the talk stays pending and its
        claim is dropped, so the next attempt of the batch (a new run) can
        start it at once instead of waiting 30 minutes for the claim to go
-       stale. An outright failure that isn't a usage limit also counts against
-       the talk (`agent_failures/<id>.json`). At 2 the talk is **parked**:
+       stale. An outright failure **about the talk itself** also counts
+       against it (`agent_failures/<id>.json`). At 2 the talk is **parked**:
        `next` and `claim` leave it out, and `report` lists it with its
-       reasons. To try it again, delete that file.
+       reasons. To try it again, delete that file. From v9 (review B4) only
+       these count: the 15-minute timeout ("it was not done after 15m"), "the
+       agent did not return a result", "the agent's result did not fit", and
+       the talk overflowing the context window. An outage ("API Error:
+       Connection error.", "Claude gave up after repeated API errors.", an
+       expired login, "could not be started") or a usage limit is released
+       without counting. A timeout whose wall time from the claim was over
+       20 minutes isn't counted either: the machine slept or the server was
+       down. The decision is made inside the journaled step, and `release
+       --attempt` records a failure once per (run, talk, attempt), so the
+       engine running `release-` again (the pilot re-ran 48 `raw-`, 8
+       `save-` and 1 `claim-` steps) can't park a talk on one real failure.
      - `after-<id>-a<attempt>`: the pool's decision (below) and the run log
        `runs/<run id>.json` (every talk's agent outcome, reason, start and end,
        the pool size and the hash check; `report` reads it). Log writes are
@@ -1680,7 +1766,11 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
        or Claude Code's own "…hit your limit…" line, and an overloaded API
        (529) is waited out the same way. A timeout reads "it was not done
        after 15m" and doesn't count, so a lone talk that times out (1267) is
-       not mistaken for usage running out.
+       not mistaken for usage running out. Every outright failure, outages
+       included, adds to the streak, so an outage is waited out like usage.
+       v9: the streak an attempt makes is worked out from the journaled one
+       before the `after-` step and returned by it; the step changes nothing
+       outside itself, so running it again can't count it twice.
      - **`save_failed`:** `validate` itself failed for this talk. Its answer
        waits in `raw/`; `release-raw-<id>-a<attempt>` drops this run's claim
        on it, so the next attempt's `claim` validates it before any agent
@@ -1703,8 +1793,9 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      journaled values; at worst one more talk starts.)
   3. When every pipeline has ended, the child returns `save_failed` first if
      any save failed, else `usage_blocked`, else `quality_stop`, else `done`,
-     with `{ done, failed, reasons, talks, hashes }`. The parent's handling
-     of each (usage wait, the two questions) is unchanged.
+     with `{ run_id, done, failed, reasons, talks, hashes }` (`run_id` from
+     v9, for the parent's final pass; each talk's log carries `counted` when
+     its outright failure was or wasn't counted against it).
   4. **The hash check, per batch** (§7 unknown 5): `hash-before` and
      `hash-after` around the whole batch, over the work folder **without the
      folders the workflow writes** (`raw/`, `final/`, `failed/`, `claims/`,
@@ -1727,19 +1818,20 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      agents, 10 at once end about every 6 s, so the child is replaying about
      half the time; at 15–20 the wakes would queue behind each other. At 10
      the estimate is ~9–10 talks a minute, so a five-hour window fills in
-     ~2–2.5 h and the parent's `usage_blocked` wait (30 minutes, up to 48 in
-     a row) takes over until it resets. The weekly window is still the real
+     ~2–2.5 h and the parent's usage wait (until the window's reset, v9)
+     takes over. The weekly window is still the real
      limit on the full run. The 200-talk pilot measures the wake delay and
      `report`'s `in_flight` under the pool.
 - **Both workflows go in the same file,** so `invoke` gets the child
-  definition directly. Raise both versions together. They're at version 8
-  (the test pair at 7) from prompt_version 5 (7 and 6 from prompt_version 4).
+  definition directly. Raise both versions together. They're at version 9
+  (the test pair at 8) from the v9 hardening, still prompt_version 5 (8 and
+  7 for the pilot, 7 and 6 from prompt_version 4).
 - **Paths:** `SCRIPT` is
   `/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py`, a stable
   worktree with `talk-metadata/build` checked out, and `PYTHON` is the main
   checkout's venv (`lds-sci-mcp-xl04c7JH`). That venv has everything the
   script imports. The commands the workflow runs (`version`, `next`, `claim`,
-  `release`, `validate`, `hash`) open no database; `SCI_DB_DIR` is passed
+  `release`, `validate`, `hash`, `usage-reset`) open no database; `SCI_DB_DIR` is passed
   anyway. Pull that worktree to update the script. Don't commit in it. The
   measured labels and the sample are in `/srv/projects/talk-metadata-measured/`,
   which the workflow never reads.
@@ -1755,6 +1847,15 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
     the retry's agent fails outright
   - `answers`: `{id: answer}` to submit instead of `fake/<id>.json` (v4's
     save-failure test used 5266's v0 answer against v0's validate)
+  - v8: `delays` (a durable sleep before it answers)
+  - v9: `save_twice_ids` (the save step runs `validate` twice, as the engine
+    does when it runs an interrupted step again); `outage_ids` /
+    `outage_below_batch_attempt` and `retry_fail_reason: "outage"` (API
+    connection error); `release_twice_ids` (the release step runs twice);
+    `claim_fail_ids` (the first claim step writes its claim, then fails,
+    once); `timeout_wall_max_s` (the timeout wall-time guard). The test
+    parent's `provider_logs` points `usage-reset` at a folder with a fake
+    `rate_limit_info`.
 
   `talk-meta-test` refuses the real work folder and the control folder.
 
@@ -1820,6 +1921,40 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
     ended `save_failed`; the parent asked `save-0-a1`. On "continue",
     attempt 2's claim validated the waiting answer (final, no agent) and
     ran the other two: done 8, failed 0.
+  **v9 runs (2026-12-02, workflow v9 / test pair v8, fake agent, no
+  usage),** under candidate names as for v8 (`tmcand-meta-test`, removed
+  after), 12 talks each (the 12 of pv5 `testwork --ids 119 189 288 620 687
+  722 1208 1575 1815 2009 2391 2675`), pool 4, `usage_wait` "1 minute":
+  - `v9fix-A-1796201895`: 900189 bad on try 1 with its save run twice, 900288
+    timing out every time with its release run twice, 900620 an outage every
+    time, 900687's first claim step failing after writing its claim. Batch:
+    done 9; 900189's retry kept (final at attempt 2, attempt 1 in
+    `earlier_attempts`); 900288 counted once though its release ran twice
+    (`agent_failures` one entry for that run and attempt); 900620 not counted;
+    900687 left pending under the child's claim. Final pass (`swept` 3): the
+    claims dropped, 900687 final, 900288's second real failure (another run)
+    parked it, 900620 failed again, uncounted. Result: done 10, failed 0,
+    `left` [900620]; no claim or `raw/` left.
+  - `v9fix-B-1796201895`: usage limit on batch attempts 1–2, the provider-log
+    folder holding a fake `rejected` five-hour window resetting 60 s after the
+    start. Attempt 1 `usage_blocked` → `usage-reset` read the reset → slept
+    176 s (reset + 2 min) → probe of one talk (attempt 2) blocked → the reset
+    now past, so the fixed 1-minute wait → probe (attempt 3) done → the batch
+    at attempt 3 with the full pool: done 12, failed 0, nothing counted.
+  - `v9fix-C-1796202185`: 4 talks with an outage on attempt 1, 900722 timing
+    out every time with the wall-time guard at 0 (every timeout read as the
+    machine asleep). Attempt 1: the outages made a streak of 3 →
+    `usage_blocked`; no reset known → 1-minute wait → probe → batch: done 11;
+    900722 never counted (no `agent_failures/` at all), `left` [900722].
+  - `v9fix-B2-1796202303`: B again on the final code (the 6-hour cap on one
+    sleep), adding 900189 bad on try 1 with its save run twice, release run
+    twice for 900119 and 900288, and 900620's first claim failing after
+    writing its claim. Same waits (176 s, then 1 minute), the batch at
+    attempt 3 done 10 with 900189's retry final; 900620, held by attempt
+    1's claim, was skipped there and picked up by the final pass, which
+    itself met the fake's usage limit on its attempts 1–2 and waited it
+    out the same way (probe, then the pool). Done 12, failed 0, `left` [],
+    nothing counted, no claim or `raw/` left.
 - **Where to watch:** in Open workflows, the parent shows overall progress
   and each child holds its batch's agent threads. Don't poll
   `t3 workflow show --json` in a tight loop; on a big run it's heavy. Use
@@ -2048,7 +2183,50 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      `t3 workflow start talk-meta --input '{"ids":[119,189,288,620,687,722,1208,1267,1575,1815,2009,2391,2675,2777,3162,4704,4725,4791,4802,4806,5001,5322,5395,5552,5628,5924,6059,6068,6152,6160,7754,7837,7852,8100,8128,8130,8132,8159,8393,8536,525,1231,2301,2838,3130,3650,3725,5266,8037,8293,18,23,26,76,141,154,157,166,206,316,325,350,491,492,617,646,647,694,695,774,987,1053,1136,1160,1168,1361,1386,1430,1775,1822,2310,2394,2458,2540,2688,2768,2772,2834,2845,3000,3056,3060,3084,3276,3354,3453,3468,3598,3663,3667,3670,3734,3877,3884,3886,3978,4131,4204,4344,4717,4850,4956,4961,5084,5093,5163,5172,5233,5246,5394,5407,5451,5482,5535,5609,5633,5638,5687,5780,5784,5831,5837,5838,5990,5993,6000,6009,6140,6207,6305,7800,7841,7855,7862,7893,7951,8006,8033,8059,8097,8136,8154,8209,8248,8281,8323,8386,8421,8528,8579,8582,8599,8611,8613,8625,8654,8682,8745,8795,8846,22,187,747,874,982,1232,1233,1234,1350,2003,2081,2154,2232,2303,2377,3309,3500,3804,4578,4775,7434,7626,7695,8072,8329,8392,8452,8494,8583,8836]}' --key pilot-pv5-1`.
      Then `report --ids <the 200>` (with `stories`, `tools`, `in_flight`),
      `score-labels --ids <the 200>`, and the §6 v5 measures.
-11. **Full run.**
+11. **v9 before the full run** (2026-12-02, branch `talk-metadata/v9-fixes`):
+   workflow `talk-meta`/`talk-batch` 9 (the test pair 8), script api 8,
+   `prompt_version` 5 and `schema_version` 3 unchanged. From the 200-talk
+   pilot (PILOT_V5) and a read-only review of it:
+   - **Save re-run keeps its retry** (1386): an `already` verdict written by
+     this run's own attempt is that attempt's. Proof: fake `save_twice_ids`,
+     runs `pv9-savetwice-2` and `v9fix-A`.
+   - **Speaker check** (§4.7): namesakes the talk names, and surnames that
+     ≥3 GC talks use in lowercase (`surname_words.json`), don't name the
+     speaker. Unit tests on 325, 1386, 8006.
+   - **B3, usage waits:** until the blocked window's `resetsAt` (+2 min, at
+     most 6 h per sleep), from `usage-reset` in a journaled step; 30 minutes
+     when unknown; a one-talk probe after each wait; a 9-day cap. Proof:
+     `test_usage_reset_…`, runs `v9fix-B` and `v9fix-C`.
+   - **B4, only talk-specific failures count** (timeout under 20 min wall,
+     no result, didn't fit, context overflow). Proof:
+     `test_workflow_v9_counts_only_talk_specific_failures` (T3's own
+     strings), runs `v9fix-A` (outage uncounted, timeout counted) and
+     `v9fix-C` (outage streak waited out, "slept" timeout uncounted).
+   - **S1, idempotent counting:** `release --attempt` records a failure once
+     per (run, talk, attempt); `after-` takes its streak from before the
+     step. Proof: `test_release_counts_one_failure_once_per_run_and_attempt`,
+     fake `release_twice_ids` in `v9fix-A`.
+   - **S2, `revalidate <ids>`:** 1386's stored first answer passes under
+     v9 and becomes final as attempt 1 with its provenance. Proof:
+     `test_revalidate_passes_1386s_stored_first_answer_and_keeps_its_provenance`
+     (on a copy; the real folder is untouched).
+   - **S3, invisible format characters:** the exact-copy and overlap checks
+     drop Unicode Cf on both sides; `cf-scan` counts them (22 U+FEFF in 4 of
+     the 203 prepared inputs: 8386, 8392, 8393, 8452). Proof:
+     `test_invisible_format_characters_dont_break_exact_copy_checks` (8452
+     P2), `test_cf_scan_…`.
+   - **S4, the final pass** over what the batches left pending. Proof:
+     fake `claim_fail_ids`, `v9fix-A` (`swept` 3, 900687 final).
+   - **S5, `surname_words.json` required:** `version` reports it, `pick`
+     refuses to start without it, `validate` fails as a command (the answer
+     waits in `raw/`). Proof: `test_a_missing_surname_words_file_is_loud`.
+   - Deploy, on William's go: merge into `talk-metadata/build`; pull the
+     stable worktree; copy `talk-meta.ts` into `~/.t3/workflows/` and
+     confirm `talk-meta@9` registered (and `version` reports api 8,
+     `surname_words` non-null); the full `prepare`, checking the 199 pv5
+     finals still read `final` (input hashes unchanged); `revalidate 1386`;
+     `cf-scan` over all inputs.
+12. **Full run.**
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.
