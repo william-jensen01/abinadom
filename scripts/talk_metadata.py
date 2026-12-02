@@ -1615,24 +1615,30 @@ def reason_key(reason: str) -> str:
 DEFAULT_PROVIDER_LOGS = Path.home() / ".t3" / "userdata" / "logs" / "provider"
 
 
-def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any]]:
+def thread_usage(thread_id: Optional[str], logs: Path, sessions: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     """Time and usage of one agent session, from T3's provider log for its thread
-    (events.<thread id, ':' as '-'>.log). None when there's no log."""
+    (events.<thread id, ':' as '-'>.log), or (v10) the minimal agent's own log in the
+    work folder's sessions/ (events.<session>.log, the same line format; its requests
+    are counted from the assistant messages, as it has no stream events). None when
+    there's no log."""
     if not thread_id:
         return None
-    path = logs / f"events.{thread_id.replace(':', '-')}.log"
-    if not path.is_file():
+    name = f"events.{thread_id.replace(':', '-')}.log"
+    path = next((d / name for d in (logs, sessions) if d is not None and (d / name).is_file()), None)
+    if path is None:
         return None
     out: Dict[str, Any] = {"requests": 0, "largest_request_tokens": 0, "duration_ms": None,
                            "output_tokens": None, "cost_usd": None, "five_hour_utilization": [],
-                           "tools": [], "mentions_measured": False}
+                           "tools": [], "mentions_measured": False, "cache_creation_input_tokens": None,
+                           "cache_read_input_tokens": None, "input_tokens": None, "thinking_tokens": None}
+    by_message: Dict[str, int] = {}  # assistant message id -> request size (logs without stream events)
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if str(DEFAULT_MEASURED) in line:
                 out["mentions_measured"] = True
             i = line.find("{")
             if i < 0 or ('"message_start"' not in line and '"result"' not in line and "rate_limit_info" not in line
-                         and '"tool_use"' not in line):
+                         and '"tool_use"' not in line and '"usage"' not in line):
                 continue
             try:
                 payload = (json.loads(line[i:]).get("event") or {}).get("payload") or {}
@@ -1640,6 +1646,11 @@ def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any
                 continue
             ev = payload.get("event") or {}
             if payload.get("type") == "assistant":
+                msg = payload.get("message") or {}
+                u = msg.get("usage") or {}
+                if u and not payload.get("parent_tool_use_id"):
+                    by_message[msg.get("id") or str(len(by_message))] = sum(
+                        int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
                 # Every tool the session called (§7 unknown 5): name, and the path for a Read.
                 for c in (payload.get("message") or {}).get("content") or []:
                     if isinstance(c, dict) and c.get("type") == "tool_use":
@@ -1650,13 +1661,20 @@ def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any
                 out["requests"] += 1
                 out["largest_request_tokens"] = max(out["largest_request_tokens"], size)
             if payload.get("type") == "result":
+                ru = payload.get("usage") or {}
                 out["duration_ms"] = payload.get("duration_ms")
-                out["output_tokens"] = (payload.get("usage") or {}).get("output_tokens")
+                out["output_tokens"] = ru.get("output_tokens")
                 out["cost_usd"] = payload.get("total_cost_usd")
+                for k in ("cache_creation_input_tokens", "cache_read_input_tokens", "input_tokens"):
+                    out[k] = ru.get(k)
+                out["thinking_tokens"] = (ru.get("output_tokens_details") or {}).get("thinking_tokens")
             rl = payload.get("rate_limit_info") or {}
             five = ((rl.get("unifiedWindows") or {}).get("five_hour") or {}).get("utilization")
             if five is not None:
                 out["five_hour_utilization"].append(five)
+    if out["requests"] == 0 and by_message:
+        out["requests"] = len(by_message)
+        out["largest_request_tokens"] = max(by_message.values())
     return out
 
 
@@ -1701,8 +1719,12 @@ def _merged_info(infos: List[Dict[str, Any]]) -> Dict[str, Any]:
     return max(blocked, key=_blocked_until) if blocked else infos[0]
 
 
-def cmd_usage_reset(logs: Optional[Path] = None, now: Optional[float] = None) -> Dict[str, Any]:
+def cmd_usage_reset(logs: Optional[Path] = None, now: Optional[float] = None,
+                    sessions: Optional[Path] = None) -> Dict[str, Any]:
     """When the subscription's usage block ends (§7 usage waits, v9 review B3).
+    v10: `sessions` (the work folder's sessions/, where the `agent` command logs
+    each `claude -p` stream in the same line format) is read too: the minimal
+    agent's calls never reach T3's provider logs.
     Reads the newest `rate_limit_info` in T3's provider logs, found at any depth of a
     logged event (a rate_limit_event's payload, or an assistant message's
     `api_error_params`; every session runs on
@@ -1714,8 +1736,9 @@ def cmd_usage_reset(logs: Optional[Path] = None, now: Optional[float] = None) ->
     logs = logs or DEFAULT_PROVIDER_LOGS
     now = time.time() if now is None else now
     newest: Optional[tuple] = None  # (stamp, info, file)
-    if logs.is_dir():
-        for path in logs.glob("events.*.log"):
+    paths = [p for d in (logs, sessions) if d is not None and d.is_dir() for p in d.glob("events.*.log")]
+    if paths:
+        for path in paths:
             try:
                 if path.stat().st_mtime < now - USAGE_LOG_LOOKBACK_SECONDS:
                     continue
@@ -1749,6 +1772,321 @@ def cmd_usage_reset(logs: Optional[Path] = None, now: Optional[float] = None) ->
     until = _blocked_until(info)
     if until is not None and until > now:
         out["reset_at"] = until
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The minimal agent step (workflow v10): one `claude -p` call per talk
+# ---------------------------------------------------------------------------
+# v9 ran each talk as a T3 agent session: the full Claude Code harness (~25k tokens of system prompt and tools),
+# a Read of the input, a ToolSearch for the submit tool and the submit, about 4 requests and ~270k tokens per talk.
+# From v10 the workflow's agent step runs `talk_metadata.py agent`, which makes one `claude -p` call on the Pro
+# login: prompt_vN.md as the whole system prompt (it replaces Claude Code's), the talk's input file in the user
+# message, no tools but the structured-output one, no MCP, no settings, no slash commands, and the talk's §5 schema
+# as `--json-schema` (the same per-talk shape the workflow's `returns` checks). Never `--bare` (API keys only) and
+# never ANTHROPIC_API_KEY: the call runs in a clean environment that has neither.
+
+CLAUDE_BIN = Path.home() / ".local" / "bin" / "claude"
+AGENT_TIMEOUT_SECONDS = 15 * 60  # the v9 agent timeout (§7)
+SESSIONS = "sessions"  # <work>/sessions/events.<session>.log: each call's stream-json, one `[stamp] MINIMAL: …` line per message
+# The environment the call gets, and nothing else from the caller's (a T3 server, or a Claude session, sets
+# CLAUDE_CODE_* and T3CODE_* variables that change what claude does: a session-title request, the entrypoint).
+CLAUDE_ENV_KEEP = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME")
+CLAUDE_ENV_SET = {
+    "PATH": "/usr/local/bin:/usr/bin:/bin",
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",  # no CLAUDE.md from the cwd or its parents
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",  # no memory index
+    "DISABLE_AUTOUPDATER": "1",  # the binary doesn't change under a running batch
+}
+
+
+def _js_nullable(t: Dict[str, Any]) -> Dict[str, Any]:
+    return {"anyOf": [t, {"type": "null"}]}
+
+
+def talk_json_schema(generate: Iterable[str]) -> Dict[str, Any]:
+    """The §5 result for one talk as a closed JSON Schema: the shape of the workflow's
+    `talkResult(generate)` (v4), field for field. The preview and kicker groups are
+    required for every talk; `topics` and `title` only when `generate` lists them;
+    `content_type_reason` is optional; no other key is allowed, here or in a
+    question or a story."""
+    gen = set(generate)
+    s = {"type": "string"}
+    num = {"type": "number"}
+    props: Dict[str, Any] = {
+        "talk_id": num,
+        "official_preview_kind": {"type": "string", "enum": PREVIEW_KINDS},
+        "official_kicker_kind": {"type": "string", "enum": KICKER_KINDS},
+        "content_type": {"type": "string", "enum": CONTENT_TYPES},
+        "content_type_reason": _js_nullable(s),
+        "read_for_speaker": {"type": "boolean"},
+        "text_problems": {"type": "array", "items": {"type": "string", "enum": TEXT_PROBLEMS}},
+        "kicker": _js_nullable(s),
+        "kicker_source": _js_nullable(s),
+        "kicker_paragraphs": {"type": "array", "items": num},
+    }
+    if "topics" in gen:
+        props["topics"] = {"type": "array", "items": s}
+    if "title" in gen:
+        props["title"] = _js_nullable(s)
+    props.update({
+        "preview": _js_nullable(s),
+        "preview_paragraphs": {"type": "array", "items": num},
+        "likely_questions": {"type": "array", "items": {
+            "type": "object", "properties": {"q": s, "evidence": num}, "required": ["q", "evidence"],
+            "additionalProperties": False}},
+        "stories": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"label": s, "kind": {"type": "string", "enum": STORY_KINDS}, "paragraph": num, "quote": s},
+            "required": ["label", "kind", "paragraph", "quote"], "additionalProperties": False}},
+        "search_terms": {"type": "array", "items": s},
+        "skipped": {"type": "object", "additionalProperties": s},
+    })
+    return {"type": "object", "properties": props,
+            "required": [k for k in props if k != "content_type_reason"], "additionalProperties": False}
+
+
+def agent_message(input_text: str, tid: int, errors: Iterable[str] = (), previous: Any = None) -> str:
+    """The user message: the talk's input file in full (the prompt's "the end of this
+    brief names it"), then, on a retry, the errors and the previous answer exactly as
+    v9's brief gave them (§3 Retries)."""
+    errors = list(errors)
+    lines = [
+        f"Your talk: talk_id {tid}. Its input file, inputs/{tid}.json, is below in full; it is your only source. "
+        "There is no file to read and no tool but StructuredOutput: submit the result with it.",
+        "",
+        "```json",
+        input_text.rstrip("\n"),
+        "```",
+    ]
+    if errors:
+        lines += ["", "This is a retry. Your previous answer for this talk failed these checks:"]
+        lines += [f"- {e}" for e in errors]
+        if previous is not None:
+            lines += ["", "Your previous answer:", "```json",
+                      previous if isinstance(previous, str) else json.dumps(previous, indent=1, ensure_ascii=False),
+                      "```", "", "Keep every field that passed; change only what these errors name. "
+                      "Submit the whole answer again."]
+        else:
+            lines += ["", "Fix every one."]
+    return "\n".join(lines)
+
+
+def claude_env(environ: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    environ = os.environ if environ is None else environ
+    env = {k: environ[k] for k in CLAUDE_ENV_KEEP if k in environ}
+    env.update(CLAUDE_ENV_SET)
+    return env
+
+
+def claude_args(claude: Path, prompt_file: Path, schema: Dict[str, Any]) -> List[str]:
+    """The call (every flag checked against `claude --help`, 2.1.332; `--system-prompt-file`
+    is accepted though the help lists only `--system-prompt`). The message goes on stdin."""
+    return [str(claude), "-p",
+            "--model", MODEL, "--effort", EFFORT,
+            "--system-prompt-file", str(prompt_file),
+            "--tools", "",
+            "--strict-mcp-config",
+            "--setting-sources", "",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--output-format", "stream-json", "--verbose",
+            "--json-schema", json.dumps(schema, separators=(",", ":"))]
+
+
+def _text_of(msg: Dict[str, Any]) -> str:
+    content = (msg.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
+
+
+def _clip(s: str, n: int = 300) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def classify_call(msgs: List[Dict[str, Any]], returncode: Optional[int], stderr: str, timed_out: bool,
+                  timeout: int) -> Dict[str, Any]:
+    """One call's outcome from its stream-json messages. `done` with the structured
+    output, or `failed` with a reason worded like T3's agent reasons, so the
+    workflow's v9 classification reads it unchanged (USAGE_RE, TALK_FAILURE_RE):
+
+    - usage: a `rate_limit_event` or an `api_error_params.rate_limit_info` showing
+      a window `rejected`, `api_error` usage_limit_reached, or `error` rate_limit
+      (the CLI's own usage-limit message; a 429 throttle reads the same and is
+      waited out the same way): "…cut short: Claude usage limit reached …"
+    - overloaded / server errors: "…cut short: API Error: … (overloaded)"
+    - the timeout: "…stopped: it was not done after 15m" (counted against the talk)
+    - no valid structured output after the CLI's retries
+      (error_max_structured_output_retries): "the agent's result did not fit: …"
+    - context overflow: "…cut short: … context window …"
+    - a success with no structured output: "the agent did not return a result: …"
+    - claude never started (no init): "the agent could not be started: …"
+    - anything else (connection errors, login): "…cut short: <text>" (an outage)."""
+    result = next((m for m in reversed(msgs) if m.get("type") == "result"), None)
+    init = next((m for m in msgs if m.get("type") == "system" and m.get("subtype") == "init"), None)
+    errs = [m for m in msgs if m.get("type") == "assistant"
+            and (m.get("error") or m.get("api_error") or m.get("is_api_error_message"))]
+    rejected = [i for m in msgs for i in _rate_limit_infos(m)
+                if i.get("status") == "rejected" or _blocked_until(i) is not None]
+    err_text = _clip(" ".join(_text_of(m) for m in errs)) or ""
+    res_text = _clip((result or {}).get("result") or "") if (result or {}).get("is_error") else ""
+    text = err_text or res_text or _clip(stderr[-600:]) or (f"claude exited with code {returncode}" if returncode else "")
+    info = max(rejected, key=lambda i: _blocked_until(i) or 0) if rejected else None
+    if (result and result.get("subtype") == "success" and not result.get("is_error")
+            and isinstance(result.get("structured_output"), dict)):
+        return {"outcome": "done", "value": result["structured_output"]}
+    if info or any(m.get("api_error") == "usage_limit_reached" or m.get("error") == "rate_limit" for m in errs):
+        reset = _blocked_until(info) if info else None
+        return {"outcome": "failed", "kind": "usage", "rate_limit_info": info,
+                "reason": f"the agent's turn was cut short: Claude usage limit reached: {text or 'rate limit'}"
+                          + (f" (resets at {reset})" if reset else "")}
+    if timed_out:
+        span = f"{timeout // 60}m" if timeout % 60 == 0 else f"{timeout}s"
+        return {"outcome": "failed", "kind": "timeout", "reason": f"the agent's turn was stopped: it was not done after {span}"}
+    if result and result.get("subtype") == "error_max_structured_output_retries":
+        why = _clip("; ".join(map(str, result.get("errors") or [])) or res_text or "no valid structured output")
+        return {"outcome": "failed", "kind": "talk", "reason": f"the agent's result did not fit: {why}"}
+    kinds = {m.get("error") for m in errs} | {m.get("api_error") for m in errs}
+    low = text.lower()
+    if "message_over_context_limit" in kinds or "context window" in low or "prompt is too long" in low:
+        return {"outcome": "failed", "kind": "talk", "reason": f"the agent's turn was cut short: {text} (context window)"}
+    if kinds & {"overloaded", "server_error"} or "overloaded" in low or "529" in low:
+        return {"outcome": "failed", "kind": "outage", "reason": f"the agent's turn was cut short: API Error: {text} (overloaded)"}
+    if result and result.get("subtype") == "success" and not result.get("is_error"):
+        return {"outcome": "failed", "kind": "talk",
+                "reason": "the agent did not return a result: its turn ended with no StructuredOutput call"}
+    if init is None:
+        return {"outcome": "failed", "kind": "outage",
+                "reason": f"the agent could not be started: {text or 'claude printed nothing'}"}
+    return {"outcome": "failed", "kind": "outage", "reason": f"the agent's turn was cut short: {text or 'no result'}"}
+
+
+def _log_line(f, payload: Dict[str, Any]) -> None:
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    f.write(f"[{stamp}] MINIMAL: {json.dumps({'event': {'payload': payload}}, ensure_ascii=False)}\n")
+    f.flush()
+
+
+def session_usage(msgs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Tokens of one call, from its stream: each request's size (by message id) and the
+    result's totals. List price is the CLI's own `total_cost_usd` (Haiku 5.5: input
+    $0.10/M, 1-hour cache write $0.20/M, cache read $0.01/M, output $0.50/M)."""
+    sizes: Dict[str, int] = {}
+    for m in msgs:
+        if m.get("type") == "assistant":
+            msg = m.get("message") or {}
+            u = msg.get("usage") or {}
+            sizes[msg.get("id") or str(len(sizes))] = sum(
+                int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    result = next((m for m in reversed(msgs) if m.get("type") == "result"), None) or {}
+    u = result.get("usage") or {}
+    return {"requests": len(sizes), "largest_request_tokens": max(sizes.values(), default=0),
+            "input_tokens": u.get("input_tokens"), "cache_creation_input_tokens": u.get("cache_creation_input_tokens"),
+            "cache_read_input_tokens": u.get("cache_read_input_tokens"), "output_tokens": u.get("output_tokens"),
+            "thinking_tokens": (u.get("output_tokens_details") or {}).get("thinking_tokens"),
+            "cost_usd": result.get("total_cost_usd"), "duration_ms": result.get("duration_ms"),
+            "num_turns": result.get("num_turns")}
+
+
+def cmd_agent(work: Work, run: str, attempt: int, tid: int, errors: Iterable[str] = (), previous: Any = None,
+              claude: Optional[Path] = None, timeout: int = AGENT_TIMEOUT_SECONDS) -> Dict[str, Any]:
+    """One talk, one `claude -p` call (workflow v10's agent step). Prints
+    {outcome: done, value, session, model_actual, usage} or {outcome: failed,
+    reason, kind, session, rate_limit_info, usage}; it fails as a command only on a
+    missing input or a prompt that doesn't match the manifest. The stream goes to
+    sessions/events.<session>.log as it arrives (usage-reset reads the rate-limit
+    events there, report the tokens), and the call is stopped at `timeout`."""
+    import signal
+    import subprocess
+    import threading
+
+    manifest = read_json(work.manifest)
+    prompt_file = work.root / manifest["prompt_file"]
+    sha = sha256_bytes(prompt_file.read_bytes())
+    if sha != manifest.get("prompt_sha256"):
+        raise SystemExit(f"prompt hash {sha} != manifest {manifest.get('prompt_sha256')}")
+    input_text = work.input(tid).read_text(encoding="utf-8")
+    generate = json.loads(input_text).get("generate") or []
+    message = agent_message(input_text, tid, errors, previous)
+    sessions = work.root / SESSIONS
+    sessions.mkdir(parents=True, exist_ok=True)
+    session = f"minimal-{run}-{tid}-a{attempt}-{int(time.time() * 1000)}"
+    args = claude_args(claude or CLAUDE_BIN, prompt_file, talk_json_schema(generate))
+    msgs: List[Dict[str, Any]] = []
+    err_chunks: List[str] = []
+    started = time.time()
+    with open(sessions / f"events.{session}.log", "a", encoding="utf-8") as log:
+        _log_line(log, {"type": "minimal.start", "talk_id": tid, "run": run, "attempt": attempt,
+                        "args": args[:-1] + ["<schema>"], "message_sha256": sha256_bytes(message.encode("utf-8")),
+                        "message_chars": len(message), "prompt_sha256": sha})
+        proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                cwd=str(sessions), env=claude_env(), start_new_session=True)
+
+        def kill() -> None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    return
+                try:
+                    proc.wait(5)
+                    return
+                except subprocess.TimeoutExpired:
+                    continue
+
+        def on_term(signum, frame):  # the workflow's execFile timeout: never leave claude running
+            kill()
+            raise SystemExit(f"stopped by signal {signum}")
+
+        old = signal.signal(signal.SIGTERM, on_term)
+
+        def read_out() -> None:
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    m = json.loads(line)
+                except json.JSONDecodeError:
+                    m = {"type": "minimal.unparsed", "line": line[:2000]}
+                msgs.append(m)
+                _log_line(log, m)
+
+        def read_err() -> None:
+            for raw in proc.stderr:
+                err_chunks.append(raw.decode("utf-8", "replace"))
+                del err_chunks[:-50]
+
+        readers = [threading.Thread(target=read_out, daemon=True), threading.Thread(target=read_err, daemon=True)]
+        for t in readers:
+            t.start()
+        timed_out = False
+        try:
+            try:
+                proc.stdin.write(message.encode("utf-8"))
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            try:
+                proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                kill()
+        finally:
+            if proc.poll() is None:
+                kill()
+            signal.signal(signal.SIGTERM, old)
+        for t in readers:
+            t.join(10)
+        out = classify_call(msgs, proc.returncode, "".join(err_chunks), timed_out, timeout)
+        init = next((m for m in msgs if m.get("type") == "system" and m.get("subtype") == "init"), {})
+        models = [((m.get("message") or {}).get("model")) for m in msgs if m.get("type") == "assistant"]
+        out.update(session=session, model_actual=next((x for x in reversed(models) if x), None) or init.get("model"),
+                   api_key_source=init.get("apiKeySource"), usage=session_usage(msgs),
+                   wall_s=round(time.time() - started, 1), returncode=proc.returncode)
+        _log_line(log, {"type": "minimal.end", **{k: v for k, v in out.items() if k != "value"}})
     return out
 
 
@@ -1873,14 +2211,14 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
     sessions = []
     for tid, atts in attempts_all.items():
         for a in atts:
-            u = thread_usage(a["thread_id"], logs)
+            u = thread_usage(a["thread_id"], logs, work.root / SESSIONS)
             if u:
                 sessions.append({"talk_id": tid, "attempt": a["attempt"], **u})
     util = [x for s in sessions for x in s["five_hour_utilization"]]
     biggest = max(sessions, key=lambda s: s["largest_request_tokens"], default=None)
     # §7 unknown 5, per session: only Read (of its own input), ToolSearch and the submit tool; never the
     # measured folder. With overlapping agents (workflow v8) this is the per-talk check; the hash is per batch.
-    allowed = {"Read", "ToolSearch"}
+    allowed = {"Read", "ToolSearch", "StructuredOutput"}  # StructuredOutput: the minimal agent's only tool (v10)
     patterns: Dict[str, int] = {}
     unexpected = []
     for s in sessions:
@@ -1925,6 +2263,10 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
             "largest_request_talk": biggest["talk_id"] if biggest else None,
             "output_tokens": _quantiles([s["output_tokens"] for s in sessions if s["output_tokens"] is not None]),
             "cost_usd_api_equivalent": round(sum(s["cost_usd"] or 0 for s in sessions), 4),
+            # v10: token totals per session (the result's usage), for the cost per talk
+            "tokens_per_session": {k: _quantiles([s[k] for s in sessions if s.get(k) is not None])
+                                   for k in ("cache_creation_input_tokens", "cache_read_input_tokens",
+                                             "input_tokens", "output_tokens", "thinking_tokens")},
             "five_hour_utilization_seen": [min(util), max(util)] if util else None,
         },
     }
@@ -1932,7 +2274,7 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
 
 # The top-level folders the workflow and this script write during a run (§7). An agent changes none of them
 # without it showing in its provider log's tool calls (`report`'s `tools`), which are the check there.
-WORKFLOW_OUTPUT_DIRS = ("raw", "final", "failed", "claims", "runs", "agent_failures")
+WORKFLOW_OUTPUT_DIRS = ("raw", "final", "failed", "claims", "runs", "agent_failures", "sessions")
 
 
 def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool = False) -> Dict[str, Any]:
@@ -1969,7 +2311,9 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 # 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
 # 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it).
 # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7).
-SCRIPT_API = 8  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
+# 9: `agent` (workflow v10's minimal agent step: one `claude -p` call per talk); usage-reset and report read
+#    the work folder's sessions/ logs; hash --without-outputs leaves out sessions/
+SCRIPT_API = 9  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
 # 8: `usage-reset`; release takes several --run and --attempt (a failure counted once per run and attempt);
 #    `version` reports surname_words (workflow v9, the v9 review)
 
@@ -2460,6 +2804,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser("version")
     p = sub.add_parser("usage-reset")
     p.add_argument("--provider-logs", type=Path)
+    p = sub.add_parser("agent")
+    p.add_argument("--run", required=True)
+    p.add_argument("--attempt", type=int, required=True)
+    p.add_argument("--job", help="JSON {errors, previous}: a retry's stored errors and previous answer (claim's job)")
+    p.add_argument("--claude", type=Path, help=f"the claude executable (default {CLAUDE_BIN}); a fake in the tests")
+    p.add_argument("--timeout", type=int, default=AGENT_TIMEOUT_SECONDS, help="seconds before the call is stopped")
+    p.add_argument("id", type=int)
     p = sub.add_parser("revalidate")
     p.add_argument("ids", type=int, nargs="+")
     p = sub.add_parser("cf-scan")
@@ -2495,7 +2846,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "version":
         out = cmd_version()
     elif a.cmd == "usage-reset":
-        out = cmd_usage_reset(a.provider_logs)
+        out = cmd_usage_reset(a.provider_logs, sessions=work.root / SESSIONS)
+    elif a.cmd == "agent":
+        job = json.loads(a.job) if a.job else {}
+        out = cmd_agent(work, a.run, a.attempt, a.id, job.get("errors") or [], job.get("previous"),
+                        claude=a.claude, timeout=a.timeout)
     elif a.cmd == "revalidate":
         out = cmd_revalidate(work, a.ids)
     elif a.cmd == "cf-scan":

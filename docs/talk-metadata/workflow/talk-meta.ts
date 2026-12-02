@@ -9,6 +9,12 @@
 //   batches left pending. A probe (one talk after a usage wait) is never counted against its talk, and only a probe
 //   that produced an answer lets the pool go; any outright failure is still blocked (v9 review fix 1).
 //   GENERATION_SPEC.md §7 and §8 step 11.
+//   v10 (the minimal agent step; prompt_version stays 5): each talk is one `claude -p` call on the Pro login, run by
+//   `talk_metadata.py agent` inside the journaled step `talk-<id>-a<attempt>` (no T3 agent session): prompt_v5.md is
+//   the whole system prompt, the talk's input file is the user message, the only tool is claude's StructuredOutput
+//   with the talk's §5 schema. The script words its failures like T3's agent reasons, so the v9 classification
+//   (usage, talk-specific, outage), the streak, the probe and the waits are unchanged; usage-reset reads the calls'
+//   rate-limit events from the work folder's sessions/ logs. GENERATION_SPEC.md §7 "Each agent call" and §8 step 12.
 //   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv5
 //   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv5-1
 //   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
@@ -29,14 +35,16 @@ const { workflow, step, agent, invoke, sleep, ask, title } = T3;
 
 const WORK = "/srv/projects/talk-metadata-work";
 const CONTROL_WORK = "/srv/projects/talk-metadata-control"; // §6 topics control: inputs with the official topics hidden
-const WORKS = [WORK, CONTROL_WORK]; // the folders talk-meta / talk-batch accept as `work`
+// v10 pilot: the minimal agent's 50-talk pilot, in a folder of its own so the real final/ is never touched.
+const MINIMAL_PILOT_WORK = "/srv/projects/talk-metadata-minimal-pilot";
+const WORKS = [WORK, CONTROL_WORK, MINIMAL_PILOT_WORK]; // the folders talk-meta / talk-batch accept as `work`
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
-const SCRIPT_API = 8; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
+const SCRIPT_API = 9; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
 // validate's `already` verdicts carry the stored record's `run_id`, `attempt` and `thread_id` (7); `usage-reset`,
-// release with several --run and with --attempt, `version` reporting surname_words (8)
-const T3_BIN = "/home/wbjen/.local/bin/t3";
+// release with several --run and with --attempt, `version` reporting surname_words (8); `agent`, the minimal agent
+// step, and usage-reset/report reading the work folder's sessions/ (9)
 const PV = 5; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
 // Agents at once, as a rolling pool (v8; v7 ran fixed groups of 5, each waiting for its slowest agent). Every
@@ -58,8 +66,12 @@ const MAX_BLOCKED_MS = 9 * 24 * 3600_000;
 // A timeout counts against the talk only when the agent's wall time was about the timeout (15 minutes plus the
 // engine's ~15 s check): a far longer one means the machine slept or the server was down (review B4).
 const TIMEOUT_WALL_MAX_S = 20 * 60;
+// v10: the agent step's own limit on `talk_metadata.py agent`, which stops its claude call at 15 minutes (the v9 agent
+// timeout) and then answers; this only catches the script itself hanging.
+const AGENT_STEP_TIMEOUT_MS = 18 * 60_000;
 
-// What a failed agent.try carries as `reason` (T3 0.1.14 server): "the agent's turn was cut short: <detail>",
+// What a failed agent carries as `reason`. v10: `talk_metadata.py agent` words its failures the same way (classify_call),
+// so these rules read the minimal step's reasons unchanged. From T3 0.1.14 (agent.try, v9): "the agent's turn was cut short: <detail>",
 // "the agent's turn was stopped: <detail>", "the agent could not be started: <detail>", or "the agent did not
 // return a result…". On a usage limit the Claude provider's detail is "Claude API rate limit reached. Try again
 // later.", "API Error: Request rejected (429) …", or Claude Code's own "…hit your limit…" line; an overloaded
@@ -77,7 +89,7 @@ const TIMEOUT_RE = /it was not done after/i;
 const TALK_FAILURE_RE = /it was not done after|did not return a result|result did not fit|context window|prompt is too long/i;
 const talkSpecific = (reason: string | null | undefined) => !looksLikeUsage(reason) && TALK_FAILURE_RE.test(reason ?? "");
 
-const HAIKU = { instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [{ id: "effort", value: "high" }] };
+// v10: the model and effort are `talk_metadata.py`'s MODEL and EFFORT (claude-haiku-5-5, high), passed to `claude -p`.
 
 // ---------------------------------------------------------------------------------------------------------
 // §5 output schema (validate in talk_metadata.py checks the same shape plus every §4 check)
@@ -133,14 +145,14 @@ const talkResult = (generate: readonly string[]) => {
 // Helpers (kept in this file: a helper in lib/ needs a server restart)
 // ---------------------------------------------------------------------------------------------------------
 
-const execJson = (file: string, args: string[]) =>
+const execJson = (file: string, args: string[], timeout: number = 5 * 60_000) =>
   Effect.tryPromise({
     try: () =>
       new Promise<any>((resolve, reject) =>
         execFile(
           file,
           args,
-          { maxBuffer: 64 << 20, timeout: 5 * 60_000, env: { ...process.env, SCI_DB_DIR } },
+          { maxBuffer: 64 << 20, timeout, env: { ...process.env, SCI_DB_DIR } },
           (err, stdout, stderr) => {
             if (err) return reject(new Error(`${path.basename(file)} ${args[3] ?? ""} failed: ${err.message}\n${stderr}`));
             try {
@@ -156,6 +168,9 @@ const execJson = (file: string, args: string[]) =>
 
 // talk_metadata.py against one work folder: [SCRIPT, --work, WORK, command, ...]
 const tmIn = (script: string, work: string) => (...args: string[]) => execJson(PYTHON, [script, "--work", work, ...args]);
+// The same, for the agent step's one long command (v10).
+const tmLongIn = (script: string, work: string) => (...args: string[]) =>
+  execJson(PYTHON, [script, "--work", work, ...args], AGENT_STEP_TIMEOUT_MS);
 
 let tmpSeq = 0; // overlapping talks can write in the same millisecond (v8)
 const writeAtomic = async (file: string, data: string) => {
@@ -165,50 +180,9 @@ const writeAtomic = async (file: string, data: string) => {
   await fs.rename(tmp, file);
 };
 
-// The model the thread was created with, as T3 reports it (catches a quiet switch to a fallback model).
-const threadModel = (threadId: string) =>
-  Effect.promise(
-    () =>
-      new Promise<string | null>((resolve) =>
-        execFile(T3_BIN, ["thread", "show", threadId, "--json", "--messages", "0"], { maxBuffer: 16 << 20, timeout: 60_000 }, (err, stdout) => {
-          if (err) return resolve(null);
-          try {
-            resolve(JSON.parse(stdout)?.thread?.model ?? null);
-          } catch {
-            resolve(null);
-          }
-        }),
-      ),
-  );
-
-// A retry carries the previous answer and asks for only the named fixes: without it, 6160's retry dropped a
-// preview it had on try 1, and 525's retry broke a search term that had passed (pilot, prompt_version 0).
-const brief = (prompt: string, work: string, id: number, errors: readonly string[], previous?: unknown) =>
-  [
-    prompt.trimEnd(),
-    "",
-    "---",
-    "",
-    `Your talk: talk_id ${id}. Read ${work}/inputs/${id}.json, by that absolute path, and submit the result. It is the only file to read; ignore any other inputs/ folder.`,
-    ...(errors.length
-      ? [
-          "",
-          "This is a retry. Your previous answer for this talk failed these checks:",
-          ...errors.map((e) => `- ${e}`),
-          ...(previous !== undefined && previous !== null
-            ? [
-                "",
-                "Your previous answer:",
-                "```json",
-                typeof previous === "string" ? previous : JSON.stringify(previous, null, 1),
-                "```",
-                "",
-                "Keep every field that passed; change only what these errors name. Submit the whole answer again.",
-              ]
-            : ["", "Fix every one."]),
-        ]
-      : []),
-  ].join("\n");
+// v10: no T3 thread. The model that actually ran is read from the call's own stream (`model_actual`), and the user
+// message (the input file, and on a retry the errors and the previous answer, worded as v9's brief) is built by
+// `talk_metadata.py agent` (agent_message), so a pytest checks it.
 
 const Setup = Schema.Struct({ prompt: Schema.String, prompt_sha256: Schema.String, started_at: Schema.String });
 const Job = Schema.Struct({
@@ -323,6 +297,11 @@ const TestBatchPayload = Schema.Struct({
   fake: Fake,
   pool: Schema.optional(Schema.Number), // test only: a smaller pool, so a few talks show it rolling
   probe: Schema.optional(Schema.Boolean),
+  // v10: run the real agent step (`talk_metadata.py agent`) with this executable instead of claude: the fake
+  // (tests/fixtures/fake_claude.py) answers in claude's stream-json shapes, per <work>/fake_claude.json. Without it
+  // the in-workflow fake below stands in for the whole step, as in v9.
+  claude: Schema.optional(Schema.String),
+  agent_timeout_s: Schema.optional(Schema.Number), // test only: the agent step's timeout (15 minutes otherwise)
 });
 
 // ---------------------------------------------------------------------------------------------------------
@@ -339,6 +318,7 @@ const batchBody = (test: boolean) =>
       return { run_id: run.id, outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch only runs in ${WORKS.join(" or ")}, not ${work}`], skipped: {}, talks: [], hashes: [] };
     }
     const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
+    const tmLong = tmLongIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
     const probe = payload.probe === true;
     yield* title(
       `${probe ? "probe " : ""}${test ? "talk-batch-test" : "talk-batch"}${path.resolve(work) === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
@@ -373,28 +353,51 @@ const batchBody = (test: boolean) =>
     let streak = 0; // outright agent failures in a row, live
 
     // The whole batch's hash check (§7 unknown 5, v8): the work folder without raw/, final/, failed/, claims/,
-    // runs/ and agent_failures/, before the first agent and after the last. Each session's tool calls (one Read
-    // of its own input, ToolSearch, the submit tool) are the per-talk check: `report`'s `tools`.
+    // runs/ and agent_failures/ (v10: and sessions/, the calls' own logs), before the first agent and after the last.
+    // Each session's tool calls are the per-talk check: `report`'s `tools` (v10: StructuredOutput only; v9's
+    // sessions: one Read of its own input, ToolSearch, the submit tool).
     const before = yield* step.try("hash-before", { returns: Hash }, tm("hash", "--without-outputs"));
 
-    // The agent for one talk: Haiku, or in the test workflow the fake. Both give agent.try's shape.
+    // The agent for one talk (v10): one `claude -p` call, run by `talk_metadata.py agent` inside this journaled step.
+    // The script prints the structured output, or a failure worded like T3's agent reasons (classify_call), which
+    // becomes the step's failure reason, so everything after reads it as v9 read agent.try's. The value is checked
+    // here against the talk's `returns` schema, closed, as T3's submit tool checked it (claude's --json-schema already
+    // held the call to the same shape). A replay returns the journaled value; a step cut off mid-call (a server
+    // restart) runs again, with a new call. The test workflow runs the same step with a fake claude (`claude`), or
+    // the in-workflow fake below.
+    const minimalAgent = (job: JobT, returns: any, claude?: string, timeoutS?: number) =>
+      step.try(
+        `talk-${job.id}-a${job.attempt}`,
+        { returns: Schema.Struct({ session: Schema.String, model_actual: Schema.NullOr(Schema.String), value: returns }) },
+        Effect.gen(function* () {
+          const r: any = yield* tmLong(
+            "agent", "--run", run.id, "--attempt", String(job.attempt),
+            "--job", JSON.stringify({ errors: job.errors, previous: job.previous ?? null }),
+            ...(claude ? ["--claude", claude] : []),
+            ...(timeoutS ? ["--timeout", String(timeoutS)] : []),
+            String(job.id),
+          );
+          if (r.outcome !== "done") return yield* Effect.fail(new Error(`${r.reason} [session ${r.session}]`));
+          const value = yield* Schema.decodeUnknownEffect(returns)(r.value, { onExcessProperty: "error", errors: "all" }).pipe(
+            Effect.mapError((e) => new Error(`the agent's result did not fit: ${String(e)} [session ${r.session}]`)),
+          );
+          return { session: String(r.session), model_actual: r.model_actual ?? null, value };
+        }),
+      ).pipe(
+        Effect.map((s: any) =>
+          s.outcome === "done"
+            ? { outcome: "done" as const, value: s.value.value, thread: { threadId: s.value.session }, model_actual: s.value.model_actual }
+            : { outcome: "failed" as const, reason: s.reason, thread: null },
+        ),
+      );
+
+    // The agent for one talk: the minimal step, or in the test workflow the fake. Both give agent.try's shape
+    // (plus model_actual).
     const runAgent = (job: JobT) => {
-      const { id, attempt, errors, previous } = job;
+      const { id, attempt } = job;
       const returns = talkResult(job.generate);
-      if (!test) {
-        // The agents always run in the WORK project (the registered T3 project); the brief names the input by
-        // its absolute path, so a control run's agents read the control folder's input.
-        return agent.try(`talk-${id}-a${attempt}`, {
-          project: WORK,
-          brief: brief(setup.prompt, work, id, errors, previous),
-          returns,
-          model: HAIKU,
-          runtimeMode: "full-access",
-          workspace: { type: "root" },
-          timeout: "15 minutes",
-          title: `talk ${id} a${attempt}`,
-        });
-      }
+      if (!test) return minimalAgent(job, returns);
+      if (payload.claude) return minimalAgent(job, returns, payload.claude, payload.agent_timeout_s);
       const fake = payload.fake;
       const delay = (fake.delays ?? {})[String(id)];
       return Effect.gen(function* () {
@@ -455,7 +458,7 @@ const batchBody = (test: boolean) =>
             { returns: RawWritten },
             Effect.gen(function* () {
               const ended_at = new Date().toISOString();
-              const model_actual = thread ? yield* threadModel(thread) : null;
+              const model_actual: string | null = r.model_actual ?? null; // v10: from the call's own stream
               yield* Effect.tryPromise(async () => {
                 await writeAtomic(`${work}/raw/${id}.meta.json`, JSON.stringify({ attempt, thread_id: thread, run_id: run.id, started_at: startedAt, ended_at, model_actual }, null, 1));
                 await writeAtomic(`${work}/raw/${id}.json`, JSON.stringify(r.value, null, 1));
@@ -682,8 +685,8 @@ const batchBody = (test: boolean) =>
     return { run_id: run.id, outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 9, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 9, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 10, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 10, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -737,7 +740,12 @@ const parentBody = (test: boolean, child: any) =>
 
     const childPayload = (ids: readonly number[], attempt: number, probe = false) => ({
       ...(test
-        ? { ids, attempt, work, script, fake: payload.fake ?? {}, ...(payload.pool ? { pool: payload.pool } : {}) }
+        ? {
+            ids, attempt, work, script, fake: payload.fake ?? {},
+            ...(payload.pool ? { pool: payload.pool } : {}),
+            ...(payload.claude ? { claude: payload.claude } : {}),
+            ...(payload.agent_timeout_s ? { agent_timeout_s: payload.agent_timeout_s } : {}),
+          }
         : { ids, attempt, work }),
       ...(probe ? { probe: true } : {}),
     });
@@ -912,11 +920,13 @@ const TestParentPayload = Schema.Struct({
   fake: Schema.optional(Fake),
   pool: Schema.optional(Schema.Number), // test only: the child's pool size
   provider_logs: Schema.optional(Schema.String), // test only: `usage-reset --provider-logs` (a fake reset time)
+  claude: Schema.optional(Schema.String), // test only (v10): the fake claude for the real agent step
+  agent_timeout_s: Schema.optional(Schema.Number), // test only (v10): the agent step's timeout
 });
 
 workflow(
   "talk-meta",
-  { version: 9, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
+  { version: 10, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
@@ -926,6 +936,6 @@ workflow(
 //   "provider_logs":"<dir>" points the usage wait's `usage-reset` at a folder holding a fake rate_limit_info.'
 workflow(
   "talk-meta-test",
-  { version: 9, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 10, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );

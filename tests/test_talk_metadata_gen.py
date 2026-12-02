@@ -855,9 +855,9 @@ def test_prompt_version_matches_the_workflow_and_prompt_file():
     for old in (0, 1, 2, 3, 4):
         assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
     # a prompt bump raises every workflow version (PR #39 pattern); v9 (PILOT_V5's save re-run fix) raised them
-    # again with the prompt unchanged: talk-meta/talk-batch 9, the test pair 8
-    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
+    # again with the prompt unchanged, and v10 (the minimal agent step) again: all four at 10
+    assert 'workflow("talk-batch", { version: 10,' in ts and 'workflow("talk-batch-test", { version: 10,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 10,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 10,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -1519,8 +1519,8 @@ def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
 
 def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
-    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
+    assert 'workflow("talk-batch", { version: 10,' in ts and 'workflow("talk-batch-test", { version: 10,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 10,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 10,', ts)
     assert "const POOL = 10;" in ts and "GROUP" not in ts
     # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
     for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",
@@ -1859,3 +1859,250 @@ console.log(JSON.stringify(cases.map(([l, p, c]) => probePick(l, p, c))));
     out = subprocess.run([node, "--experimental-strip-types", "--input-type=module-typescript", "-e", js],
                          capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == [[1], [2], [1], [], [], [], []]
+
+
+# ---------------------------------------------------------------------------
+# v10: the minimal agent step (one `claude -p` call per talk; GENERATION_SPEC §7 "Each agent call", §8 step 12)
+# ---------------------------------------------------------------------------
+
+FAKE_CLAUDE = ROOT / "tests" / "fixtures" / "fake_claude.py"
+
+
+def _ts_regex(name):
+    return re.compile(re.search(rf"const {name} = /(.+)/i;", WORKFLOW_TS.read_text())[1], re.I)
+
+
+def _counts_against_talk(reason):
+    return not _ts_regex("USAGE_RE").search(reason) and bool(_ts_regex("TALK_FAILURE_RE").search(reason))
+
+
+def _ts_struct_fields():
+    """The keys talkResultFor lists (with/without topics and title), from the workflow source."""
+    ts = WORKFLOW_TS.read_text()
+    body = re.search(r"const talkResultFor = .*?\n  \}\);", ts, re.S)[0]
+    return re.findall(r"^\s+(?:\.\.\.\(with\w+ \? \{ )?(\w+): Schema\.(optional\()?", body, re.M)
+
+
+def test_minimal_agent_json_schema_is_the_workflows_returns_schema():
+    fields = _ts_struct_fields()
+    ts_keys = [k for k, _ in fields]
+    ts_optional = {k for k, opt in fields if opt}
+    assert ts_optional == {"content_type_reason"}
+    for gen, extra in ((tm.ALWAYS, set()), (tm.ALWAYS + ["topics"], {"topics"}), (tm.ALWAYS + ["title"], {"title"}),
+                       (tm.ALWAYS + ["topics", "title", "preview", "kicker"], {"topics", "title"})):
+        js = tm.talk_json_schema(gen)
+        want = [k for k in ts_keys if k not in ("topics", "title") or k in extra]
+        assert list(js["properties"]) == want
+        assert set(js["required"]) == set(want) - {"content_type_reason"}
+        assert js["additionalProperties"] is False  # closed, as T3's submit tool checked it (§5, v4)
+        for k in ("likely_questions", "stories"):
+            assert js["properties"][k]["items"]["additionalProperties"] is False
+    js = tm.talk_json_schema(tm.ALWAYS)
+    assert js["properties"]["content_type"]["enum"] == tm.CONTENT_TYPES
+    assert js["properties"]["stories"]["items"]["properties"]["kind"]["enum"] == tm.STORY_KINDS
+    assert js["properties"]["skipped"] == {"type": "object", "additionalProperties": {"type": "string"}}
+    # a passing answer fits it, a missing group or an unasked key doesn't (the fake claude checks the same way)
+    sys.path.insert(0, str(FAKE_CLAUDE.parent))
+    import fake_claude
+    js = tm.talk_json_schema(make_input()["generate"])
+    assert fake_claude.fits(good_raw(), js)[0]
+    assert not fake_claude.fits({k: v for k, v in good_raw().items() if k != "preview"}, js)[0]
+    assert not fake_claude.fits(dict(good_raw(), title=None), js)[0]
+
+
+def test_minimal_agent_message_is_the_input_file_and_v9s_retry_lines():
+    text = json.dumps(make_input(), indent=1, ensure_ascii=False) + "\n"
+    m = tm.agent_message(text, 1234)
+    assert m.startswith("Your talk: talk_id 1234. Its input file, inputs/1234.json, is below in full;")
+    assert "```json\n" + text.rstrip("\n") + "\n```" in m and "retry" not in m
+    prev = good_raw()
+    r = tm.agent_message(text, 1234, ["kicker_source is not an exact copy", "speaker named"], prev)
+    tail = r.split("```", 2)[2]
+    # v9's brief, line for line (talk-meta.ts v9 `brief`, after the "Your talk" line)
+    assert tail == "\n".join([
+        "", "", "This is a retry. Your previous answer for this talk failed these checks:",
+        "- kicker_source is not an exact copy", "- speaker named", "", "Your previous answer:", "```json",
+        json.dumps(prev, indent=1, ensure_ascii=False), "```", "",
+        "Keep every field that passed; change only what these errors name. Submit the whole answer again."])
+    assert tm.agent_message(text, 1234, ["x"]).endswith("- x\n\nFix every one.")
+
+
+def test_minimal_agent_flags_and_clean_environment():
+    args = tm.claude_args(Path("/x/claude"), Path("/w/prompt_v5.md"), {"type": "object"})
+    assert args[:2] == ["/x/claude", "-p"]
+    joined = " ".join(args)
+    for flag in ("--model claude-haiku-5-5", "--effort high", "--system-prompt-file /w/prompt_v5.md",
+                 "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+                 "--output-format stream-json --verbose", "--json-schema {\"type\":\"object\"}"):
+        assert flag in joined, flag
+    assert args[args.index("--tools") + 1] == "" and args[args.index("--setting-sources") + 1] == ""
+    assert "--bare" not in args and "--append-system-prompt" not in joined  # the prompt replaces Claude Code's
+    env = tm.claude_env({"HOME": "/h", "USER": "u", "ANTHROPIC_API_KEY": "sk", "CLAUDE_CODE_ENTRYPOINT": "t3-code",
+                         "CLAUDECODE": "1", "T3CODE_HOME": "/t", "CLAUDE_CODE_SESSION_ID": "s", "PATH": "/odd"})
+    assert env["HOME"] == "/h" and env["USER"] == "u" and env["PATH"] == "/usr/local/bin:/usr/bin:/bin"
+    assert not any(k.startswith(("ANTHROPIC", "CLAUDECODE", "T3")) for k in env)  # Pro login only, never an API key
+    assert {k for k in env if k.startswith("CLAUDE")} == {"CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"}
+
+
+def _init():
+    return {"type": "system", "subtype": "init", "model": "claude-haiku-5-5", "apiKeySource": "none", "tools": ["StructuredOutput"]}
+
+
+def _err(text, error, api=None, params=None):
+    m = {"type": "assistant", "message": {"model": "claude-haiku-5-5", "id": "m1", "content": [{"type": "text", "text": text}]},
+         "error": error, "is_api_error_message": True}
+    if api:
+        m["api_error"] = api
+    if params:
+        m["api_error_params"] = params
+    return m
+
+
+def test_minimal_agent_failures_read_like_t3s_and_the_v9_rules_classify_them():
+    now = tm.time.time()
+    rej = {"status": "rejected", "resetsAt": int(now + 900), "rateLimitType": "five_hour",
+           "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": int(now + 900), "status": "rejected"}}}
+    usage_re, timeout_re = _ts_regex("USAGE_RE"), _ts_regex("TIMEOUT_RE")
+    ok = tm.classify_call([_init(), {"type": "result", "subtype": "success", "is_error": False,
+                                     "structured_output": {"talk_id": 1}}], 0, "", False, 900)
+    assert ok == {"outcome": "done", "value": {"talk_id": 1}}
+    # usage: the CLI's refusal (api_error_params.rate_limit_info), or a rejected rate_limit_event alone
+    text = "You've hit your session limit · resets 4:30pm (America/Denver)"
+    for msgs in ([_init(), _err(text, "rate_limit", "usage_limit_reached", {"rate_limit_info": rej}),
+                  {"type": "result", "subtype": "success", "is_error": True, "result": text}],
+                 [_init(), {"type": "rate_limit_event", "rate_limit_info": rej}],
+                 [_init(), _err("API Error: Request rejected (429)", "rate_limit")]):
+        out = tm.classify_call(msgs, 1, "", False, 900)
+        assert out["kind"] == "usage" and usage_re.search(out["reason"]) and not _counts_against_talk(out["reason"])
+    assert "resets at" in tm.classify_call([_init(), {"type": "rate_limit_event", "rate_limit_info": rej}], 1, "", False, 900)["reason"]
+    # the talk's own failures count against it (v9 B4): the timeout, no fit, no result, context overflow
+    for msgs, rc, to, kind in (
+            ([_init()], -15, True, "timeout"),
+            ([_init(), {"type": "result", "subtype": "error_max_structured_output_retries", "is_error": True,
+                        "errors": ["Failed to provide valid structured output after maximum retries"]}], 1, False, "talk"),
+            ([_init(), {"type": "result", "subtype": "success", "is_error": False, "result": "done"}], 0, False, "talk"),
+            ([_init(), _err("Prompt is too long", "invalid_request", "message_over_context_limit")], 1, False, "talk")):
+        out = tm.classify_call(msgs, rc, "", to, 900)
+        assert out["kind"] == kind and _counts_against_talk(out["reason"]), out
+    assert timeout_re.search(tm.classify_call([_init()], -15, "", True, 900)["reason"])
+    assert tm.classify_call([_init()], -15, "", True, 900)["reason"].endswith("it was not done after 15m")
+    # outages are never counted; an overloaded API is waited out like usage (v9)
+    for msgs, rc, err in (([_init(), _err("API Error: Connection error.", "unknown")], 1, ""),
+                          ([], 1, "Error: not logged in"),
+                          ([_init(), _err("OAuth token has expired. Please run /login", "authentication_failed")], 1, "")):
+        out = tm.classify_call(msgs, rc, err, False, 900)
+        assert out["kind"] == "outage" and not _counts_against_talk(out["reason"]) and not usage_re.search(out["reason"]), out
+    assert tm.classify_call([], 1, "boom", False, 900)["reason"].startswith("the agent could not be started: boom")
+    over = tm.classify_call([_init(), _err("API Error: 529 Overloaded", "overloaded")], 1, "", False, 900)
+    assert usage_re.search(over["reason"]) and not _counts_against_talk(over["reason"])
+
+
+def _fake_work(tmp_path, plan=None, ids=(1234,)):
+    w = tm.Work(tmp_path / "w")
+    (w.root / "prompt_v5.md").parent.mkdir(parents=True, exist_ok=True)
+    (w.root / "prompt_v5.md").write_text("# prompt\n")
+    tm.write_atomic(w.manifest, tm.dump({"prompt_file": "prompt_v5.md", "prompt_sha256": tm.sha256_bytes(b"# prompt\n")}))
+    for tid in ids:
+        tm.write_atomic(w.input(tid), tm.dump(make_input(talk_id=tid)))
+        tm.write_atomic(w.root / "fake" / f"{tid}.json", tm.dump(dict(good_raw(), talk_id=tid)))
+    if plan is not None:
+        tm.write_atomic(w.root / "fake_claude.json", tm.dump(plan))
+    return w
+
+
+def test_minimal_agent_runs_claude_and_logs_its_stream(tmp_path):
+    w = _fake_work(tmp_path)
+    out = tm.cmd_agent(w, "run1", 1, 1234, claude=FAKE_CLAUDE)
+    assert out["outcome"] == "done" and out["value"] == dict(good_raw(), talk_id=1234)
+    assert out["model_actual"] == "claude-haiku-5-5" and out["api_key_source"] == "none" and out["returncode"] == 0
+    log = w.root / "sessions" / f"events.{out['session']}.log"
+    lines = log.read_text().splitlines()
+    assert all(re.match(r"^\[\d{4}-\d\d-\d\dT[\d:.]+Z\] MINIMAL: \{", l) for l in lines)
+    kinds = [json.loads(l.split(" MINIMAL: ", 1)[1])["event"]["payload"]["type"] for l in lines]
+    assert kinds == ["minimal.start", "system", "rate_limit_event", "assistant", "user", "result", "minimal.end"]
+    # report reads the session's usage and tools from it (thread_id = the session, as raw/ meta records it)
+    u = tm.thread_usage(out["session"], tmp_path / "no-logs", w.root / "sessions")
+    assert u["requests"] == 1 and u["largest_request_tokens"] == 13502 and u["output_tokens"] == 40
+    assert u["cache_creation_input_tokens"] == 9000 and u["thinking_tokens"] == 20
+    assert [t["name"] for t in u["tools"]] == ["StructuredOutput"]
+    # the prompt must be the manifest's
+    (w.root / "prompt_v5.md").write_text("# changed\n")
+    with pytest.raises(SystemExit, match="prompt hash"):
+        tm.cmd_agent(w, "run1", 1, 1234, claude=FAKE_CLAUDE)
+
+
+def test_minimal_agent_usage_limit_gives_usage_reset_its_reset_time(tmp_path):
+    now = tm.time.time()
+    w = _fake_work(tmp_path, {"usage_until": int(now + 600)})
+    out = tm.cmd_agent(w, "run1", 1, 1234, claude=FAKE_CLAUDE)
+    assert out["kind"] == "usage" and out["rate_limit_info"]["resetsAt"] == int(now + 600)
+    # usage-reset finds the block in the work folder's sessions/ (no T3 provider log has it)
+    got = tm.cmd_usage_reset(tmp_path / "no-logs", sessions=w.root / "sessions")
+    assert got["reset_at"] == int(now + 600) and got["blocked"] == ["five_hour"]
+    assert tm.cmd_usage_reset(tmp_path / "no-logs")["reset_at"] is None
+    assert tm.main(["--work", str(w.root), "usage-reset", "--provider-logs", str(tmp_path / "no-logs")]) == 0
+
+
+def test_minimal_agent_timeout_stops_claude_and_nothing_is_left_running(tmp_path):
+    w = _fake_work(tmp_path, {"timeout_ids": [1234]})
+    t0 = tm.time.time()
+    out = tm.cmd_agent(w, "run1", 1, 1234, claude=FAKE_CLAUDE, timeout=3)
+    assert out["kind"] == "timeout" and out["reason"].endswith("it was not done after 3s")
+    assert tm.time.time() - t0 < 30
+    left = subprocess.run(["pgrep", "-f", f"{FAKE_CLAUDE}"], capture_output=True, text=True).stdout.split()
+    assert not [p for p in left if Path(f"/proc/{p}/cwd").exists() and str(w.root) in os.readlink(f"/proc/{p}/cwd")]
+
+
+def test_minimal_agent_stopped_by_the_workflow_stops_claude(tmp_path):
+    # execFile's timeout sends SIGTERM to the script: claude (its own process group) must go too.
+    w = _fake_work(tmp_path, {"timeout_ids": [1234]})
+    p = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "talk_metadata.py"), "--work", str(w.root), "agent",
+                          "--run", "r", "--attempt", "1", "--claude", str(FAKE_CLAUDE), "1234"],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    for _ in range(100):
+        if (w.root / "fake_calls.jsonl").exists():
+            break
+        tm.time.sleep(0.1)
+    p.terminate()
+    p.wait(30)
+    tm.time.sleep(0.5)
+    left = subprocess.run(["pgrep", "-f", f"{FAKE_CLAUDE}"], capture_output=True, text=True).stdout.split()
+    assert not [x for x in left if Path(f"/proc/{x}/cwd").exists() and str(w.root) in os.readlink(f"/proc/{x}/cwd")]
+
+
+def test_minimal_agent_retry_message_and_cli(tmp_path, capsys):
+    w = _fake_work(tmp_path, {"bad_ids": [1234]})
+    assert tm.main(["--work", str(w.root), "agent", "--run", "r", "--attempt", "1", "--claude", str(FAKE_CLAUDE), "1234"]) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["value"]["search_terms"] == ["faith"]  # the fake's bad first try
+    job = json.dumps({"errors": ["search term 'faith' is generic"], "previous": first["value"]})
+    assert tm.main(["--work", str(w.root), "agent", "--run", "r", "--attempt", "2", "--job", job,
+                    "--claude", str(FAKE_CLAUDE), "1234"]) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert second["outcome"] == "done" and second["value"]["search_terms"] == good_raw()["search_terms"]
+    calls = [json.loads(l) for l in (w.root / "fake_calls.jsonl").read_text().splitlines()]
+    assert [(c["retry"], c["behaviour"]) for c in calls] == [(False, "bad"), (True, "answer")]
+
+
+def test_hash_and_report_know_the_sessions_folder(work):
+    assert "sessions" in tm.WORKFLOW_OUTPUT_DIRS
+
+
+def test_workflow_v10_runs_the_minimal_agent_step():
+    ts = WORKFLOW_TS.read_text()
+    assert "agent.try(" not in ts and "threadModel" not in ts and "const brief" not in ts
+    assert "runtimeMode" not in ts and "HAIKU" not in ts
+    # the step keeps v7's name, so a resume finds it; the script's long command has its own limit
+    assert "`talk-${job.id}-a${job.attempt}`" in ts and "const AGENT_STEP_TIMEOUT_MS = 18 * 60_000;" in ts
+    assert '"agent", "--run", run.id, "--attempt", String(job.attempt),' in ts
+    assert '"--job", JSON.stringify({ errors: job.errors, previous: job.previous ?? null }),' in ts
+    # a failure becomes the step's reason (read by the v9 rules); the value is checked closed against `returns`
+    assert 'if (r.outcome !== "done") return yield* Effect.fail(new Error(`${r.reason} [session ${r.session}]`));' in ts
+    assert 'Schema.decodeUnknownEffect(returns)(r.value, { onExcessProperty: "error", errors: "all" })' in ts
+    assert "const model_actual: string | null = r.model_actual ?? null;" in ts
+    assert "if (!test) return minimalAgent(job, returns);" in ts
+    assert "if (payload.claude) return minimalAgent(job, returns, payload.claude, payload.agent_timeout_s);" in ts
+    assert 'const MINIMAL_PILOT_WORK = "/srv/projects/talk-metadata-minimal-pilot";' in ts
+    assert "const WORKS = [WORK, CONTROL_WORK, MINIMAL_PILOT_WORK];" in ts
+    # the agent's timeout (15 minutes) is the script's, and the slept-machine guard is unchanged
+    assert tm.AGENT_TIMEOUT_SECONDS == 15 * 60 and "const TIMEOUT_WALL_MAX_S = 20 * 60;" in ts
