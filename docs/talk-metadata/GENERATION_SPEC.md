@@ -1,4 +1,4 @@
-# Talk metadata generation spec (draft, prompt_version 2)
+# Talk metadata generation spec (draft, prompt_version 3)
 
 Haiku 5.5 fills in talk metadata that is missing, using one agent per talk,
 started by a T3 Code workflow (§7) on the Claude Pro subscription only, never
@@ -25,6 +25,19 @@ over time (§4.5), and the "Rules for every field" numbered 1–7 in order. The
 topics instructions, the checks and the schema (`schema_version` 2) are
 unchanged. The prompt is [prompt_v2.md](prompt_v2.md);
 [prompt_v1.md](prompt_v1.md) stays as history.
+
+**prompt_version 3** (2026-12-01) follows the v2 re-pilot (branch
+`talk-metadata/pilot-v2-results`, `PILOT_V2.md`, PR #40) and William's
+decisions on it (§8, step 8). Two rule changes and one change of style:
+no hymn or song lyric is a kicker source, even reworded; a sustaining gets no
+kicker (like a prayer); and the kicker source rule is a positive test with
+six real Church 2023+ kickers as examples, replacing v2's "Never use as a
+source" list (§4.2). The rest of the prompt leads each rule with what to do
+and drops lines that only describe what `validate` fixes anyway. The prompt
+is no longer than v2 (2,916 words against 2,918). Topics, questions, checks
+and schema keep their meaning; no check changes, so v3 compares cleanly with
+v2 (§6, "Gates under prompt_version 3"). The prompt is
+[prompt_v3.md](prompt_v3.md); [prompt_v2.md](prompt_v2.md) stays as history.
 
 Why a new version for a small change: the skip rule (§3) counts a talk done
 only when its record's `prompt_version` matches, so any change to what Haiku
@@ -274,13 +287,19 @@ data folder for the loader.
    the talk supports it, else null/[] with a reason. Examples: 3130
    (sustaining plus the 1978 priesthood revelation) should get questions;
    8037 (a welcome with broadcast and temple milestones) may.
+   **One exception (v3, William, 2026-12-01):** a sustaining or a prayer has
+   no kicker (null, with the reason in `skipped`); its preview, questions and
+   stories still follow the rule. v2 only ruled out a prayer's lines
+   addressed to God as a source (§4.2), and let a sustaining carry a kicker.
 6. Write plain text only: no markdown, no surrounding quotation marks, no
    trailing notes.
 7. Copied text means exactly as printed: same words, same order, no `…`, no
    `[ ]`, no changes to capitalization.
 
 v2 numbers these 1–7 in order in the prompt too (v1's prompt read 1, 2, 3,
-4, 7, 5, 6); the content-type rule is now rule 5 there as here.
+4, 7, 5, 6); the content-type rule is now rule 5 there as here. v3 keeps the
+numbering; the kicker, preview and result-shape sections point to rule 4 for
+the shape of a skipped field instead of repeating it.
 
 ### What validate fixes, and what it only notes (prompt_version 1)
 
@@ -339,7 +358,9 @@ For anything other than `sermon`: write the preview as a plain description of
 what happened (see 4.4). Every other field follows rule 5; the content type
 never empties a field by itself. (v0 said to leave kicker, questions and
 stories empty unless they genuinely apply, and to return `[]` questions for
-sustaining, report and brief remarks; v1 drops both.)
+sustaining, report and brief remarks; v1 drops both.) v3's prompt says the
+non-sermon preview once, in its preview section, and no longer repeats it
+under content_type.
 
 ### 4.2 `kicker` (when the official kicker is missing or you label it `editorial_note`)
 
@@ -375,7 +396,39 @@ Follow the Church's 2023+ convention (§2).
   - synonyms
   - ellipses (`…`) or brackets
   - changing the speaker's claim
-- **Never use as a source** (prompt_version 2):
+- **The source test** (prompt_version 3, replacing the v2 list below; the
+  prompt says it as what to do, with real examples):
+  - The source is a sentence the speaker composed: in the speaker's own
+    wording, outside quotation marks. Words quoted or read aloud
+    (scripture, a poem, a letter or statement, another person) belong to
+    their authors. So does a hymn or song lyric, **even reworded into "you"
+    or "we"** (William, decision 1; 4725).
+  - A citation (`(Moses 1:39)`, `(See …)`, `Hymns, no. …`) marks the words it
+    closes as borrowed. When a paragraph cites a hymn or song, its lines that
+    echo the song are borrowed too.
+  - A short quoted phrase inside the speaker's own sentence is fine, quotation
+    marks kept. When a sentence ends in a quoted, cited phrase, the source
+    ends before that phrase (what the Church did in 8776 and 8842, below).
+  - It states the message itself, beyond a greeting or "amen", a story beat,
+    or a remark about the occasion.
+  - **A sustaining or a prayer has no kicker** (William, decision 2; 8293,
+    3130). A sustaining is not a procedural address.
+  - **An introduction or closing remarks:** its main announcement or testimony
+    is the source, even when it speaks of the occasion (Oaks 8801, 8835,
+    8906).
+  - "Reworded" covers hymn and song lyrics only. A speaker who reports
+    scripture in their own sentence, unquoted, is still the source's author:
+    the Church's 8859 ("The Lord declared that His people would be a peculiar
+    treasure unto Him…", Exodus 19:5 told in the speaker's words) stays
+    allowed.
+  - Examples in the prompt, all real 2023+ Church kickers and none from the
+    pilot 50 (a test pins them to
+    [kicker_sources_2023plus.json](measurements/kicker_sources_2023plus.json)):
+    8639 (copied whole), 8881 (lead-in dropped, end trimmed, two sentences),
+    8744 (pronoun named), 8789 (two consecutive paragraphs), 8752 (short
+    quoted phrase kept, pronoun named), 8835 (an Oaks introduction).
+- **Never use as a source** (prompt_version 2; history, replaced by the test
+  above):
   - greetings or "In the name of Jesus Christ, amen"
   - a sentence that is only a story beat
   - a sentence about the occasion ("It is a privilege to stand before you"),
@@ -423,6 +476,71 @@ Follow the Church's 2023+ convention (§2).
   - The re-pilot's banned sources this rule names: 3130 (a First Presidency
     letter read aloud), 4725 (the Primary song "I Am a Child of God") and
     525 (a tribute inside a prayer).
+  - **Why v3** (William, 2026-12-01): every kicker miss in three pilots came
+    from the section written as a growing ban list with no real examples
+    (4725 in v0, v1 and v2; v1's petition ban moved 525 to a tribute), while
+    the preview section, written as a positive form with 8 real Church
+    previews, had no wrong preview in three pilots. Anthropic's prompting
+    guidance says the same: tell the model what to do rather than what not
+    to do. v2's 4725 kicker, "Rich blessings are in store, and if you learn
+    to do His will, you will live with Him once more", is the Primary song
+    "I Am a Child of God" reworded into "you"; its paragraph P6 ends `(See "I
+    Am a Child of God," Hymns, 1985, no. 301.)`. v2's 8293 kicker was the
+    sustaining motion ("It is proposed that the First Presidency sustain
+    Russell Marion Nelson…").
+- **Proof of the v3 source test on the Church's 268 2023+ kickers**
+  (2026-12-01). Paragraphs: the measurement's saved read-only fetch
+  (`kicker_sources.py fetch`, Weaviate `ConferenceTalkParagraphs`), which is
+  the text `prepare` writes: equal paragraph for paragraph with the inputs of
+  pilot talks 7754, 8128, 8393 and 8536. Mechanical half:
+  [measurements/kicker_v3_proof.py](measurements/kicker_v3_proof.py)
+  `church`; every row below then read by hand.
+
+  | v3 clause | Church kickers it touches | Excluded |
+  |---|---|---|
+  | Own wording, outside quotation marks | 8652's source sits inside quotation marks (Mark 4:39); the other 267 don't | 8652 |
+  | Hymn or song lyric, even reworded | No source is a lyric. 3 source paragraphs mention a song (8742, 8803, 8887); in each the lyric is quoted elsewhere in the paragraph and the source is the speaker's own sentence. 8752's quoted phrase "blessed to open the last dispensation" is from the hymn "Praise to the Man" (the talk's title quotes its first line): a short quoted lyric phrase inside the speaker's sentence, which the quoted-phrase clause allows | none |
+  | A citation marks the words it closes | 6 source paragraphs hold an inline citation (8676, 8776, 8833, 8842, 8873, 8895), all after the source; each closes a scripture quotation, never the source. In 8776 and 8842 the source sentence runs on into a quoted, cited phrase ("…the very “ministering of angels…” (Doctrine and Covenants 13:1)", "…and offer our “firstlings of [the] flock” (Moses 5:5)") and the Church ended the kicker just before it | none |
+  | Short quoted phrase kept | the 8 own-sentence-with-quoted-phrase kickers: 8672, 8692, 8696, 8746, 8752, 8787, 8840, 8900 | none |
+  | States the message (no greeting, "amen", story beat, occasion remark) | 0 greetings, 0 story beats; occasion lines only in the procedural talks below | none |
+  | Introduction or closing remarks | the 3 Oaks occasion lines 8801, 8835 (introductions), 8906 (closing remarks); 8869 used its testimony | none |
+  | Sustaining or prayer | none among the 268 | none |
+  | Copy rules (not the source test): the source is a line of the talk | 8738, a Church-written summary not in the talk | 8738 |
+
+  - **Result: the rule excludes exactly 8652 and 8738,** as expected; it
+    keeps all 8 quoted-phrase kickers and all 3 Oaks occasion lines.
+  - Only 36 of the 268 talks hold any inline citation: modern talks carry
+    citations as footnotes, which the paragraph text leaves out. The
+    citation clause matters mostly for talks before about 2000, where
+    citations are inline (4725).
+  - 8801's kicker adds "now" ("We now go forward…"), which v3's edits don't
+    allow; the 85% overlap check passes it.
+- **Sustainings have no Church kicker.** Of the 5 talks `nonsermon_kind`
+  calls sustaining (§6), 3130, 8293, 8452 (Hosanna Shout) and 8836 have no
+  official kicker; the two solemn-assembly sustainings with full Church data
+  (8293, 2018; 8836, 2026) have a summary preview and no kicker, which is
+  what v3 does. 7626 (2009, a welcome with a vote in it) has its opening
+  lines as kicker, the 2009 style.
+- **The pilot 50 under v3** (the v2 answers in
+  `/srv/projects/talk-metadata-history/pv2/final/`, inputs read-only from
+  the work folder; `kicker_v3_proof.py pilot`, then read by hand). 34 talks
+  called for a kicker: 32 kickers and 2 nulls; the other 16 have an official
+  `quote` kicker.
+
+  | Talk | v2 kicker source | Under v3 |
+  |---|---|---|
+  | 4725 | the Primary song reworded into "you"; P6 ends with its Hymns citation | **changes**: a lyric, even reworded; another line or null |
+  | 8293 | the sustaining motion | **changes**: null (a sustaining) |
+  | 3130 | null (v2: the message is only in the letter read aloud) | null; the reason is now that it's a sustaining |
+  | 525 | null (a prayer) | null |
+  | 1815 | own words; the next sentence quotes Moses 1:39 and cites it | allowed: the citation closes the quotation |
+  | 2838 | own words; the next sentence quotes Ether 2:9–10 and cites it | allowed, same |
+  | 3650 | own words, ending where the sentence runs into the quoted, cited "to bring to pass…" (Moses 1:39) | allowed: what the Church did in 8776 and 8842 |
+  | 1231, 2391, 3725 | own words; a citation earlier in the paragraph closes an earlier quotation | allowed |
+  | the other 24 | own words, no citation in the paragraph | allowed |
+
+  So the two rule decisions change exactly 2 of the 34 (4725, 8293); 3130
+  and 525 keep a null for a new or restated reason.
 - If nothing qualifies, return `null`.
 - **Checks:**
   - `kicker_source` is an exact substring of the `kicker_paragraphs` text
@@ -1008,6 +1126,124 @@ re-piloted on the same 50 talks (`pilot50.json`). The topics control is not
 rerun: the topics instructions are unchanged, and William decided the
 control doesn't drive the prompt (§8, step 7).
 
+### Gates under prompt_version 3
+
+All v2 gates stand, read the same way; v3 changes no check. v3 is run
+**twice** on the same 50 talks, keys `pilot-pv3-1` and `pilot-pv3-2`, after
+Miller 2024, "Adding Error Bars to Evals": compare prompts on the same items
+(paired), and resample to tell run-to-run variation from the prompt's effect.
+
+**The decision-affected set, fixed before the run** (from the v2 answers;
+§4.2, "The pilot 50 under v3"): the pilot talks the two rule decisions can
+change.
+
+| Talk | Why it's in the set |
+|---|---|
+| 525 | v2 content type `prayer` |
+| 3130, 8293 | v2 content type `sustaining` |
+| 4725 | v2 kicker is a reworded lyric |
+| 1815, 2838, 3650 | v2 kicker source is followed by a citation in its paragraph |
+
+- 1231, 2391 and 3725 have a citation only **before** the source, so they're
+  not in the set (the criterion is "followed by").
+- **The rewrite-only set** is the other 43: 119, 189, 288, 620, 687, 722,
+  1208, 1267, 1575, 2009, 2391, 2675, 2777, 3162, 4704, 4791, 4802, 4806,
+  5001, 5322, 5395, 5552, 5628, 5924, 6059, 6068, 6152, 6160, 7754, 7837,
+  7852, 8100, 8128, 8130, 8132, 8159, 8393, 8536, 1231, 2301, 3725, 5266,
+  8037. On these, v3 differs from v2 only in wording, so v3 against v2
+  measures the positive-framing rewrite alone. If v3 labels one of them
+  `sustaining` or `prayer`, it's listed and read on its own, and stays in
+  the set.
+
+**Measures:**
+
+1. **Noise floor: run 1 against run 2, per field, all 50.** Equal or not:
+   `content_type`, `official_preview_kind`, `official_kicker_kind`,
+   `read_for_speaker`, `text_problems` (as a set), kicker null or not, same
+   `kicker_paragraphs`, same `kicker_source`. Jaccard: `topics`,
+   `preview_paragraphs`, the question `evidence` paragraphs, the story
+   `paragraph`s, `search_terms`. Counts: questions, stories, terms.
+2. **v3 against v2 on the rewrite-only 43,** each v3 run against v2 with the
+   same measures, per talk. A difference counts as the prompt's effect only
+   where v3-vs-v2 agreement is below the run-1-vs-run-2 agreement by more
+   than its standard error over the talks (paired, per Miller). v2 ran once,
+   so its own run-to-run noise is taken to equal v3's.
+3. **The affected 7, read by hand in both runs:** 4725's kicker isn't the
+   lyric (another line or null with a reason); 8293 and 3130 null with a
+   reason, previews still generated where called for; 525 null; 1815, 2838,
+   3650 still the speaker's own words, and any change noted.
+4. **Output tokens per session:** `report`'s `usage.output_tokens` median
+   for each run against v2's median of 12,314 (does a clearer prompt cut
+   thinking?). Claimed only if both v3 runs fall on the same side of v2.
+5. **Every v2 gate** (mechanical gates, label check), for each run.
+
+**Before run 1** (the setup the workflow run needs, plus one list): note the
+child-run logs already in `runs/`, so run 1's can be told apart later.
+
+```bash
+W=/srv/projects/talk-metadata-work
+H=/srv/projects/talk-metadata-history/pv3-run1
+mkdir -p "$H" && ls "$W/runs" > "$H/runs-before.txt"
+```
+
+**After run 1, before run 2.** `next` and the parent pick a talk only while
+its `status` is `pending` or `failed` (§3 skip rule, `Work.status`):
+
+- `final/<id>.json` at the current input, prompt and schema version →
+  `final`, never picked again.
+- `failed/<id>.json` at the current versions → `exhausted` at attempt 2;
+  at attempt 1 it's `failed`, and `claim` would hand run 2 a retry (attempt
+  2 with run 1's answer), not a fresh try.
+- `agent_failures/<id>.json` counts outright agent failures against the
+  input, **whatever the prompt version**; at 2 the talk is `parked`.
+- `raw/<id>.json` waiting is validated by the next `claim` as an answer of
+  the current prompt; `claims/<id>` younger than 30 minutes blocks it.
+- `report` also reads every `runs/*.json` for agent failures and wall
+  times; its usage figures come from the thread ids in `final/` and
+  `failed/` only.
+
+So run 1's `final/`, `failed/` and `agent_failures/` records of the 50, and
+its child-run logs, move to the history folder; nothing is deleted. First
+save run 1's own figures while its files are in place
+(`talk_metadata.py report --ids <the 50> > "$H/report.json"`, and
+`score-labels` the same way, from the stable worktree). Then, with no
+`talk-meta` run active:
+
+```bash
+# run-2 reset (§6, prompt_version 3): makes the 50 pending again, moving, never deleting.
+set -eu
+W=${W:-/srv/projects/talk-metadata-work}
+H=${H:-/srv/projects/talk-metadata-history/pv3-run1}
+IDS=${IDS:-$(python3 -c 'import json; print(*json.load(open("/srv/projects/talk-metadata-measured/sample/pilot50.json"))["ids"])')}
+[ -f "$H/runs-before.txt" ] || { echo "no $H/runs-before.txt (made before run 1); stop" >&2; exit 1; }
+for d in final failed agent_failures runs; do
+  [ ! -e "$H/$d" ] || { echo "$H/$d exists already; stop" >&2; exit 1; }
+done
+for i in $IDS; do  # nothing in flight
+  for f in "$W/raw/$i.json" "$W/raw/$i.meta.json" "$W/claims/$i"; do
+    [ ! -e "$f" ] || { echo "in flight: $f; stop" >&2; exit 1; }
+  done
+done
+mkdir "$H/final" "$H/failed" "$H/agent_failures" "$H/runs"
+for i in $IDS; do
+  for d in final failed agent_failures; do
+    if [ -e "$W/$d/$i.json" ]; then mv -n "$W/$d/$i.json" "$H/$d/"; fi
+  done
+done
+for f in "$W"/runs/*.json; do  # run 1's child-run logs: not listed before run 1
+  [ -e "$f" ] || continue
+  grep -qxF "$(basename "$f")" "$H/runs-before.txt" || mv -n "$f" "$H/runs/"
+done
+```
+
+Then `talk_metadata.py next --ids <the 50>` must list all 50, and
+`report --ids <the 50>` must count 50 `pending`; only then start
+`pilot-pv3-2`. `test_run2_reset_in_the_spec_makes_run1s_talks_pending_again`
+runs this exact block (read from this file) on a throwaway work folder with
+a final, a failed-once, an exhausted and a parked talk, a run log from
+before and one from run 1, and a talk outside the list; and checks that it
+stops, moving nothing, when a `raw/` answer is waiting.
+
 ---
 
 ## 7. Running it in T3
@@ -1315,7 +1551,32 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      check.
    - Re-pilot: `t3 workflow start talk-meta --input '{"ids":[<pilot50.json>]}' --key pilot-pv2-1`.
      Then `report`, `score-labels` and the review.
-8. **Full run.**
+8. **prompt_version 3** (2026-12-01): the positive kicker-source test with
+   real Church examples, no lyric kickers, no sustaining kickers (§4.2), rule
+   5's one exception (§4), the prompt's other sections led by what to do;
+   workflow `talk-meta` and `talk-batch` version 6 (`talk-meta-test` and
+   `talk-batch-test` 5), `PV = 3`.
+   - **Decided 2026-12-01 (William), after the v2 re-pilot:**
+     1. No hymn or song lyric is a kicker source, even reworded into the
+        speaker's own sentence (4725).
+     2. A sustaining is not a procedural address: it gets no kicker (null,
+        with a reason), and its preview is still generated (8293, 3130). The
+        occasion-line exception stays only for introductions and closing
+        remarks (Oaks 8801, 8835, 8906).
+     3. Prompt style: say what to do, not what not to do; v3 no longer than
+        v2.
+   - Proof before locking: §4.2 (the Church's 268 2023+ kickers and the
+     pilot's 34 kicker answers under the v3 test).
+   - Ready when: the stable worktree pulled, `~/.t3/workflows/talk-meta.ts`
+     = the repo copy (v6, `PV = 3`), `prepare --ids <pilot50>` run in the
+     work folder (it writes `prompt_v3.md` and the manifest), a no-agent path
+     check, and `runs-before.txt` written (§6, "Gates under prompt_version
+     3").
+   - Re-pilot, twice: `t3 workflow start talk-meta --input '{"ids":[<pilot50.json>]}' --key pilot-pv3-1`;
+     then save its `report` and `score-labels`, run the §6 run-2 reset, and
+     start the same input with `--key pilot-pv3-2`. Then the §6 measures and
+     the review.
+9. **Full run.**
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.

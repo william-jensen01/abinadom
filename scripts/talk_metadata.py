@@ -71,7 +71,8 @@ from typing import Any, Dict, Iterable, List, Optional
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
 
-PROMPT_VERSION = 2  # 2: kicker source rules from 2023+ Church evidence, no dated-fact questions, rules renumbered
+PROMPT_VERSION = 3  # 3: positive kicker-source test with real Church examples; no lyric or sustaining/prayer kickers
+# 2: kicker source rules from 2023+ Church evidence, no dated-fact questions, rules renumbered
 SCHEMA_VERSION = 2  # 2: content_type `prayer`, the generated `title`
 PROMPT_SRC = REPO / "docs" / "talk-metadata" / f"prompt_v{PROMPT_VERSION}.md"
 PROMPT_NAME = f"prompt_v{PROMPT_VERSION}.md"
