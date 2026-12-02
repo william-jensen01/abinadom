@@ -695,24 +695,151 @@ def test_version_reports_the_api_the_workflow_needs():
 
 def test_prompt_version_matches_the_workflow_and_prompt_file():
     v = tm.cmd_version()
-    assert v["prompt_version"] == tm.PROMPT_VERSION == 2
+    assert v["prompt_version"] == tm.PROMPT_VERSION == 3
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
     assert f"const PV = {tm.PROMPT_VERSION};" in ts
-    assert tm.PROMPT_SRC.name == "prompt_v2.md" == tm.PROMPT_NAME
-    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 2)\n")
+    assert tm.PROMPT_SRC.name == "prompt_v3.md" == tm.PROMPT_NAME
+    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 3)\n")
     # older prompts stay as history
-    for old in (0, 1):
+    for old in (0, 1, 2):
         assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
+    # a prompt bump raises every workflow version (PR #39 pattern): talk-meta/talk-batch 6, the test pair 5
+    assert 'workflow("talk-batch", { version: 6,' in ts and 'workflow("talk-batch-test", { version: 5,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 6,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 5,', ts)
 
 
-def test_prompt_v2_rules_for_every_field_are_numbered_in_order():
+def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
     text = tm.PROMPT_SRC.read_text()
     section = text.split("## Rules for every field", 1)[1].split("\n## ", 1)[0]
     nums = [int(m) for m in re.findall(r"^(\d+)\. ", section, re.M)]
     assert nums == list(range(1, 8))
-    # the content-type rule is rule 5, and the cross-reference names it
-    assert re.search(r"^5\. \*\*The content type is a label only", section, re.M)
-    assert "follows rule 5:" in text and "rule 7" not in text
+    # rule 4 is the skip rule the kicker, preview and result shape point to; rule 5 the content-type rule
+    assert re.search(r"^4\. When the text can't honestly support a field", section, re.M)
+    assert re.search(r"^5\. \*\*The content type is a label", section, re.M)
+    refs = re.findall(r"rule (\d+)", text.split("## Rules for every field", 1)[1].split("\n## ", 1)[1])
+    assert refs and set(refs) == {"4"}
+
+
+def test_prompt_v3_is_no_longer_than_v2():
+    d = ROOT / "docs" / "talk-metadata"
+    assert len((d / "prompt_v3.md").read_text().split()) <= len((d / "prompt_v2.md").read_text().split())
+
+
+def _section(text, head):
+    return text.split(f"\n## {head}", 1)[1].split("\n## ", 1)[0]
+
+
+def test_prompt_v3_kicker_rules():
+    kicker = _section(tm.PROMPT_SRC.read_text(), "kicker")
+    # the v2 ban list is replaced by the positive source test (William, 2026-12-01)
+    assert "Never use as a source" not in kicker
+    assert "a sentence the speaker composed" in kicker
+    assert "**A sustaining or a prayer has no kicker:**" in kicker
+    assert "reworded" in kicker and "hymn or song" in kicker and "Hymns, no." in kicker
+    assert "**An introduction or closing remarks:**" in kicker
+
+
+# The prompt's kicker examples: real 2023+ Church kickers (measurements/kicker_sources_2023plus.json),
+# none from the pilot 50. talk id -> (kicker_source as the prompt shows it, kicker or "the same").
+V3_KICKER_EXAMPLES = {
+    8639: "True joy rests on our willingness to come closer to Christ and witness for\n  ourselves",
+    8881: "I testify that the law of tithing is a law of faith. As we obey it, we\n  demonstrate our trust in the Lord",
+    8744: "As we reach out to Him in faith, He will always be there",
+    8789: "The invitation to repent is an expression of God’s love. Saying yes to that\n  invitation is an expression of ours",
+    8752: "He was “blessed to open the last dispensation,” and we are blessed that he\n  did",
+    8835: "the conference we convene today is different because it begins with what\n  we call a solemn assembly",
+}
+
+
+def test_prompt_v3_kicker_examples_are_real_church_kickers_outside_the_pilot():
+    kicker = _section(tm.PROMPT_SRC.read_text(), "kicker")
+    examples = kicker.split("as `kicker_source` → `kicker`:", 1)[1].split("\nChecks:", 1)[0]
+    items = [" ".join(x.split()) for x in re.split(r"\n- ", "\n" + examples.strip()) if x.strip()]
+    assert len(items) == len(V3_KICKER_EXAMPLES)
+    church = {int(k["talk_id"]): k for k in json.loads(
+        (ROOT / "docs" / "talk-metadata" / "measurements" / "kicker_sources_2023plus.json").read_text())}
+    for item, (tid, src) in zip(items, V3_KICKER_EXAMPLES.items()):
+        src = " ".join(src.split())
+        assert item.startswith(src + " → "), (tid, item)
+        k = church[tid]
+        assert k["date"] >= "2023" and k["category"] in (1, 6)
+        shown = item.split(" → ", 1)[1]
+        official = k["kicker"]
+        if shown.startswith("the same"):
+            assert tm.norm(src) == tm.norm(official), tid
+        else:
+            assert shown.startswith(official), tid
+        # the shown source holds the Church's located span (case and punctuation aside)
+        assert tm.norm(k["source_span"]) in tm.norm(src), tid
+    pilot = Path("/srv/projects/talk-metadata-measured/sample/pilot50.json")
+    if pilot.exists():
+        assert not set(V3_KICKER_EXAMPLES) & set(json.loads(pilot.read_text())["ids"])
+
+
+def _run2_reset_block():
+    spec = (ROOT / "docs" / "talk-metadata" / "GENERATION_SPEC.md").read_text()
+    blocks = re.findall(r"```bash\n(.*?)```", spec, re.S)
+    [block] = [b for b in blocks if b.startswith("# run-2 reset")]
+    return block
+
+
+def _run_reset(w, hist, ids):
+    import subprocess
+    env = dict(os.environ, W=str(w.root), H=str(hist), IDS=" ".join(map(str, ids)))
+    return subprocess.run(["bash", "-c", _run2_reset_block()], env=env, capture_output=True, text=True)
+
+
+def test_run2_reset_in_the_spec_makes_run1s_talks_pending_again(work, tmp_path):
+    """§6 "Gates under prompt_version 3": after run 1, the reset block moves what marks a talk done
+    (or counts against it) to the history folder, so `next` lists every talk again with attempt 1."""
+    w = work
+    good = good_raw()
+    ids = [1, 2, 3, 4]
+    for tid in ids + [5]:
+        tm.write_atomic(w.input(tid), tm.dump(make_input(talk_id=tid)))
+
+    def answer(tid, raw, attempt):
+        tm.write_atomic(w.raw(tid), tm.dump(dict(raw, talk_id=tid)))
+        tm.write_atomic(w.raw_meta(tid), tm.dump({"attempt": attempt, "thread_id": f"t-{tid}-{attempt}"}))
+        tm.cmd_validate(w, [tid])
+
+    hist = tmp_path / "history" / "pv3-run1"
+    (w.root / "runs").mkdir(parents=True)
+    tm.write_atomic(w.root / "runs" / "older.json", tm.dump({"talks": []}))
+    hist.mkdir(parents=True)
+    (hist / "runs-before.txt").write_text("older.json\n")  # `ls runs` before run 1
+    # run 1: 1 final, 2 failed once, 3 exhausted, 4 parked, 5 (not in the list) final
+    answer(1, good, 1)
+    answer(2, make_result(search_terms=["faith"]), 1)
+    answer(3, make_result(search_terms=["faith"]), 1)
+    answer(3, make_result(search_terms=["faith"]), 2)
+    tm.cmd_release(w, "r-1", [], count_failure=[4, 4], reason="timeout")
+    answer(5, good, 1)
+    tm.write_atomic(w.root / "runs" / "run1-child.json", tm.dump({"talks": []}))
+    assert [w.status(t) for t in ids] == ["final", "failed", "exhausted", "parked"]
+    assert tm.cmd_next(w, ids) == [2]  # without the reset run 2 would only retry talk 2
+
+    # a raw answer waiting: the block stops and moves nothing
+    tm.write_atomic(w.raw(2), tm.dump(good))
+    res = _run_reset(w, hist, ids)
+    assert res.returncode != 0 and "in flight" in res.stderr
+    assert w.final(1).exists() and not (hist / "final").exists()
+    w.raw(2).unlink()
+
+    res = _run_reset(w, hist, ids)
+    assert res.returncode == 0, res.stderr
+    assert tm.cmd_next(w, ids) == ids
+    assert tm.cmd_report(w, ids)["counts"]["pending"] == 4
+    assert all(j["attempt"] == 1 and "previous" not in j for j in tm.cmd_claim(w, "run-2", ids)["jobs"])
+    # moved, not deleted; talk 5 and the older run log stay
+    assert sorted(p.name for p in (hist / "final").iterdir()) == ["1.json"]
+    assert sorted(p.name for p in (hist / "failed").iterdir()) == ["2.json", "3.json"]
+    assert sorted(p.name for p in (hist / "agent_failures").iterdir()) == ["4.json"]
+    assert sorted(p.name for p in (hist / "runs").iterdir()) == ["run1-child.json"]
+    assert w.status(5) == "final" and (w.root / "runs" / "older.json").exists()
+    # a second reset into the same history folder refuses instead of mixing runs
+    res = _run_reset(w, hist, ids)
+    assert res.returncode != 0 and "exists already" in res.stderr
 
 
 # ---------------------------------------------------------------------------
