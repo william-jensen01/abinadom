@@ -6,6 +6,8 @@ import copy
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -396,6 +398,8 @@ def test_validate_moves_raw_to_final_with_provenance_and_reruns_harmlessly(work)
     before = work.final(1234).read_bytes()
     [again] = tm.cmd_validate(work, [1234])
     assert again["status"] == "final" and again["already"]
+    # api 7: the re-run names the thread that wrote the record, so the workflow can tell its own verdict (1386).
+    assert (again["run_id"], again["attempt"], again["thread_id"]) == (final["provenance"]["run_id"], 1, "t-1")
     assert work.final(1234).read_bytes() == before
     assert tm.cmd_next(work) == []
     assert tm.cmd_report(work)["counts"]["final"] == 1
@@ -417,6 +421,9 @@ def test_failure_then_retry_then_exhausted(work):
     assert tm.cmd_next(work) == [1234]  # one retry left
     [again] = tm.cmd_validate(work, [1234])  # no raw: reports the stored failure, changes nothing
     assert again["status"] == "failed" and again["already"]
+    # api 7 (PILOT_V5, 1386): a save step the engine ran twice gets this, and must still see its retry.
+    assert again["retry"] and again["attempt"] == 1
+    assert (again["run_id"], again["thread_id"]) == (rec["provenance"]["run_id"], rec["provenance"]["thread_id"])
     put_raw(work, make_result(search_terms=["faith"]), attempt=2)
     [res2] = tm.cmd_validate(work, [1234])
     assert res2["status"] == "failed" and not res2["retry"]
@@ -554,6 +561,41 @@ def test_a_surname_that_is_an_ordinary_word_needs_a_name_or_title():
     assert tm.names_speaker("elder child", inp, paras[0]["text"])
     assert tm.names_speaker("john child talk", inp, paras[0]["text"])
     assert not tm.YEAR.search("ten virgins") and tm.YEAR.search("1830 restoration")
+
+
+def test_a_namesake_named_in_the_talk_is_not_the_speaker():
+    # PILOT_V5 1386 / 8006: the speaker's ancestor, named with his own given name in the talk.
+    text = "my great-great-grandfather, John Tanner, joined the Church. John Tanner believed them."
+    inp = make_input(speaker_name="N. Eldon Tanner", speaker_surname="Tanner", paragraphs=[{"p": 1, "text": text}])
+    assert not tm.names_speaker("john tanner", inp, text)
+    assert not tm.names_speaker("john tanner's conversion", inp, text)
+    assert tm.names_speaker("eldon tanner", inp, text)
+    assert tm.names_speaker("president tanner", inp, text)
+    assert tm.names_speaker("tanner", inp, text)  # "tanner" is in 1 GC talk in lowercase, below the minimum
+    assert tm.names_speaker("tanner on morality", inp, text)
+    # A given name the talk never puts before the surname is no namesake.
+    assert tm.names_speaker("william tanner", inp, text)
+
+
+def test_a_surname_used_as_an_ordinary_word_in_other_talks_needs_a_name_or_title():
+    # PILOT_V5 325: Elder Young's talk never writes "young" in lowercase, but 3,469 GC talks do.
+    text = "Brother Young, I find it much harder here to withstand temptation."
+    inp = make_input(speaker_name="Clifford E. Young", speaker_surname="Young", paragraphs=[{"p": 1, "text": text}])
+    assert tm.surname_words()["young"] >= tm.ORDINARY_WORD_MIN_TALKS
+    assert not tm.names_speaker("temptation for young people", inp, text)
+    assert tm.names_speaker("elder young", inp, text) and tm.names_speaker("clifford young", inp, text)
+    # Below the minimum (typos, URLs, one-offs) the bare surname still names the speaker.
+    assert tm.surname_words().get("nelson", 0) < tm.ORDINARY_WORD_MIN_TALKS
+    inp2 = make_input(speaker_name="Russell M. Nelson", speaker_surname="Nelson", paragraphs=[{"p": 1, "text": "x"}])
+    assert tm.names_speaker("nelson on prophets", inp2, "x")
+    # Accented surnames are one word, not split ("González" -> "gonzález").
+    assert tm.surname_key("González") == "gonzález" and "lez" not in tm.surname_words()
+
+
+def test_surname_words_file_covers_the_corpus():
+    d = json.loads(tm.SURNAME_WORDS.read_text())
+    assert d["talks"] == 5911 and not d["errors"] and d["min_talks"] == tm.ORDINARY_WORD_MIN_TALKS
+    assert {"young", "child", "strong", "oaks"} <= {k for k, n in d["talks_lowercase"].items() if n >= d["min_talks"]}
 
 
 # ---------------------------------------------------------------------------
@@ -812,9 +854,10 @@ def test_prompt_version_matches_the_workflow_and_prompt_file():
     # older prompts stay as history
     for old in (0, 1, 2, 3, 4):
         assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
-    # a prompt bump raises every workflow version (PR #39 pattern): talk-meta/talk-batch 8, the test pair 7
-    assert 'workflow("talk-batch", { version: 8,' in ts and 'workflow("talk-batch-test", { version: 7,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 8,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 7,', ts)
+    # a prompt bump raises every workflow version (PR #39 pattern); v9 (PILOT_V5's save re-run fix) raised them
+    # again with the prompt unchanged: talk-meta/talk-batch 9, the test pair 8
+    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -1461,10 +1504,23 @@ def test_draw_sample_forces_untitled_talks_up_to_the_minimum_and_keeps_pilot50s_
                if talks[t].get("untitled")) == 5
 
 
+def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
+    # PILOT_V5 1386: the engine ran save- again, the second validate returned `already`, the retry was skipped.
+    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    assert "thread_id: Schema.optional(Schema.NullOr(Schema.String))" in ts
+    assert "if (verdict?.already && verdict.run_id === run.id && verdict.attempt === attempt) {" in ts
+    # the fix sits inside the "done" branch: the `else` (a failed save) still belongs to `saved.outcome`
+    assert re.search(r'if \(saved\.outcome === "done"\) \{.*?\n          \}\n          else \{\n            saveFailed', ts, re.S)
+    assert "verdict = { ...verdict, already: false };" in ts
+    # The retry and the counts still read `already` only after that: an old record stays old.
+    assert "!v.already && !first.saveFailed" in ts and "if (v.already) continue;" in ts
+    assert "save_twice_ids" in ts
+
+
 def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
-    assert 'workflow("talk-batch", { version: 8,' in ts and 'workflow("talk-batch-test", { version: 7,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 8,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 7,', ts)
+    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
     assert "const POOL = 10;" in ts and "GROUP" not in ts
     # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
     for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",
@@ -1473,3 +1529,333 @@ def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
                  "`release-raw-${id}-a${attempt}`", '"hash-before"', '"hash-after"'):
         assert name in ts, name
     assert '"hash", "--without-outputs"' in ts and "--skip-written" not in ts
+
+
+# ---------------------------------------------------------------------------
+# v9 hardening before the full run (GENERATION_SPEC §8 step 11)
+# ---------------------------------------------------------------------------
+
+WORKFLOW_TS = ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts"
+REAL_WORK = Path("/srv/projects/talk-metadata-work")
+
+
+def _rate_log(path, name, stamp, info):
+    path.mkdir(parents=True, exist_ok=True)
+    line = {"event": {"payload": {"type": "rate_limit_event", "rate_limit_info": info}}}
+    with open(path / f"events.{name}.log", "a", encoding="utf-8") as f:
+        f.write(f"[{stamp}] NTIVE: {json.dumps(line)}\n")
+
+
+def _stamp(t):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def test_usage_reset_gives_the_blocked_windows_reset_from_the_newest_rate_limit_info(tmp_path):
+    now = tm.time.time()
+    logs = tmp_path / "logs"
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] is None  # no logs: the workflow waits its fixed time
+    win = lambda u, r, st="allowed": {"utilization": u, "resetsAt": int(r), "status": st}
+    # An older line says rejected, a newer one in another file says allowed: the newer one wins.
+    _rate_log(logs, "a", _stamp(now - 600), {"status": "rejected", "unifiedWindows": {
+        "five_hour": win(1.0, now + 3000, "rejected"), "seven_day": win(0.5, now + 90000)}})
+    _rate_log(logs, "b", _stamp(now - 60), {"status": "allowed", "unifiedWindows": {
+        "five_hour": win(0.2, now + 3000), "seven_day": win(0.5, now + 90000)}})
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] is None
+    # The newest shows the five-hour window full: its reset.
+    _rate_log(logs, "a", _stamp(now - 30), {"status": "rejected", "unifiedWindows": {
+        "five_hour": win(1.0, now + 3000, "rejected"), "seven_day": win(0.9, now + 90000)}})
+    out = tm.cmd_usage_reset(logs, now)
+    assert out["reset_at"] == int(now + 3000) and out["blocked"] == ["five_hour"]
+    # Both windows blocked: the later reset (a seven-day block outlasts the five-hour one).
+    _rate_log(logs, "b", _stamp(now - 10), {"status": "rejected", "unifiedWindows": {
+        "five_hour": win(1.0, now + 3000, "rejected"), "seven_day": win(1.0, now + 500000)}})
+    out = tm.cmd_usage_reset(logs, now)
+    assert out["reset_at"] == int(now + 500000) and out["blocked"] == ["five_hour", "seven_day"]
+    # Top-level only (no unifiedWindows), and a reset already past is no reset.
+    logs2 = tmp_path / "logs2"
+    _rate_log(logs2, "c", _stamp(now - 5), {"status": "rejected", "resetsAt": int(now + 100), "rateLimitType": "five_hour"})
+    assert tm.cmd_usage_reset(logs2, now)["reset_at"] == int(now + 100)
+    assert tm.cmd_usage_reset(logs2, now + 200)["reset_at"] is None
+    assert tm.cmd_usage_reset(logs, now + 4000)["blocked"] == ["seven_day"]  # the five-hour reset has passed
+    # A newest line older than the lookback doesn't count.
+    assert tm.cmd_usage_reset(logs2, now + tm.USAGE_LOG_LOOKBACK_SECONDS + 60)["reset_at"] is None
+    assert tm.main(["usage-reset", "--provider-logs", str(logs2)]) == 0
+
+
+def test_usage_reset_finds_rate_limit_info_at_any_depth(tmp_path):
+    # T3 also reads a rejection from inside an assistant message (isClaudeBlockedAssistantRateLimit:
+    # api_error_params.rate_limit_info); usage-reset must find it there as well as at the top level.
+    now = tm.time.time()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+
+    def write(name, stamp, event, where=logs):
+        with open(where / f"events.{name}.log", "a", encoding="utf-8") as f:
+            f.write(f"[{stamp}] NTIVE: {json.dumps(event)}\n")
+
+    nested = {"event": {"payload": {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "text", "text": "API Error: Request rejected (429)"}],
+        "api_error_params": {"rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour",
+                                                 "resetsAt": int(now + 1234)}}}}}}
+    write("a", _stamp(now - 20), nested)
+    out = tm.cmd_usage_reset(logs, now)
+    assert out["reset_at"] == int(now + 1234)
+    # Nested at/over-limit windows count the same way as top-level ones; an allowed nested info doesn't block.
+    write("a", _stamp(now - 10), {"event": {"payload": {"message": {"api_error_params": {"rate_limit_info": {
+        "status": "allowed", "unifiedWindows": {"seven_day": {"utilization": 1.0, "resetsAt": int(now + 9000)}}}}}}}})
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] == int(now + 9000)
+    assert tm.cmd_usage_reset(logs, now)["blocked"] == ["seven_day"]
+    write("a", _stamp(now - 5), {"event": {"payload": {"message": {"api_error_params": {"rate_limit_info": {
+        "status": "allowed", "resetsAt": int(now + 50)}}}}}})
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] is None
+    # A newer top-level rejected info (the old shape) still wins.
+    _rate_log(logs, "b", _stamp(now - 1), {"status": "rejected", "resetsAt": int(now + 777)})
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] == int(now + 777)
+    # Several infos in one event: the blocked one is used.
+    logs2 = tmp_path / "logs2"
+    logs2.mkdir()
+    write("c", _stamp(now - 3), {"event": {"payload": {"rate_limit_info": {"status": "allowed"},
+        "message": {"api_error_params": {"rate_limit_info": {"status": "rejected", "resetsAt": int(now + 42)}}}}}}, logs2)
+    assert tm.cmd_usage_reset(logs2, now)["reset_at"] == int(now + 42)
+
+
+def test_release_counts_one_failure_once_per_run_and_attempt(work):
+    # PILOT_V5: the engine re-ran 48 raw-, 8 save-, 1 claim- steps; a re-run release- must not park a talk.
+    tm.cmd_claim(work, "r-1", [1234])
+    a = tm.cmd_release(work, "r-1", [1234], count_failure=[1234], reason="timeout", attempt=1)
+    b = tm.cmd_release(work, "r-1", [1234], count_failure=[1234], reason="timeout", attempt=1)
+    assert a["parked"] == [] and b["parked"] == [] and b["duplicate"] == [1234]
+    assert work.agent_failure_count(1234) == 1 and work.status(1234) == "pending"
+    rec = json.loads(work.agent_failures(1234).read_text())
+    assert [(f["run"], f["attempt"]) for f in rec["failures"]] == [("r-1", 1)]
+    # A second real failure (another run, or the same run's other attempt) parks it.
+    assert tm.cmd_release(work, "r-2", [], count_failure=[1234], reason="timeout", attempt=1)["parked"] == [1234]
+    assert work.status(1234) == "parked"
+    # The CLI takes --attempt.
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    args = ["--work", str(work.root), "release", "--run", "r-9", "--attempt", "2", "5678", "--count-failure", "5678", "--reason", "x"]
+    assert tm.main(args) == 0 and tm.main(args) == 0
+    assert work.agent_failure_count(5678) == 1
+
+
+def test_release_takes_several_runs_for_the_final_pass(work):
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    tm.write_atomic(work.input(9012), tm.dump(make_input(talk_id=9012)))
+    tm.cmd_claim(work, "child-1", [1234])
+    tm.cmd_claim(work, "child-2", [5678])
+    tm.cmd_claim(work, "someone-else", [9012])
+    assert tm.main(["--work", str(work.root), "release", "--run", "child-1", "--run", "child-2", "--with-raw",
+                    "1234", "5678", "9012"]) == 0
+    assert not work.claim(1234).exists() and not work.claim(5678).exists() and work.claim(9012).exists()
+
+
+def _1386():
+    rec = json.loads((REAL_WORK / "failed" / "1386.json").read_text())
+    inp = json.loads((REAL_WORK / "inputs" / "1386.json").read_text())
+    return rec, inp
+
+
+@pytest.mark.skipif(not (REAL_WORK / "failed" / "1386.json").exists(), reason="the pilot's work folder isn't here")
+def test_revalidate_passes_1386s_stored_first_answer_and_keeps_its_provenance(tmp_path):
+    # PILOT_V5 1386: the first answer failed the v8 speaker check that v9 fixed ("the tanner's vat" namesake
+    # rule); `next` would send it to Haiku for a retry told to drop a correct term.
+    rec, inp = _1386()
+    w = tm.Work(tmp_path / "w")
+    tm.write_atomic(w.input(1386), tm.dump(inp))
+    tm.write_atomic(w.manifest, (REAL_WORK / "manifest.json").read_bytes())
+    rec = dict(rec, provenance=dict(rec["provenance"], input_sha256=w.input_sha(1386)))
+    tm.write_atomic(w.failed(1386), tm.dump(rec))
+    assert w.status(1386) == "failed" and tm.cmd_next(w) == [1386]
+    [out] = tm.cmd_revalidate(w, [1386])
+    assert out["status"] == "final" and out["revalidated"] and out["earlier_reasons"] == rec["reasons"]
+    final = json.loads(w.final(1386).read_text())
+    prov, old = final["provenance"], rec["provenance"]
+    for k in ("run_id", "thread_id", "attempt", "started_at", "generated_at", "model_actual", "prompt_sha256"):
+        assert prov[k] == old[k], k
+    assert prov["revalidated"]["earlier_reasons"] == rec["reasons"] and prov["validated_at_first"] == old["validated_at"]
+    assert "earlier_attempts" not in prov  # the same answer, not an earlier attempt
+    assert not w.failed(1386).exists() and not w.raw(1386).exists() and not w.raw_meta(1386).exists()
+    assert tm.cmd_next(w) == []
+
+
+def test_revalidate_a_still_failing_answer_keeps_its_retry_and_leaves_other_talks_alone(work):
+    put_raw(work, make_result(search_terms=["faith"]))
+    tm.cmd_validate(work, [1234])
+    before = json.loads(work.failed(1234).read_text())
+    [out] = tm.cmd_revalidate(work, [1234])
+    assert out["status"] == "failed" and out["retry"] and out["attempt"] == 1 and out["revalidated"]
+    after = json.loads(work.failed(1234).read_text())
+    assert after["raw"] == before["raw"] and after["attempt"] == 1
+    assert after["provenance"]["thread_id"] == "t-1" and after["provenance"]["run_id"] == "r-1"
+    assert "earlier_attempts" not in after["provenance"] and tm.cmd_next(work) == [1234]
+    # A talk a run holds, a pending talk and a final talk are not touched.
+    tm.cmd_claim(work, "r-2", [1234])
+    assert tm.cmd_revalidate(work, [1234])[0]["revalidated"] is False
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    assert tm.cmd_revalidate(work, [5678])[0] == {"talk_id": 5678, "status": "pending", "errors": [], "revalidated": False,
+                                                  "why": "only a current failed/ record is revalidated"}
+    assert tm.main(["--work", str(work.root), "revalidate", "5678"]) == 0
+
+
+def test_revalidate_a_fixed_answer_moves_it_to_final(work, monkeypatch):
+    put_raw(work, good_raw())
+    monkeypatch.setattr(tm, "GENERIC_TERMS", tm.GENERIC_TERMS | {"peace"})  # yesterday's stricter check
+    tm.cmd_validate(work, [1234])
+    assert work.status(1234) == "failed"
+    monkeypatch.undo()
+    [out] = tm.cmd_revalidate(work, [1234])
+    assert out["status"] == "final"
+    prov = json.loads(work.final(1234).read_text())["provenance"]
+    assert prov["attempt"] == 1 and prov["thread_id"] == "t-1" and prov["generated_at"] == "e"
+    assert any("generic stop list" in r for r in prov["revalidated"]["earlier_reasons"])
+
+
+# The real 8452 P2 (v9 review S3): "Sacred Grove" then two U+FEFF before the em dash.
+P8452 = ("This sacred shout was first given in this dispensation at the dedication of the Kirtland Temple on March 27, "
+         "1836. It is now given at the dedication of each temple. It is a sacred tribute to the Father and the Son, "
+         "symbolizing the reaction of the multitude when the Savior made His triumphal entry into Jerusalem. It also "
+         "reaffirms what young Joseph experienced that day in the Sacred Grove﻿﻿—namely, that the Father "
+         "and the Son are two glorified Beings, whom we worship and praise.")
+
+
+def test_invisible_format_characters_dont_break_exact_copy_checks():
+    if (REAL_WORK / "inputs" / "8452.json").exists():
+        real = json.loads((REAL_WORK / "inputs" / "8452.json").read_text())
+        assert {p["p"]: p["text"] for p in real["paragraphs"]}[2] == P8452
+    quote = "young Joseph experienced that day in the Sacred Grove—namely, that the Father and the Son"
+    assert quote not in P8452  # what v8 compared: a visibly exact quote fails
+    assert tm.loose(quote) in tm.loose(P8452)
+    assert tm.drop_cf(P8452) == P8452.replace("﻿", "")
+    # Every Cf character goes, on either side; nothing visible does.
+    assert tm.loose("a­b​c‎d﻿e") == "abcde"
+    assert tm.loose("Grove — namely “x”") == 'Grove — namely "x"'
+    assert tm.drop_cf("plain ascii") == "plain ascii"
+    paras = list(PARAS)
+    paras[1] = P8452
+    inp = make_input(paragraphs=[{"p": i + 1, "text": t} for i, t in enumerate(paras)])
+    r = dict(good_raw(), stories=[{"label": "the first vision grove", "kind": "historical", "paragraph": 2, "quote": quote}])
+    assert tm.check_result(r, inp) == []
+    # The kicker's word overlap and its exact-copy check: a soft hyphen inside a word doesn't split it.
+    paras[2] = "Prayer brings peace to the weary soul. As we pray to our Heavenly Father, He hears us and He an­swers in His own time."
+    inp = make_input(paragraphs=[{"p": i + 1, "text": t} for i, t in enumerate(paras)])
+    r = make_result(kicker="Prayer brings peace to the weary soul, and our Heavenly Father hears us and answers in His own time.",
+                    kicker_source="He hears us and He answers in His own time.", kicker_paragraphs=[3],
+                    stories=[{"label": "the first vision grove", "kind": "historical", "paragraph": 2, "quote": quote}])
+    assert tm.check_result(r, inp) == []
+    assert tm.kicker_overlap("He an­swers us", "He answers us", "") == 1.0
+
+
+def test_cf_scan_counts_format_characters_in_the_inputs(work):
+    tm.write_atomic(work.input(8452), tm.dump(make_input(talk_id=8452, paragraphs=[{"p": 1, "text": P8452}],
+                                                         speaker_name="Soft­Hyphen")))
+    out = tm.cmd_cf_scan(work)
+    assert out["inputs"] == 2 and out["talks_with_cf"] == 1
+    assert out["by_char"] == {"U+FEFF ZERO WIDTH NO-BREAK SPACE": 2, "U+00AD SOFT HYPHEN": 1}
+    assert out["talks"] == {8452: {"U+FEFF ZERO WIDTH NO-BREAK SPACE": 2, "U+00AD SOFT HYPHEN": 1}}
+    assert tm.cmd_cf_scan(work, [1234])["talks_with_cf"] == 0
+    assert tm.main(["--work", str(work.root), "cf-scan"]) == 0
+
+
+def test_a_missing_surname_words_file_is_loud(work, monkeypatch, tmp_path):
+    assert tm.cmd_version()["surname_words"] > 0
+    monkeypatch.setattr(tm, "SURNAME_WORDS", tmp_path / "nope.json")
+    monkeypatch.setattr(tm, "_surname_words", None)
+    assert tm.cmd_version()["surname_words"] is None  # the workflow's pick step refuses to start
+    put_raw(work, good_raw())
+    with pytest.raises(tm.SurnameWordsMissing):
+        tm.cmd_validate(work, [1234])
+    # Nothing moved: the answer waits in raw/ and keeps its attempt, never failed for a missing file.
+    assert work.raw(1234).exists() and not work.failed(1234).exists() and not work.final(1234).exists()
+    ts = WORKFLOW_TS.read_text()
+    assert "if (!v.surname_words) return yield* Effect.fail(" in ts
+
+
+def test_workflow_v9_counts_only_talk_specific_failures():
+    ts = WORKFLOW_TS.read_text()
+    m = re.search(r"const TALK_FAILURE_RE = /(.+)/i;", ts)
+    talk_re = re.compile(m[1], re.I)
+    usage_re = re.compile(re.search(r"const USAGE_RE = /(.+)/i;", ts)[1], re.I)
+
+    def counts(reason):
+        return not usage_re.search(reason) and bool(talk_re.search(reason))
+
+    # Strings from the T3 0.1.14 server.
+    for r in ("the agent's turn was stopped: it was not done after 15m",
+              "the agent did not return a result: its turn ended with none accepted",
+              "the agent's result did not fit: expected a number at talk_id",
+              "the agent's turn was cut short: Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread.",
+              "the agent's turn was cut short: The prompt is too long for the selected model's context window."):
+        assert counts(r), r
+    for r in ("the agent's turn was cut short: API Error: Connection error.",
+              "the agent's turn was cut short: Claude gave up after repeated API errors.",
+              "the agent's turn was cut short: Claude gave up after repeated malformed tool calls.",
+              "the agent could not be started: provider session failed",
+              "the agent's turn was cut short: OAuth token has expired. Please run /login",
+              "the agent's turn was cut short: Claude API rate limit reached. Try again later.",
+              "the agent's turn was cut short: You've hit your limit · resets 3pm"):
+        assert not counts(r), r
+    # Decided inside the journaled release step, with the wall-time guard on timeouts, and recorded per attempt.
+    assert 'const counted = log.agent === "failed" && talkSpecific(log.reason) && !slept && !probe;' in ts
+    assert '"release", "--run", run.id, "--attempt", String(attempt), String(id),' in ts
+    assert "const TIMEOUT_WALL_MAX_S = 20 * 60;" in ts
+
+
+def test_workflow_v9_streak_waits_and_final_pass():
+    ts = WORKFLOW_TS.read_text()
+    # after-: the streak comes from the journaled one before the step, never changed inside it.
+    assert 'const nextStreak = log.agent === "failed" ? streak + 1 : 0;' in ts
+    assert "streak = log.agent" not in ts and "return { stop: s, streak: nextStreak, log_error: logError };" in ts
+    # Usage waits: until the reset, from a journaled step; a time cap, not a count.
+    assert "MAX_USAGE_WAITS" not in ts and "const MAX_BLOCKED_MS = 9 * 24 * 3600_000;" in ts
+    assert "const USAGE_WAIT_MAX_S = 6 * 3600;" in ts and "Math.min(u.reset_at - u.now + USAGE_MARGIN_S, USAGE_WAIT_MAX_S)" in ts
+    assert '`usage-reset-${label}-a${attempt}`' in ts and 'tm("usage-reset", ...logs)' in ts
+    assert '`usage-wait-${label}-a${attempt}`' in ts and '`probe-${label}-a${attempt}`' in ts
+    # The final pass and the children's run ids it releases.
+    assert '"sweep-pick"' in ts and "`sweep-${n}`" in ts and 'run_id: Schema.String' in ts
+    assert 'childRuns.flatMap((r) => ["--run", r])' in ts
+
+
+def test_workflow_v9_probe_is_never_counted_and_only_an_answer_unblocks():
+    # Review fix 1: in a hanging outage the probe's timeout must not count a second strike against its talk, and a
+    # probe that failed outright for any reason is still blocked (the pool of 10 doesn't start).
+    ts = WORKFLOW_TS.read_text()
+    assert "probe: Schema.optional(Schema.Boolean)," in ts
+    assert "const probe = payload.probe === true;" in ts
+    assert 'log.agent === "failed" && (probe || looksLikeUsage(log.reason) || nextStreak >= FAIL_STREAK)' in ts
+    assert "childPayload(first, attempt, true)" in ts
+    assert "const blocked = probeTalks.length > 0 && probeTalks.every((t) => t.ended_at === null);" in ts
+    assert "took(`${label} probe`, attempt, pr.value, blocked);" in ts and "if (!blocked) blockedSince = null;" in ts
+    # Each probe takes a talk not yet probed in this batch, so one talk that always times out can't block every probe.
+    assert "const fresh = left.filter((id) => !probed.includes(id));" in ts and "probed.push(...first);" in ts
+    # Unique, stable step and child names.
+    assert "`probe-pick-${label}-a${attempt}`" in ts and "key: `${run.id}/pv${PV}/${label}/a${attempt}/probe/`," in ts
+
+
+def test_workflow_v9_probe_stops_when_every_pending_talk_was_probed_and_usage_is_clear():
+    # A batch whose pending talks all fail on their own (e.g. all time out): no probe answers and a probe's failure
+    # isn't counted, so cycling probes would run to the 9-day cap. Once every pending talk was probed and the latest
+    # usage-reset showed no block, probe-pick returns [] and the pool runs (counted failures park them at 2).
+    ts = WORKFLOW_TS.read_text()
+    assert "lastReset = u;" in ts
+    assert ("const usageClear = lastReset !== null && lastReset.reset_at === null && lastReset.blocked.length === 0"
+            " && lastReset.error === null;") in ts
+    # Decided inside the journaled probe-pick step, so a replay gets the same answer.
+    assert "Effect.map((v: any) => probePick(v as number[], probed, usageClear))" in ts
+    assert "if (first.length) {" in ts  # [] skips the probe child and runs the pool
+    # The pick itself, run by node on the function's own source.
+    m = re.search(r"^const probePick = .*?^};$", ts, re.S | re.M)
+    assert m, "probePick not found"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = m.group(0) + """
+const cases = [
+  [[1, 2, 3], [], true], [[1, 2, 3], [1], false], [[1, 2, 3], [1, 2, 3], false], [[1, 2, 3], [1, 2, 3], true],
+  [[2, 3], [1, 2, 3], true], [[], [1], true], [[], [1], false],
+];
+console.log(JSON.stringify(cases.map(([l, p, c]) => probePick(l, p, c))));
+"""
+    out = subprocess.run([node, "--experimental-strip-types", "--input-type=module-typescript", "-e", js],
+                         capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [[1], [2], [1], [], [], [], []]

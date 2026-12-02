@@ -20,7 +20,7 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 each one's attempt (2 after one failure, with the
                                 errors and the previous answer) and the input's
                                 `generate` (the workflow's per-talk schema)
-  release --run R <ids> [--count-failure ids --reason R] [--with-raw]
+  release --run R [--run R2 ...] <ids> [--count-failure ids --reason R --attempt N] [--with-raw]
                                 drop this run's claims on talks with no raw/
                                 (with --with-raw, on these talks regardless);
                                 count outright agent failures (parked at 2)
@@ -56,6 +56,15 @@ work folder: the agents run in the work folder with full access.
   testwork --out DIR            a throwaway work folder for the fake-agent
                                 workflow tests (talk-meta-test)
   version                       the api the workflow checks before it starts
+                                (and whether surname_words.json is there)
+  usage-reset [--provider-logs DIR]
+                                when the usage block ends: the latest resetsAt
+                                of a window the newest rate_limit_info in T3's
+                                provider logs shows at or over its limit
+  revalidate <ids>              validate a failed/ record's stored answer again
+                                under today's checks (keeps its provenance)
+  cf-scan [--ids ...]           count invisible format characters (Unicode Cf)
+                                in the inputs; the checks drop them
 
 labels, sample and prepare read the dbs (set SCI_DB_DIR in a worktree); the
 other commands touch only the work folder.
@@ -193,7 +202,10 @@ KICKER_OVERLAP_MIN = 0.85
 
 
 def kicker_overlap(kicker: str, source_text: str, talk_text: str) -> float:
-    """|K ∩ (P ∪ (N ∩ T))| / |K| (§4.2), P = the kicker_paragraphs text."""
+    """|K ∩ (P ∪ (N ∩ T))| / |K| (§4.2), P = the kicker_paragraphs text. Invisible
+    format characters are dropped first (drop_cf): norm would turn one inside a
+    word into a space."""
+    kicker, source_text, talk_text = drop_cf(kicker), drop_cf(source_text), drop_cf(talk_text)
     k = set(content(kicker))
     credit = named(kicker) & set(content(talk_text))
     return score(k, set(content(source_text)) | credit)
@@ -204,8 +216,20 @@ def kicker_overlap(kicker: str, source_text: str, talk_text: str) -> float:
 # ---------------------------------------------------------------------------
 
 
+def drop_cf(s: str) -> str:
+    """s without Unicode format characters (category Cf: U+FEFF, U+00AD soft hyphen,
+    zero-width and bidi marks). They're invisible, so a quote copied from the talk
+    as it reads can't hold them, while some inputs do: 8452 P2 has "Sacred
+    Grove\ufeff\ufeff—namely" (v9 review S3; `cf-scan` counts them)."""
+    if s.isascii():
+        return s
+    return "".join(c for c in s if c < "\x80" or unicodedata.category(c) != "Cf")
+
+
 def loose(s: str) -> str:
-    """Whitespace and quote marks normalized, nothing else (§4.2 / §4.6 substring checks)."""
+    """Whitespace and quote marks normalized and invisible format characters
+    dropped, nothing else (§4.2 / §4.6 substring checks)."""
+    s = drop_cf(s)
     s = s.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     return re.sub(r"\s+", " ", s).strip()
 
@@ -911,20 +935,71 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
 YEAR = re.compile(r"\b(18|19|20)\d\d\b")
 
 
+SURNAME_WORDS = REPO / "docs" / "talk-metadata" / "measurements" / "surname_words.json"
+# A surname counts as an ordinary word when at least this many GC talks use it in lowercase. Measured
+# (PILOT_V5, all 5,911 talks): the words in 1–2 talks are typos, URLs and one-offs ("teh", "facebook.com/
+# russell.m.nelson", "the tanner's vat", "smith" misprinted for "saith"); from 3 on they're real words
+# ("oaks", "hawk", "mason", "young" 3,469). gong and jack (2 each) fall below: the bare surname still counts.
+ORDINARY_WORD_MIN_TALKS = 3
+
+
+class SurnameWordsMissing(RuntimeError):
+    pass
+
+
+_surname_words: Optional[Dict[str, int]] = None
+
+
+def surname_key(surname: str) -> str:
+    """The surname's last word, lowercased, accents kept ("González" -> "gonzález")."""
+    parts = (surname or "").split()
+    return parts[-1].lower() if parts else ""
+
+
+def surname_words() -> Dict[str, int]:
+    """surname_key -> how many GC talks use that word in lowercase ("young" 3,469,
+    "tanner" 1). Built once from every talk's prepared text by `surname-words`
+    (§4.7, PILOT_V5). A missing file is an error, never {}: without it the speaker
+    check would quietly get stricter (v9 review S5). `version` reports it, and the
+    workflow's pick step refuses to start without it."""
+    global _surname_words
+    if _surname_words is None:
+        if not SURNAME_WORDS.exists():
+            raise SurnameWordsMissing(f"{SURNAME_WORDS} is missing: run `talk_metadata.py surname-words` "
+                                      f"(the speaker check needs it, §4.7)")
+        _surname_words = read_json(SURNAME_WORDS)["talks_lowercase"]
+    return _surname_words
+
+
+def lowercase_use(word: str, text: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) is not None
+
+
 def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
-    """§4.7 "leave out speaker names". The surname counts on its own only when
-    the talk never uses it as an ordinary lowercase word (Elder Child, Elder
-    Strong); otherwise the term must also hold a given name or the title."""
+    """§4.7 "leave out speaker names". A term holding the surname with one of the
+    speaker's given names or a title names the speaker. The bare surname does
+    too, except (PILOT_V5, 325/1386/8006):
+    (a) after another given name that the talk itself puts before that surname:
+        "john tanner" in N. Eldon Tanner's talk about his great-great-grandfather,
+        "heinrich eyring" in Henry B. Eyring's;
+    (b) when the surname is also an ordinary lowercase word, in this talk or in
+        at least ORDINARY_WORD_MIN_TALKS GC talks (surname_words): "temptation for
+        young people" (Elder Young), Elder Child, Elder Strong."""
+    term, talk_text = drop_cf(term), drop_cf(talk_text)
     t = f" {norm(term)} "
     sur = norm(inp.get("speaker_surname") or "")
     if not sur or f" {sur} " not in t:
         return False
-    lowercase_use = re.search(rf"(?<![A-Za-z]){re.escape(sur.split()[-1])}(?![A-Za-z])", talk_text) is not None
-    if not lowercase_use:
-        return True
     given = set(norm(inp.get("speaker_name") or "").split()) - set(sur.split())
     titles = {x.lower() for x in TITLES} | ({inp["speaker_title"].lower()} if inp.get("speaker_title") else set())
-    return any(f" {w} " in t for w in given | titles if len(w) > 1)
+    if any(f" {w} " in t for w in given | titles if len(w) > 1):
+        return True
+    before = re.search(rf" (\S+) {re.escape(sur)} ", t)
+    if (before and before[1] not in given and before[1] not in titles and re.search(
+            rf"(?<![A-Za-z]){re.escape(before[1])}\s+{re.escape(inp['speaker_surname'])}(?![A-Za-z])", talk_text, re.I)):
+        return False
+    key = surname_key(inp.get("speaker_surname") or "")
+    return not (lowercase_use(key, talk_text) or surname_words().get(key, 0) >= ORDINARY_WORD_MIN_TALKS)
 
 
 def _remove(path: Path) -> None:
@@ -934,7 +1009,8 @@ def _remove(path: Path) -> None:
         pass
 
 
-def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, Any]:
+def validate_one(work: Work, tid: int, manifest: Dict[str, Any],
+                 revalidated_from: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     inp_path = work.input(tid)
     if not inp_path.exists():
         return {"talk_id": tid, "status": "error", "errors": [f"no input {inp_path}"]}
@@ -942,13 +1018,20 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
     raw_path, meta_path = work.raw(tid), work.raw_meta(tid)
     if status == "final":
         # Already done for this input/prompt/schema: a leftover raw file is a re-run step's copy.
+        # `run_id`, `attempt`, `thread_id` (api 7): who wrote the stored record. The workflow takes an `already`
+        # verdict written by its own run and attempt as its own: the engine ran this save step again after the first
+        # run had already validated (PILOT_V5, 1386), so this is that first run's verdict, not an old record.
         _remove(raw_path); _remove(meta_path); _remove(work.claim(tid))
-        return {"talk_id": tid, "status": "final", "errors": [], "already": True}
+        prov = read_json(work.final(tid)).get("provenance") or {}
+        return {"talk_id": tid, "status": "final", "errors": [], "already": True, "attempt": prov.get("attempt", 1),
+                "run_id": prov.get("run_id"), "thread_id": prov.get("thread_id")}
     if not raw_path.exists():
         if status in ("failed", "exhausted"):
             rec = read_json(work.failed(tid))
             return {"talk_id": tid, "status": "failed", "errors": rec["reasons"],
-                    "attempt": rec.get("attempt", 1), "retry": status == "failed", "already": True}
+                    "attempt": rec.get("attempt", 1), "retry": status == "failed", "already": True,
+                    "run_id": (rec.get("provenance") or {}).get("run_id"),
+                    "thread_id": (rec.get("provenance") or {}).get("thread_id")}
         return {"talk_id": tid, "status": "pending", "errors": ["no raw result"]}
 
     try:
@@ -963,6 +1046,8 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
         raw, errors = raw_path.read_text(encoding="utf-8", errors="replace"), [f"raw is not JSON: {e}"]
     else:
         # A check that crashes must never stop validate: the talk goes to failed/ and keeps its retry (save-9, 5266).
+        # A missing surname_words.json is not the talk's fault: it fails the command (the save step), outside the try.
+        surname_words()
         try:
             ev = evaluate(raw, read_json(inp_path))
             errors = ev["errors"]
@@ -984,6 +1069,13 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
         "validated_at": now_iso(),
         "attempt": attempt,
     }
+    if revalidated_from is not None:
+        # `revalidate`: the same answer checked again; its old verdict is kept here, not as an earlier attempt.
+        prov["validated_at_first"] = (revalidated_from.get("provenance") or {}).get("validated_at")
+        prov["revalidated"] = {"at": now_iso(), "earlier_reasons": revalidated_from.get("reasons")}
+        for k in ("earlier_attempts", "model", "effort", "prompt_sha256"):
+            if k in (revalidated_from.get("provenance") or {}):
+                prov[k] = revalidated_from["provenance"][k]
     if not errors:
         record = dict(ev["result"])  # the answer as validate fixed it; `fixes` says what changed
         if ev["advisories"]:
@@ -993,7 +1085,7 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
         if ev.get("discarded"):
             # Generated values validate didn't keep (§5, v4): stored, never loaded as anyone's data.
             record["discarded"] = ev["discarded"]
-        if work.failed(tid).exists():
+        if work.failed(tid).exists() and revalidated_from is None:
             # Keep the answers that failed (§6 label check and pilot review read them); failed/ is for talks still failing.
             prev = read_json(work.failed(tid))
             if work.is_current(prev, tid):
@@ -1005,7 +1097,7 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
         _remove(work.failed(tid))
         result = {"talk_id": tid, "status": "final", "errors": [], "attempt": attempt}
     else:
-        if work.failed(tid).exists():
+        if work.failed(tid).exists() and revalidated_from is None:
             prev = read_json(work.failed(tid))
             if work.is_current(prev, tid) and prev.get("attempt") != attempt:
                 prov["earlier_attempts"] = (prev.get("provenance") or {}).get("earlier_attempts", []) + [
@@ -1022,6 +1114,70 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
 def cmd_validate(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
     manifest = read_json(work.manifest) if work.manifest.exists() else {}
     return [validate_one(work, tid, manifest) for tid in ids]
+
+
+def cmd_revalidate(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
+    """Validate a failed/ record's stored answer again under today's checks (v9
+    review S2): 1386's first answer failed a speaker check that v9 fixed, so
+    `next` would send it to Haiku for a retry told to drop a correct term. The
+    record's raw and its provenance (run, thread, attempt, times, model) go back
+    into raw/ and validate runs as it would on the agent's answer: a pass moves it
+    to final/ as that attempt (provenance `revalidated` keeps the old reasons), a
+    fail rewrites failed/ with today's reasons and the same retry.
+
+    Only a current failed/ record (failed or exhausted) is taken; a talk with raw/
+    waiting or a claim held is left alone (a run may be working on it)."""
+    out = []
+    manifest = read_json(work.manifest) if work.manifest.exists() else {}
+    surname_words()  # loud before anything moves
+    for tid in ids:
+        st = work.status(tid) if work.input(tid).exists() else "no input"
+        if st not in ("failed", "exhausted"):
+            out.append({"talk_id": tid, "status": st, "errors": [], "revalidated": False,
+                        "why": "only a current failed/ record is revalidated"})
+            continue
+        if work.raw(tid).exists() or work.claim(tid).exists():
+            out.append({"talk_id": tid, "status": st, "errors": [], "revalidated": False,
+                        "why": "raw/ or a claim is waiting: a run may be working on this talk"})
+            continue
+        rec = read_json(work.failed(tid))
+        prov = rec.get("provenance") or {}
+        raw = rec.get("raw")
+        meta = {"attempt": rec.get("attempt", 1), "thread_id": prov.get("thread_id"), "run_id": prov.get("run_id"),
+                "started_at": prov.get("started_at"), "ended_at": prov.get("generated_at"),
+                "model_actual": prov.get("model_actual")}
+        write_atomic(work.raw_meta(tid), dump(meta))
+        write_atomic(work.raw(tid), raw.encode("utf-8") if isinstance(raw, str) else dump(raw))
+        res = validate_one(work, tid, manifest, revalidated_from=rec)
+        out.append(dict(res, revalidated=True, earlier_reasons=rec.get("reasons")))
+    return out
+
+
+def cmd_cf_scan(work: Work, ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """Unicode format characters (category Cf) in the inputs, by character and by
+    talk (v9 review S3: U+FEFF in 4 of the 203 pilot inputs). The checks drop
+    them (drop_cf); run this after the full `prepare` to see what's there."""
+    by_char: Dict[str, int] = {}
+    talks: Dict[int, Dict[str, int]] = {}
+
+    def walk(v: Any, tid: int) -> None:
+        if isinstance(v, str):
+            for c in v:
+                if c >= "\x80" and unicodedata.category(c) == "Cf":
+                    k = f"U+{ord(c):04X} {unicodedata.name(c, '?')}"
+                    by_char[k] = by_char.get(k, 0) + 1
+                    talks.setdefault(tid, {})[k] = talks.setdefault(tid, {}).get(k, 0) + 1
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x, tid)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, tid)
+
+    pool = work.input_ids() if ids is None else [t for t in ids if work.input(t).exists()]
+    for tid in pool:
+        walk(read_json(work.input(tid)), tid)
+    return {"inputs": len(pool), "talks_with_cf": len(talks), "by_char": by_char, "talks": talks}
 
 
 # ---------------------------------------------------------------------------
@@ -1394,26 +1550,39 @@ def cmd_claim(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
     return {"claimed": claimed, "skipped": skipped, "jobs": jobs, "validated": validated}
 
 
-def cmd_release(work: Work, run: str, ids: List[int], count_failure: Iterable[int] = (),
-                reason: str = "", with_raw: bool = False) -> Dict[str, Any]:
+def cmd_release(work: Work, run, ids: List[int], count_failure: Iterable[int] = (),
+                reason: str = "", with_raw: bool = False, attempt: Optional[int] = None) -> Dict[str, Any]:
     """Drop this run's claims on talks with no raw/ file (the agent failed
     outright, or writing raw/ failed), so the next attempt of the batch, a new
     run, can take them at once instead of waiting for the claim to go stale.
-    Claims held by other runs are left alone. Talks in count_failure get one
-    more outright agent failure recorded; at MAX_AGENT_FAILURES they're parked.
+    Claims held by other runs are left alone. `run` may be a list of run ids
+    (the parent's final pass drops every one of its children's claims, v9).
+
+    Talks in count_failure get one more outright agent failure recorded; at
+    MAX_AGENT_FAILURES they're parked. A failure is recorded once per (run,
+    attempt): the engine runs an interrupted step again (PILOT_V5: 48 raw-,
+    8 save-, 1 claim- re-runs), and a re-run `release-` must not count the same
+    failure twice and park the talk on one real failure (v9 review S1).
 
     with_raw: drop this run's claims even where raw/ is waiting. A child whose
     `save` failed does this, so the next attempt's claim validates those
     answers instead of skipping talks this run still holds."""
-    released, kept, parked = [], {}, []
+    runs = [run] if isinstance(run, str) else list(run)
+    released, kept, parked, duplicate = [], {}, [], []
     for tid in count_failure:
         if not work.input(tid).exists():
             continue
-        n = work.agent_failure_count(tid) + 1
-        prev = read_json(work.agent_failures(tid)) if work.agent_failure_count(tid) else {}
-        write_atomic(work.agent_failures(tid), dump({
-            "input_sha256": work.input_sha(tid), "count": n,
-            "failures": (prev.get("failures") or []) + [{"run": run, "at": now_iso(), "reason": reason[:500]}]}))
+        have = work.agent_failure_count(tid)
+        prev = read_json(work.agent_failures(tid)) if have else {}
+        if attempt is not None and any(f.get("run") == runs[0] and f.get("attempt") == attempt
+                                       for f in prev.get("failures") or []):
+            duplicate.append(tid)
+            n = have
+        else:
+            n = have + 1
+            entry = {"run": runs[0], "attempt": attempt, "at": now_iso(), "reason": reason[:500]}
+            write_atomic(work.agent_failures(tid), dump({
+                "input_sha256": work.input_sha(tid), "count": n, "failures": (prev.get("failures") or []) + [entry]}))
         if n >= MAX_AGENT_FAILURES:
             parked.append(tid)
     for tid in ids:
@@ -1421,14 +1590,17 @@ def cmd_release(work: Work, run: str, ids: List[int], count_failure: Iterable[in
         if not path.exists():
             continue
         holder = read_claim(path).get("run")
-        if holder != run:
+        if holder not in runs:
             kept[tid] = f"held by {holder}"
         elif work.raw(tid).exists() and not with_raw:
             kept[tid] = "raw waiting for validate"
         else:
             _remove(path)
             released.append(tid)
-    return {"released": released, "kept": kept, "parked": parked}
+    out: Dict[str, Any] = {"released": released, "kept": kept, "parked": parked}
+    if duplicate:
+        out["duplicate"] = duplicate
+    return out
 
 
 def reason_key(reason: str) -> str:
@@ -1485,6 +1657,98 @@ def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any
             five = ((rl.get("unifiedWindows") or {}).get("five_hour") or {}).get("utilization")
             if five is not None:
                 out["five_hour_utilization"].append(five)
+    return out
+
+
+LOG_STAMP = re.compile(r"^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\]")
+USAGE_LOG_LOOKBACK_SECONDS = 6 * 3600  # provider logs written in the last 6 hours (a usage block is recent)
+
+
+def _blocked_until(info: Dict[str, Any]) -> Optional[int]:
+    """The latest resetsAt (unix seconds) of a window this rate_limit_info shows at
+    or over its limit, or rejected; None when none is."""
+    resets = []
+    for w in (info.get("unifiedWindows") or {}).values():
+        if isinstance(w, dict) and w.get("resetsAt") and (
+                w.get("status") == "rejected" or float(w.get("utilization") or 0) >= 1):
+            resets.append(int(w["resetsAt"]))
+    if info.get("resetsAt") and (info.get("status") == "rejected" or float(info.get("utilization") or 0) >= 1):
+        resets.append(int(info["resetsAt"]))
+    return max(resets) if resets else None
+
+
+def _rate_limit_infos(obj: Any) -> List[Dict[str, Any]]:
+    """Every `rate_limit_info` object anywhere in one logged event: at the top of a
+    rate_limit_event's payload, or inside an assistant message's
+    `api_error_params` (T3's isClaudeBlockedAssistantRateLimit reads that one)."""
+    out: List[Dict[str, Any]] = []
+    stack = [obj]
+    while stack:
+        o = stack.pop()
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == "rate_limit_info" and isinstance(v, dict):
+                    out.append(v)
+                stack.append(v)
+        elif isinstance(o, list):
+            stack.extend(o)
+    return out
+
+
+def _merged_info(infos: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One logged event's infos as one: the blocked one (latest reset) when any is."""
+    blocked = [i for i in infos if _blocked_until(i) is not None]
+    return max(blocked, key=_blocked_until) if blocked else infos[0]
+
+
+def cmd_usage_reset(logs: Optional[Path] = None, now: Optional[float] = None) -> Dict[str, Any]:
+    """When the subscription's usage block ends (§7 usage waits, v9 review B3).
+    Reads the newest `rate_limit_info` in T3's provider logs, found at any depth of a
+    logged event (a rate_limit_event's payload, or an assistant message's
+    `api_error_params`; every session runs on
+    the same account, so the newest one says where the account stands) and gives
+    the latest `resetsAt` of any window that is at or over its limit or
+    `rejected`. `reset_at` is null when the newest info shows no window blocked,
+    when it's older than the lookback, or when there's none: the workflow then
+    waits its fixed time."""
+    logs = logs or DEFAULT_PROVIDER_LOGS
+    now = time.time() if now is None else now
+    newest: Optional[tuple] = None  # (stamp, info, file)
+    if logs.is_dir():
+        for path in logs.glob("events.*.log"):
+            try:
+                if path.stat().st_mtime < now - USAGE_LOG_LOOKBACK_SECONDS:
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        if "rate_limit_info" not in line:
+                            continue
+                        m = LOG_STAMP.match(line)
+                        i = line.find("{")
+                        if not m or i < 0 or (newest and m[1] <= newest[0]):
+                            continue
+                        try:
+                            infos = _rate_limit_infos(json.loads(line[i:]))
+                        except (json.JSONDecodeError, RecursionError):
+                            continue
+                        if infos:
+                            newest = (m[1], _merged_info(infos), path.name)
+            except OSError:
+                continue
+    out: Dict[str, Any] = {"now": int(now), "reset_at": None, "seen_at": None, "blocked": [], "source": None}
+    if not newest:
+        return out
+    stamp, info, name = newest
+    out.update(seen_at=stamp, source=name)
+    seen = datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    if seen < now - USAGE_LOG_LOOKBACK_SECONDS:
+        return out
+    windows = dict(info.get("unifiedWindows") or {})
+    out["blocked"] = sorted(k for k, w in windows.items()
+                            if isinstance(w, dict) and (_blocked_until({"unifiedWindows": {k: w}}) or 0) > now)
+    until = _blocked_until(info)
+    if until is not None and until > now:
+        out["reset_at"] = until
     return out
 
 
@@ -1704,7 +1968,10 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 # before; the workflow refuses to start against an older script.
 # 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
 # 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it).
-SCRIPT_API = 6  # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7)
+# 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7).
+SCRIPT_API = 8  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
+# 8: `usage-reset`; release takes several --run and --attempt (a failure counted once per run and attempt);
+#    `version` reports surname_words (workflow v9, the v9 review)
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -1756,6 +2023,39 @@ def _db_paths() -> Dict[str, str]:
     sys.path.insert(0, str(REPO))
     import db
     return {"core": db.CORE_DB_PATH, "content": db.CONTENT_DB_PATH}
+
+
+def cmd_surname_words(out: Path = SURNAME_WORDS, ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """For every GC speaker surname (surname_key), how many GC talks use that word
+    in lowercase, from exactly the text `prepare` writes (build_inputs).
+    names_speaker reads it (rule (b), PILOT_V5). Run by hand once; the result is
+    committed, and the corpus doesn't change during a run."""
+    ids = ids or gc_talk_ids()
+    per_talk: List[set] = []
+    keys: set = set()
+    errors: Dict[int, str] = {}
+    for tid, data, err in build_inputs(ids):
+        if err:
+            errors[tid] = err
+            continue
+        text = " ".join(p["text"] for p in data["paragraphs"])
+        per_talk.append({w for w in re.findall(r"[^\W\d_]+", text) if w.islower()})
+        if surname_key(data.get("speaker_surname") or ""):
+            keys.add(surname_key(data["speaker_surname"]))
+    counts = {k: sum(1 for t in per_talk if k in t) for k in sorted(keys)}
+    result = {
+        "source": "talk_metadata.py surname-words: build_inputs() text of every GC talk (gc_talk_ids); "
+                  "a word counts once per talk that uses it in lowercase",
+        "built_at": now_iso(),
+        "talks": len(per_talk),
+        "errors": errors,
+        "min_talks": ORDINARY_WORD_MIN_TALKS,
+        "talks_lowercase": {k: n for k, n in counts.items() if n},
+    }
+    write_atomic(out, dump(result))
+    return {"out": str(out), "talks": len(per_talk), "errors": len(errors), "surnames": len(keys),
+            "ordinary_words": sorted(k for k, n in counts.items() if n >= ORDINARY_WORD_MIN_TALKS),
+            "below_min": sorted(k for k, n in counts.items() if 0 < n < ORDINARY_WORD_MIN_TALKS)}
 
 
 def outside_work(work: Work, path: Path) -> Path:
@@ -2084,8 +2384,14 @@ def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = N
 
 
 def cmd_version() -> Dict[str, Any]:
+    """`surname_words`: the talks in surname_words.json, or null when the file is
+    missing (the workflow's pick step refuses to start then, v9 review S5)."""
+    try:
+        sw: Optional[int] = len(surname_words())
+    except SurnameWordsMissing:
+        sw = None
     return {"api": SCRIPT_API, "prompt_version": PROMPT_VERSION, "schema_version": SCHEMA_VERSION,
-            "label_heuristic_version": LABEL_HEURISTIC_VERSION}
+            "label_heuristic_version": LABEL_HEURISTIC_VERSION, "surname_words": sw}
 
 
 # ---------------------------------------------------------------------------
@@ -2109,7 +2415,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--run", required=True)
     p.add_argument("ids", type=int, nargs="+")
     p = sub.add_parser("release")
-    p.add_argument("--run", required=True)
+    p.add_argument("--run", required=True, action="append", help="this run; repeat it to release several runs' claims")
+    p.add_argument("--attempt", type=int, help="the talk attempt whose failure --count-failure records (once per run and attempt)")
     p.add_argument("--count-failure", type=int, nargs="*", default=[])
     p.add_argument("--reason", default="")
     p.add_argument("--with-raw", action="store_true")
@@ -2147,7 +2454,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--copies", type=int, default=1)
     p.add_argument("--ids", type=int, nargs="*")
+    p = sub.add_parser("surname-words")
+    p.add_argument("--out", type=Path, default=SURNAME_WORDS)
+    p.add_argument("--ids", type=int, nargs="*")
     sub.add_parser("version")
+    p = sub.add_parser("usage-reset")
+    p.add_argument("--provider-logs", type=Path)
+    p = sub.add_parser("revalidate")
+    p.add_argument("ids", type=int, nargs="+")
+    p = sub.add_parser("cf-scan")
+    p.add_argument("--ids", type=int, nargs="*")
     a = ap.parse_args(argv)
     work = Work(a.work)
     if a.cmd == "prepare":
@@ -2157,7 +2473,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "claim":
         out = cmd_claim(work, a.run, a.ids)
     elif a.cmd == "release":
-        out = cmd_release(work, a.run, a.ids, a.count_failure, a.reason, a.with_raw)
+        out = cmd_release(work, a.run, a.ids, a.count_failure, a.reason, a.with_raw, a.attempt)
     elif a.cmd == "validate":
         out = cmd_validate(work, a.ids)
     elif a.cmd == "report":
@@ -2174,8 +2490,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_score_topics(work, a.measured, a.control)
     elif a.cmd == "testwork":
         out = cmd_testwork(work, Work(a.out), a.copies, a.ids)
+    elif a.cmd == "surname-words":
+        out = cmd_surname_words(a.out, a.ids)
     elif a.cmd == "version":
         out = cmd_version()
+    elif a.cmd == "usage-reset":
+        out = cmd_usage_reset(a.provider_logs)
+    elif a.cmd == "revalidate":
+        out = cmd_revalidate(work, a.ids)
+    elif a.cmd == "cf-scan":
+        out = cmd_cf_scan(work, a.ids)
     else:
         out = cmd_hash(work, a.skip_written, a.without_outputs)
     print(json.dumps(out, ensure_ascii=False))
