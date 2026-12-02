@@ -6,6 +6,8 @@ import copy
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1828,3 +1830,32 @@ def test_workflow_v9_probe_is_never_counted_and_only_an_answer_unblocks():
     assert "const fresh = left.filter((id) => !probed.includes(id));" in ts and "probed.push(...first);" in ts
     # Unique, stable step and child names.
     assert "`probe-pick-${label}-a${attempt}`" in ts and "key: `${run.id}/pv${PV}/${label}/a${attempt}/probe/`," in ts
+
+
+def test_workflow_v9_probe_stops_when_every_pending_talk_was_probed_and_usage_is_clear():
+    # A batch whose pending talks all fail on their own (e.g. all time out): no probe answers and a probe's failure
+    # isn't counted, so cycling probes would run to the 9-day cap. Once every pending talk was probed and the latest
+    # usage-reset showed no block, probe-pick returns [] and the pool runs (counted failures park them at 2).
+    ts = WORKFLOW_TS.read_text()
+    assert "lastReset = u;" in ts
+    assert ("const usageClear = lastReset !== null && lastReset.reset_at === null && lastReset.blocked.length === 0"
+            " && lastReset.error === null;") in ts
+    # Decided inside the journaled probe-pick step, so a replay gets the same answer.
+    assert "Effect.map((v: any) => probePick(v as number[], probed, usageClear))" in ts
+    assert "if (first.length) {" in ts  # [] skips the probe child and runs the pool
+    # The pick itself, run by node on the function's own source.
+    m = re.search(r"^const probePick = .*?^};$", ts, re.S | re.M)
+    assert m, "probePick not found"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = m.group(0) + """
+const cases = [
+  [[1, 2, 3], [], true], [[1, 2, 3], [1], false], [[1, 2, 3], [1, 2, 3], false], [[1, 2, 3], [1, 2, 3], true],
+  [[2, 3], [1, 2, 3], true], [[], [1], true], [[], [1], false],
+];
+console.log(JSON.stringify(cases.map(([l, p, c]) => probePick(l, p, c))));
+"""
+    out = subprocess.run([node, "--experimental-strip-types", "--input-type=module-typescript", "-e", js],
+                         capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [[1], [2], [1], [], [], [], []]

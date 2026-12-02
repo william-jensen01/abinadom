@@ -691,6 +691,14 @@ const talkBatchTest = workflow("talk-batch-test", { version: 9, payload: TestBat
 
 const UsageReset = Schema.Struct({ now: Schema.Number, reset_at: Schema.NullOr(Schema.Number), blocked: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) });
 
+// The probe's talk: the first pending talk not yet probed in this batch. None left: [] (no probe, the pool runs)
+// when usage showed no block, else the first pending talk again. Nothing pending: [] (the pool runs; claim skips).
+const probePick = (left: readonly number[], probed: readonly number[], usageClear: boolean): number[] => {
+  const fresh = left.filter((id) => !probed.includes(id));
+  if (fresh.length) return fresh.slice(0, 1);
+  return usageClear ? [] : left.slice(0, 1);
+};
+
 const parentBody = (test: boolean, child: any) =>
   Effect.fn(function* (payload: any, run: { id: string }) {
     const work: string = test ? payload.work : (payload.work ?? WORK);
@@ -724,6 +732,8 @@ const parentBody = (test: boolean, child: any) =>
     // Usage waits (v9, review B3): the journaled `now` of the first wait since a child last got through. The run
     // stops when usage has been blocked for MAX_BLOCKED_MS, never after a count of waits.
     let blockedSince: number | null = null;
+    // The latest journaled `usage-reset` (v9 review: probe stall). Set from a journaled step, so a replay sees the same.
+    let lastReset: { reset_at: number | null; blocked: readonly string[]; error: string | null } | null = null;
 
     const childPayload = (ids: readonly number[], attempt: number, probe = false) => ({
       ...(test
@@ -759,6 +769,7 @@ const parentBody = (test: boolean, child: any) =>
             );
           }),
         );
+        lastReset = u;
         blockedSince ??= u.now;
         if ((u.now - blockedSince) * 1000 > MAX_BLOCKED_MS) {
           return `${label}: usage still blocked after ${Math.round((u.now - blockedSince) / 3600)} h`;
@@ -778,21 +789,19 @@ const parentBody = (test: boolean, child: any) =>
         let probe = false; // after a usage wait: one talk first
         // Talks this batch has already probed (from journaled picks, so a replay picks the same). A probe's failure
         // isn't counted, so a talk that always times out on its own would block every probe if it were picked
-        // again and again: each probe takes the first pending talk not yet probed (all probed: start over).
+        // again and again: each probe takes the first pending talk not yet probed. All probed: if the latest
+        // usage-reset showed no block (no reset time, nothing blocked, no error), every pending talk failed on its own
+        // as a probe, so no probe: the pool runs and counts its failures (those talks park at 2, the run moves on).
+        // Otherwise (a known block) start over with the first pending talk.
         const probed: number[] = [];
         for (;;) {
           if (probe) {
             probe = false;
+            const usageClear = lastReset !== null && lastReset.reset_at === null && lastReset.blocked.length === 0 && lastReset.error === null;
             const first = yield* step(
               `probe-pick-${label}-a${attempt}`,
               { returns: Schema.Array(Schema.Number) },
-              tm("next", "--ids", ...ids.map(String)).pipe(
-                Effect.map((v: any) => {
-                  const left = v as number[];
-                  const fresh = left.filter((id) => !probed.includes(id));
-                  return (fresh.length ? fresh : left).slice(0, 1);
-                }),
-              ),
+              tm("next", "--ids", ...ids.map(String)).pipe(Effect.map((v: any) => probePick(v as number[], probed, usageClear))),
             );
             probed.push(...first);
             if (first.length) {

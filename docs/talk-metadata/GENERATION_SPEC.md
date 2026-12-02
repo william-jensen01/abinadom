@@ -1677,8 +1677,7 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      read from `FAIL_STREAK`, no fresh log). Both are in journaled steps, so a
      replay sleeps the same sleep. After the wait, **one talk goes first**: a
      `probe-pick-…` step takes the batch's first pending talk not yet probed
-     in this batch (all probed: the first pending) and a child of that one
-     talk runs as a probe (`probe-batch-<n>-a<attempt>`, payload `probe`).
+     in this batch and a child of that one talk runs as a probe (`probe-batch-<n>-a<attempt>`, payload `probe`).
      The probe child never counts a failure against its talk (release only,
      no `--count-failure`), and any outright failure stops it as
      `usage_blocked`. Only a probe whose agent produced an answer (`raw/`
@@ -1693,7 +1692,13 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      timeout counted a second strike on a talk already counted when the pool
      stopped (parking it), then the pool let 9 more time out. Rotating the
      probe's talk keeps one talk that always times out (uncounted as a probe)
-     from blocking every probe. So a block costs one
+     from blocking every probe. When every pending talk has been probed, the
+     same journaled `probe-pick` step decides: if the latest `usage-reset`
+     showed no block (`reset_at` null, `blocked` empty, no `error`), every
+     pending talk failed on its own as a probe, so it returns no talk and the
+     pool runs, counting its failures (those talks park at 2 and the run
+     moves on, instead of probing to the 9-day cap); if it showed a block,
+     probing starts over with the first pending talk. So a block costs one
      failed agent per wait, not ten. v8 slept 30 minutes and re-ran the pool
      each time, and stopped after 48 waits in a row (a day): a seven-day
      block would have ended the run. From v9 the run stops only when usage
@@ -2231,6 +2236,21 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      answered → the pool at a4: done 12, failed 0, nothing parked, every
      `agent_failures/` count 1 (attempt 1 only), `left` [], no claim or
      `raw/` left.
+   - **Probe stall fix:** when no unprobed talk is left and the latest
+     `usage-reset` showed no block, `probe-pick` returns [] and the pool runs
+     (a batch whose pending talks all fail on their own no longer probes
+     until the 9-day cap). Proof:
+     `test_workflow_v9_probe_stops_when_every_pending_talk_was_probed_and_usage_is_clear`
+     (runs `probePick` under node); fake run `tmcand-probe-stall-2` (4 talks,
+     pool 3, `agent_fail_ids` all four, empty provider logs): a1 all four
+     timed out, counted once, `usage_blocked`; probes a2–a5 took each talk
+     once, all blocked, none counted; `probe-pick` a6 returned [] → the pool
+     counted each a second time (all four parked at 2); a7 [] → `done`;
+     `left` [], no claims. (With 3 talks and pool 3 —
+     `tmcand-probe-stall-1` — all three run at once, the child ends `done`
+     and the final pass parks them: no probe.) `tmcand-probe-outage-2`
+     repeats `tmcand-probe-outage-1` with the same result: done 12, nothing
+     parked, `left` [].
    - **Review fix 2, `usage-reset` at any depth:** `rate_limit_info` is found
      anywhere in a logged event (an assistant message's `api_error_params`
      too), with the same at/over-limit or `rejected` rule. Proof:
@@ -2261,8 +2281,10 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
    - Deploy, on William's go, in this order:
      1. Merge into `talk-metadata/build`.
      2. Pull the stable worktree `/srv/projects/lds-sci-mcp-talk-metadata`.
-     3. Run the talk-metadata tests there, then `talk_metadata.py version`
-        (api 8, `surname_words` present).
+     3. In `/srv/projects/lds-sci-mcp-talk-metadata` (it has no `db/*.db`, so
+        the real-db tests need the variable):
+        `SCI_TEST_DB_DIR=/srv/projects/lds-sci-mcp/db pipenv run python -m pytest tests/test_talk_metadata_gen.py`,
+        then `talk_metadata.py version` (api 8, `surname_words` present).
      4. Confirm Claude Code's `autoContinueAtUsageLimit` and T3's
         `autoResumeLimitedThreads` are off, and pause T3's nightly
         auto-updates for the run if possible.
