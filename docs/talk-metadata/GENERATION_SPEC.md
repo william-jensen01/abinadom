@@ -2302,7 +2302,23 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
 
      The 3 version-0 finals in the work folder get overwritten by the run
      (optionally move them to `v0-leftover/` first).
-12. **Full run.**
+12. **Full run.** Run `full-pv5-1` (v9) stopped on purpose on 2026-12-02 at 1,219 final, to try a cheaper
+   agent step.
+   - **The minimal agent step (workflow v10, script api 9, branch `talk-metadata/minimal-agent`; not
+     deployed).** Each talk is one `claude -p` call on the Pro login, run by `talk_metadata.py agent` inside the
+     journaled step `talk-<id>-a<attempt>`. prompt_v5.md (unchanged) is the whole system prompt
+     (`--system-prompt-file`). The input file is the user message, and a retry adds v9's lines. The flags are
+     `--tools ""`, `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands` and
+     `--no-session-persistence`. The talk's §5 schema goes in as `--json-schema`, with
+     `--model claude-haiku-5-5 --effort high`. The call runs in a clean environment: no API key, no `CLAUDE_CODE_*`
+     from the caller. Failures are worded like T3's, so v9's classification, streak, waits, probe and final pass
+     are unchanged. Each call's stream is logged to `sessions/` (left out of `hash --without-outputs`), where
+     `usage-reset` finds the rate-limit events and `report` the tokens. The 15-minute timeout kills claude's
+     process group.
+   - Proofs: unit tests, the fake-claude runs `tmcand-fake-A-1` and `tmcand-fake-B-2`, a real usage-limit stream
+     (`tests/fixtures/real_usage_limit.log`), a 3-talk smoke test and the 50-talk pilot. Results:
+     [PILOT_MINIMAL.md](PILOT_MINIMAL.md). Every gate passes, at $0.0053 a talk against $0.0183. But thinking
+     halved and stories dropped from 172 to 130, so it is not adopted. William decides the fallback.
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.

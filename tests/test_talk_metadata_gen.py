@@ -2106,3 +2106,17 @@ def test_workflow_v10_runs_the_minimal_agent_step():
     assert "const WORKS = [WORK, CONTROL_WORK, MINIMAL_PILOT_WORK];" in ts
     # the agent's timeout (15 minutes) is the script's, and the slept-machine guard is unchanged
     assert tm.AGENT_TIMEOUT_SECONDS == 15 * 60 and "const TIMEOUT_WALL_MAX_S = 20 * 60;" in ts
+
+
+def test_minimal_agent_reads_a_real_usage_limit(tmp_path):
+    # Recorded 2026-12-02 (claude 2.1.332, the smoke test's third talk): the five-hour window ran out mid-smoke.
+    log = (FAKE_CLAUDE.parent / "real_usage_limit.log").read_text()
+    msgs = [json.loads(l.split(" MINIMAL: ", 1)[1])["event"]["payload"] for l in log.splitlines()]
+    msgs = [m for m in msgs if not m["type"].startswith("minimal.")]
+    out = tm.classify_call(msgs, 1, "", False, 900)
+    assert out["kind"] == "usage" and out["rate_limit_info"]["resetsAt"] == 1796254200
+    assert _ts_regex("USAGE_RE").search(out["reason"]) and not _counts_against_talk(out["reason"])
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "events.x.log").write_text(log)
+    got = tm.cmd_usage_reset(tmp_path / "none", now=1796249710, sessions=tmp_path / "s")
+    assert got["reset_at"] == 1796254200 and got["blocked"] == ["five_hour"]
