@@ -29,13 +29,22 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 v4: a group the labels or `generate` don't call
                                 for is discarded (final/ `discarded`), not failed
   report [--ids ...]            progress counts, failures by reason, agent
-                                failures (runs/*.json), time and usage (T3's
-                                provider logs)
-  hash [--skip-written <ids>]   one sha256 over every file in the work folder
+                                failures (runs/*.json), time, agents in flight,
+                                usage and each session's tools (T3's provider
+                                logs), stories sharing a paragraph
+  hash [--skip-written <ids>] [--without-outputs]
+                                one sha256 over every file in the work folder;
+                                --without-outputs leaves out the folders the
+                                workflow writes (raw, final, failed, claims,
+                                runs, agent_failures)
   labels                        measure the official preview/kicker kinds of
                                 every GC talk (§1) into <measured>/labels.json
   sample [--seed N]             draw the §6 pilot sample into
                                 <measured>/sample/pilot50.json
+  sample --base pilot50.json --per-group 30 --seed N --out pilot200.json
+                                draw more talks the same way, leaving out the
+                                base sample and --exclude-from files, and write
+                                both sets, marked
   score-labels                  compare Haiku's labels with <measured>/labels.json
   sample-topics-control         draw the §6 topics control (20 talks, 2010+, seed
                                 20261201) into <measured>/sample/topics_control.json
@@ -74,7 +83,8 @@ from typing import Any, Dict, Iterable, List, Optional
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
 
-PROMPT_VERSION = 4  # 4: every talk returns the preview and kicker groups; validate keeps or discards them (§5)
+PROMPT_VERSION = 5  # 5: the stories line: one story is one event told as a whole (William, 2026-12-02)
+# 4: every talk returns the preview and kicker groups; validate keeps or discards them (§5)
 # 3: positive kicker-source test with real Church examples; no lyric or sustaining/prayer kickers
 # 2: kicker source rules from 2023+ Church evidence, no dated-fact questions, rules renumbered
 SCHEMA_VERSION = 3  # 3: preview and kicker groups always returned; final/ records what validate discarded
@@ -1243,8 +1253,10 @@ def sample_group(inp: Dict[str, Any], lab: Dict[str, Any], ns: Optional[str]) ->
 
 
 def draw_sample(talks: Dict[int, Dict[str, Any]], seed: int = SAMPLE_SEED, per_group: int = SAMPLE_PER_GROUP,
-                exclude: Iterable[int] = SMOKE_TEST_IDS) -> Dict[str, Any]:
-    """talks: {id: {group, subkind, words, editorial}}. Deterministic for a seed."""
+                exclude: Iterable[int] = SMOKE_TEST_IDS, min_untitled: int = 0) -> Dict[str, Any]:
+    """talks: {id: {group, subkind, words, editorial[, untitled]}}. Deterministic for a seed.
+    min_untitled: force in "Untitled" talks (§4.8, the generated title) until the draw holds that many;
+    0 (pilot50's draw) leaves the random sequence as it was."""
     import random
     rng = random.Random(seed)
     excluded = set(exclude)
@@ -1282,17 +1294,29 @@ def draw_sample(talks: Dict[int, Dict[str, Any]], seed: int = SAMPLE_SEED, per_g
     if not any(talks[t]["editorial"] for t in everyone):
         pick = rng.choice(sorted(t for t in talks if talks[t]["editorial"] and talks[t]["group"] and t not in excluded))
         forced.append(_force(chosen, talks, pick, rng, "an editorial-note preview or kicker", forced))
+    # At least min_untitled "Untitled" talks (pilot200, 2026-12-02): a drawn Untitled talk is never swapped out.
+    while min_untitled:
+        everyone = [t for ts in chosen.values() for t in ts]
+        have = [t for t in everyone if talks[t].get("untitled")]
+        if len(have) >= min_untitled:
+            break
+        cands = sorted(t for t in talks if talks[t].get("untitled") and talks[t]["group"] and t not in excluded
+                       and t not in everyone)
+        if not cands:
+            break
+        forced.append(_force(chosen, talks, rng.choice(cands), rng, f"at least {min_untitled} Untitled talks", forced,
+                             protect=set(have)))
     return {"chosen": chosen, "forced": forced, "longest": longest,
             "pool_sizes": {g: len(p) for g, p in pools.items()}}
 
 
 def _force(chosen: Dict[str, List[int]], talks: Dict[int, Dict[str, Any]], pick: int, rng, why: str,
-           already: List[Dict[str, Any]]) -> Dict[str, Any]:
+           already: List[Dict[str, Any]], protect: Iterable[int] = ()) -> Dict[str, Any]:
     """Put pick in its group in place of a drawn talk. Never swaps out a talk
     forced in earlier; in the non-sermon group it replaces a talk of the same
     sub-kind when there is one, so the round-robin's spread stays as it was."""
     g = talks[pick]["group"]
-    keep = {f["talk_id"] for f in already}
+    keep = {f["talk_id"] for f in already} | set(protect)
     cands = [t for t in chosen[g] if t not in keep]
     if g == "nonsermon":
         same = [t for t in cands if talks[t]["subkind"] == talks[pick]["subkind"]]
@@ -1428,17 +1452,26 @@ def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any
     if not path.is_file():
         return None
     out: Dict[str, Any] = {"requests": 0, "largest_request_tokens": 0, "duration_ms": None,
-                           "output_tokens": None, "cost_usd": None, "five_hour_utilization": []}
+                           "output_tokens": None, "cost_usd": None, "five_hour_utilization": [],
+                           "tools": [], "mentions_measured": False}
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
+            if str(DEFAULT_MEASURED) in line:
+                out["mentions_measured"] = True
             i = line.find("{")
-            if i < 0 or ('"message_start"' not in line and '"result"' not in line and "rate_limit_info" not in line):
+            if i < 0 or ('"message_start"' not in line and '"result"' not in line and "rate_limit_info" not in line
+                         and '"tool_use"' not in line):
                 continue
             try:
                 payload = (json.loads(line[i:]).get("event") or {}).get("payload") or {}
             except json.JSONDecodeError:
                 continue
             ev = payload.get("event") or {}
+            if payload.get("type") == "assistant":
+                # Every tool the session called (§7 unknown 5): name, and the path for a Read.
+                for c in (payload.get("message") or {}).get("content") or []:
+                    if isinstance(c, dict) and c.get("type") == "tool_use":
+                        out["tools"].append({"name": c.get("name"), "path": (c.get("input") or {}).get("file_path")})
             if ev.get("type") == "message_start":
                 u = (ev.get("message") or {}).get("usage") or {}
                 size = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
@@ -1533,8 +1566,25 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
             e["non_null"] += nonnull
             e["talks"].append(tid)
 
+    # Stories (§6, prompt_version 5): a story that shares its starting paragraph with an earlier story of the
+    # same answer counts once per extra story (119 in v4: 7 stories in 3 paragraphs = 4). v4 had 11 on the 50,
+    # v3 run 1 2, run 2 6, v2 6.
+    stories = {"total": 0, "talks": 0, "sharing_a_paragraph": 0, "by_talk": {}}
+    for tid in pool:
+        if work.status(tid) != "final":
+            continue
+        st = read_json(work.final(tid)).get("stories") or []
+        stories["total"] += len(st)
+        stories["talks"] += 1
+        paras = [s.get("paragraph") for s in st if isinstance(s, dict)]
+        extra = len(paras) - len(set(paras))
+        if extra:
+            stories["sharing_a_paragraph"] += extra
+            stories["by_talk"][tid] = extra
+
     agent_failures: Dict[str, Dict[str, Any]] = {}
     walls: List[float] = []
+    spans: List[tuple] = []
     runs_dir = work.root / "runs"
     pool_set = set(pool)
     for p in sorted(runs_dir.glob("*.json")) if runs_dir.is_dir() else []:
@@ -1551,6 +1601,7 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
                     a = datetime.fromisoformat(t["started_at"].replace("Z", "+00:00"))
                     b = datetime.fromisoformat(t["ended_at"].replace("Z", "+00:00"))
                     walls.append((b - a).total_seconds())
+                    spans.append((a.timestamp(), b.timestamp()))
                 except ValueError:
                     pass
 
@@ -1563,6 +1614,33 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
                 sessions.append({"talk_id": tid, "attempt": a["attempt"], **u})
     util = [x for s in sessions for x in s["five_hour_utilization"]]
     biggest = max(sessions, key=lambda s: s["largest_request_tokens"], default=None)
+    # §7 unknown 5, per session: only Read (of its own input), ToolSearch and the submit tool; never the
+    # measured folder. With overlapping agents (workflow v8) this is the per-talk check; the hash is per batch.
+    allowed = {"Read", "ToolSearch"}
+    patterns: Dict[str, int] = {}
+    unexpected = []
+    for s in sessions:
+        names = sorted(x["name"] or "" for x in s["tools"])
+        key = " + ".join(names) or "(none)"
+        patterns[key] = patterns.get(key, 0) + 1
+        own = {str(work.root / "inputs" / f"{s['talk_id']}.json")}
+        other = [n for n in names if n not in allowed and not n.endswith("t3_submit_output")]
+        reads = [x["path"] for x in s["tools"] if x["name"] == "Read"]
+        if other or any(r not in own for r in reads) or s["mentions_measured"]:
+            unexpected.append({"talk_id": s["talk_id"], "attempt": s["attempt"], "tools": names, "reads": reads,
+                               "mentions_measured": s["mentions_measured"]})
+    # Agents in flight (workflow v8's pool): the most at once, and the mean over the time any was running.
+    events = sorted([(a, 1) for a, _ in spans] + [(b, -1) for _, b in spans])
+    cur = peak = 0
+    busy = weighted = 0.0
+    last = None
+    for x, d in events:
+        if last is not None and cur > 0:
+            busy += x - last
+            weighted += cur * (x - last)
+        cur += d
+        peak = max(peak, cur)
+        last = x
     return {
         "counts": counts,
         "parked": {t: read_json(work.agent_failures(t)).get("failures") for t in pool if work.status(t) == "parked"},
@@ -1570,8 +1648,13 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
         "failures_by_reason": dict(sorted(by_reason.items(), key=lambda kv: -kv[1]["count"])),
         "discards": dict(sorted(discards.items(), key=lambda kv: -kv[1]["count"])),
         "agent_failures": dict(sorted(agent_failures.items(), key=lambda kv: -kv[1]["count"])),
+        "stories": stories,
         "time": {"agent_s": _quantiles([s["duration_ms"] / 1000 for s in sessions if s["duration_ms"]]),
-                 "wall_s_group_start_to_raw": _quantiles(walls)},
+                 # from the talk's start (v8: its claim; v7 and before: its group's start) to its raw/ file
+                 "wall_s_start_to_raw": _quantiles(walls),
+                 "in_flight": {"max": peak, "mean": round(weighted / busy, 2) if busy else None,
+                               "span_s": round(events[-1][0] - events[0][0], 1) if events else None}},
+        "tools": {"patterns": dict(sorted(patterns.items(), key=lambda kv: -kv[1])), "unexpected": unexpected},
         "usage": {
             "sessions_with_logs": len(sessions),
             "largest_request_tokens": biggest["largest_request_tokens"] if biggest else None,
@@ -1583,15 +1666,24 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
     }
 
 
-def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
+# The top-level folders the workflow and this script write during a run (§7). An agent changes none of them
+# without it showing in its provider log's tool calls (`report`'s `tools`), which are the check there.
+WORKFLOW_OUTPUT_DIRS = ("raw", "final", "failed", "claims", "runs", "agent_failures")
+
+
+def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool = False) -> Dict[str, Any]:
     """sha256 over (path, content) of every file under the work folder, minus the
-    files the workflow itself writes for skip_written talks (raw, raw meta, claim)."""
+    files the workflow itself writes for skip_written talks (raw, raw meta, claim).
+    without_outputs: minus the whole WORKFLOW_OUTPUT_DIRS too, so the hash can be
+    taken before and after a batch whose agents overlap (workflow v8, §7)."""
     skip = set()
     for tid in skip_written:
         skip |= {work.raw(tid), work.raw_meta(tid), work.claim(tid)}
     h = hashlib.sha256()
     files = 0
     for dirpath, dirnames, filenames in os.walk(work.root):
+        if without_outputs and Path(dirpath) == work.root:
+            dirnames[:] = [d for d in dirnames if d not in WORKFLOW_OUTPUT_DIRS]
         dirnames.sort()
         for name in sorted(filenames):
             p = Path(dirpath) / name
@@ -1611,7 +1703,8 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
 # Raised when the workflow needs a command or output this script didn't have
 # before; the workflow refuses to start against an older script.
 # 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
-SCRIPT_API = 5  # 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it)
+# 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it).
+SCRIPT_API = 6  # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7)
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -1730,30 +1823,46 @@ def cmd_labels(work: Work, measured: Path = DEFAULT_MEASURED, out_path: Optional
 
 
 def cmd_sample(work: Work, measured: Path = DEFAULT_MEASURED, seed: int = SAMPLE_SEED,
-               out_path: Optional[Path] = None) -> Dict[str, Any]:
+               out_path: Optional[Path] = None, per_group: int = SAMPLE_PER_GROUP,
+               base: Optional[Path] = None, exclude_from: Iterable[Path] = (), min_untitled: int = 0) -> Dict[str, Any]:
     """Draw the §6 pilot sample (10 talks per group) and write <measured>/sample/pilot50.json,
-    plus nonsermons.json beside it with every talk the non-sermon heuristic found."""
+    plus nonsermons.json beside it with every talk the non-sermon heuristic found.
+
+    With `base` (an earlier sample, e.g. pilot50.json): draw `per_group` more per group the same way
+    (draw_sample, same groups, round-robin and forcing), leaving out the base's talks, the smoke-test
+    talks and every talk in the `exclude_from` files, and write both sets to out_path, each row marked
+    with its `set` (the base file's stem, or "new"). nonsermons.json is left as it is."""
+    if base is not None and out_path is None:
+        raise SystemExit("sample --base needs --out (the base sample is never overwritten)")
     out_path = outside_work(work, out_path or Path(measured) / "sample" / "pilot50.json")
+    base_doc = read_json(Path(base)) if base is not None else None
+    if base_doc is not None and Path(base).resolve() == Path(out_path).resolve():
+        raise SystemExit("sample --out must differ from --base")
+    base_ids = list(base_doc["ids"]) if base_doc else []
+    other_ids: Dict[str, List[int]] = {str(f): list(read_json(Path(f))["ids"]) for f in exclude_from}
+    excluded = sorted(set(SMOKE_TEST_IDS) | set(base_ids) | {t for ids in other_ids.values() for t in ids})
     talks, info = {}, {}
     for t in survey():
         if "error" in t:
             continue
         tid, inp = t["talk_id"], t["inp"]
         talks[tid] = {k: t[k] for k in ("group", "subkind", "words", "editorial")}
+        if inp.get("title") == UNTITLED:
+            talks[tid]["untitled"] = True
         info[tid] = {"date": inp.get("date"), "title": inp.get("title"), "speaker": inp.get("speaker_name"),
                      "words": t["words"], "nonsermon": t["nonsermon"], "group": t["group"], "subkind": t["subkind"],
                      "preview_kind": t["labels"]["preview_kind"], "kicker_kind": t["labels"]["kicker_kind"],
                      "preview_pattern": t["labels"].get("preview_pattern"),
                      "official_missing": inp["official_missing"]}
-    drawn = draw_sample(talks, seed)
+    drawn = draw_sample(talks, seed, per_group, exclude=excluded, min_untitled=min_untitled)
     rows = [{"talk_id": tid, **info[tid]} for g, _ in SAMPLE_GROUPS for tid in drawn["chosen"][g]]
     from collections import Counter
     doc = {
         "seed": seed,
         "generated_at": now_iso(),
         "label_heuristic_version": LABEL_HEURISTIC_VERSION,
-        "per_group": SAMPLE_PER_GROUP,
-        "excluded": list(SMOKE_TEST_IDS),
+        "per_group": per_group,
+        "excluded": list(SMOKE_TEST_IDS) if base_doc is None and not other_ids else excluded,
         "groups": [{"group": g, "definition": d, "pool": drawn["pool_sizes"][g], "ids": drawn["chosen"][g]}
                    for g, d in SAMPLE_GROUPS],
         "no_group": sum(1 for t in talks.values() if not t["group"]),
@@ -1762,6 +1871,30 @@ def cmd_sample(work: Work, measured: Path = DEFAULT_MEASURED, seed: int = SAMPLE
         "ids": [r["talk_id"] for r in rows],
         "talks": rows,
     }
+    if base_doc is not None:
+        name = Path(base).stem
+        new_ids = doc["ids"]
+        doc = {
+            "seed": seed,
+            "generated_at": doc["generated_at"],
+            "label_heuristic_version": LABEL_HEURISTIC_VERSION,
+            "method": f"the {name} talks, plus {per_group} new talks per group drawn by draw_sample (the §6 groups, "
+                      f"round-robin over the non-sermon sub-kinds, forcing; at least {min_untitled} Untitled talks) "
+                      f"with seed {seed}, leaving out "
+                      f"the {name} talks, the smoke-test talks and every talk in: {', '.join(other_ids) or 'nothing else'}",
+            "sets": {name: base_ids, "new": new_ids},
+            "base": {"path": str(base), "seed": base_doc.get("seed"), "per_group": base_doc.get("per_group"),
+                     "groups": base_doc.get("groups")},
+            "new": dict({k: doc[k] for k in ("per_group", "excluded", "groups", "no_group", "forced", "longest_talks")},
+                        min_untitled=min_untitled),
+            "untitled": {name: [r["talk_id"] for r in base_doc["talks"] if r.get("title") == UNTITLED],
+                         "new": [r["talk_id"] for r in rows if r.get("title") == UNTITLED]},
+            "ids": base_ids + new_ids,
+            "talks": [dict(r, set=name) for r in base_doc["talks"]] + [dict(r, set="new") for r in rows],
+        }
+        write_atomic(out_path, dump(doc))
+        return {"path": str(out_path), "seed": seed, "ids": new_ids, "forced": drawn["forced"],
+                "groups": {g["group"]: g["ids"] for g in doc["new"]["groups"]}, "untitled": doc["untitled"]}
     write_atomic(out_path, dump(doc))
     ns = [{"talk_id": tid, **i} for tid, i in sorted(info.items()) if i["nonsermon"]]
     write_atomic(out_path.parent / "nonsermons.json", dump({
@@ -1988,12 +2121,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--provider-logs", type=Path)
     p = sub.add_parser("hash")
     p.add_argument("--skip-written", type=int, nargs="*", default=[])
+    p.add_argument("--without-outputs", action="store_true")
     p = sub.add_parser("labels")
     p.add_argument("--out", type=Path)
     p.add_argument("--ids", type=int, nargs="*")
     p = sub.add_parser("sample")
     p.add_argument("--seed", type=int, default=SAMPLE_SEED)
     p.add_argument("--out", type=Path)
+    p.add_argument("--per-group", type=int, default=SAMPLE_PER_GROUP)
+    p.add_argument("--base", type=Path, help="an earlier sample (e.g. pilot50.json): its talks are left out of the "
+                                             "draw and written alongside, marked")
+    p.add_argument("--exclude-from", type=Path, nargs="*", default=[],
+                   help="sample files (with `ids`) whose talks are left out, e.g. topics_control.json")
+    p.add_argument("--min-untitled", type=int, default=0, help="force in Untitled talks until the draw holds this many")
     p = sub.add_parser("score-labels")
     p.add_argument("--labels", type=Path)
     p.add_argument("--ids", type=int, nargs="*")
@@ -2025,7 +2165,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "labels":
         out = cmd_labels(work, a.measured, a.out, a.ids)
     elif a.cmd == "sample":
-        out = cmd_sample(work, a.measured, a.seed, a.out)
+        out = cmd_sample(work, a.measured, a.seed, a.out, a.per_group, a.base, a.exclude_from, a.min_untitled)
     elif a.cmd == "score-labels":
         out = cmd_score_labels(work, a.measured, a.labels, a.ids)
     elif a.cmd == "sample-topics-control":
@@ -2037,7 +2177,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "version":
         out = cmd_version()
     else:
-        out = cmd_hash(work, a.skip_written)
+        out = cmd_hash(work, a.skip_written, a.without_outputs)
     print(json.dumps(out, ensure_ascii=False))
     return 1 if a.cmd == "prepare" and out["errors"] else 0
 

@@ -1,4 +1,4 @@
-# Talk metadata generation spec (draft, prompt_version 4)
+# Talk metadata generation spec (draft, prompt_version 5)
 
 Haiku 5.5 fills in talk metadata that is missing, using one agent per talk,
 started by a T3 Code workflow (§7) on the Claude Pro subscription only, never
@@ -72,6 +72,36 @@ couldn't catch a missing one. Content checks pass about 100%. So, from v4:
   the topics line v3 dropped ("Most names are lowercase…") is back. 2,853
   words against v3's 2,916. No content check changes. `schema_version` 3.
   [prompt_v3.md](prompt_v3.md) stays as history.
+
+**prompt_version 5** (2026-12-02) follows the v4 pilot (branch
+`talk-metadata/pilot-v4-results`, `PILOT_V4.md`, PR #44) and William's
+decisions on it (§8, step 10):
+- **One prompt line, in `## stories`:** "One story is one event told as a
+  whole. When the speaker walks through several moments of one account (a
+  life, a journey, a sequence of events), return it once, labelled for the
+  whole. A passing mention of an event in a clause isn't a story." v4 split
+  Bowen's one-paragraph sketch of Christ's life (119) into 15 stories ("palm
+  branches", "crowd tries to crown Him king", "followers leave over hard
+  doctrines"…). Stories that share a starting paragraph with another story of
+  the same answer: v4 **11** on the 50 (119 ×4, 620 ×2, 3162, 5322, 2301,
+  2838, 8037), v3 run 1 2, v3 run 2 6, v2 6. The likely cause is "Include
+  every story or concrete illustration…" read clause by clause. Genuinely
+  separate examples side by side (5322 P17: Nephi returning for the plates,
+  Alma praying for his son) stay two stories. Nothing else in the prompt
+  changes ([prompt_v5.md](prompt_v5.md) = [prompt_v4.md](prompt_v4.md) plus
+  that bullet, 2,900 words); the 5628 plea line and the 8752 lyric clause
+  are still undecided and not added. No check changes; `schema_version`
+  stays 3. All 14 v4 pilot answers used in the plumbing tests validate
+  unchanged under v5.
+- **The workflow runs a rolling pool of 10 agents** (v8, §7) instead of fixed
+  groups of 5, each of which waited for its slowest agent (v4: group wall
+  mean 81 s against an agent median of 57 s, plus a 3–3.6 s wake per group).
+- **A bigger pilot:** the same 50 plus 150 new talks drawn the same way
+  (§6, "Gates under prompt_version 5").
+- Decisions (a), (b) and (c) from the v4 build stand as built: a
+  sustaining/prayer null kicker needs no reason from Haiku (validate writes
+  it); discarded fields are never checked; the extra output tokens on
+  summary/quote talks (about +3–5% of the full run's cost) are accepted.
 
 Why a new version for a small change: the skip rule (§3) counts a talk done
 only when its record's `prompt_version` matches, so any change to what Haiku
@@ -1435,6 +1465,105 @@ v3 record, as every earlier version's did, and a v4 pass on 2009 removes the
 stale `failed/2009.json` (`validate` carries only a current failure into
 `earlier_attempts`). Nothing is lost: the history copies are the record.
 
+### Gates under prompt_version 5
+
+All v4 gates stand, read the same way; v5 changes no check. **Decided
+2026-12-02 (William), after PILOT_V4:** (a) keep (a sustaining/prayer null
+kicker gets its reason from validate when Haiku gives none), (b) keep
+(discarded fields are never content-checked), (c) accept (summary/quote
+talks write a preview and kicker that are discarded, about +3–5% of the
+full run's cost). **One run of 200 talks**, key `pilot-pv5-1`: the same 50
+and 150 new ones, on workflow v8's pool of 10.
+
+**The 150 new talks** (2026-12-02, `talk_metadata.py sample --base
+pilot50.json --exclude-from topics_control.json --per-group 30
+--min-untitled 5 --seed 20261202 --out pilot200.json`). The pilot50 method
+unchanged (`draw_sample`: the five groups, round-robin over the non-sermon
+sub-kinds, the longest-talk and editorial-note forcing), 30 per group, leaving
+out the 50, the 20 topics-control talks and the smoke-test talks, plus one
+new rule: **at least 5 "Untitled" talks**, the corpus rate (188 of 5,911 ×
+150 ≈ 4.8). The plain draw held only 1 (1053); the 50 hold 1 (687), so the
+generated `title` would have been tested on 2 talks. A forced talk replaces
+one of its own group and never a forced or Untitled one; `min_untitled` 0
+leaves pilot50's draw as it was (tested). Written to
+`/srv/projects/talk-metadata-measured/sample/pilot200.json` (`sets`:
+`pilot50` and `new`; each row marked `set`), the comma lists to
+`/srv/projects/talk-metadata-history/tools/ids200.txt` (all 200, the 50
+first) and `ids150.txt`.
+
+| Group | Pool | The 150 |
+|---|---|---|
+| `pre1971` | 1,799 | 18, 23, 26, 76, 141, 154, 157, 166, 206, 316, 325, 350, 491, 492, 617, 646, 647, 694, 695, 774, 987, 1053, 1136, 1160, 1168, 1361, 1386, 1430, 1775, 1822 |
+| `opening_lines` | 1,353 | 2310, 2394, 2458, 2540, 2688, 2768, 2772, 2834, 2845, 3000, 3056, 3060, 3084, 3276, 3354, 3453, 3468, 3598, 3663, 3667, 3670, 3734, 3877, 3884, 3886, 3978, 4131, 4204, 4344, 4717 |
+| `1990s` | 708 | 4850, 4956, 4961, 5084, 5093, 5163, 5172, 5233, 5246, 5394, 5407, 5451, 5482, 5535, 5609, 5633, 5638, 5687, 5780, 5784, 5831, 5837, 5838, 5990, 5993, 6000, 6009, 6140, 6207, 6305 |
+| `2010plus` | 1,144 | 7800, 7841, 7855, 7862, 7893, 7951, 8006, 8033, 8059, 8097, 8136, 8154, 8209, 8248, 8281, 8323, 8386, 8421, 8528, 8579, 8582, 8599, 8611, 8613, 8625, 8654, 8682, 8745, 8795, 8846 |
+| `nonsermon` | 101 | 22, 187, 747, 874, 982, 1232, 1233, 1234, 1350, 2003, 2081, 2154, 2232, 2303, 2377, 3309, 3500, 3804, 4578, 4775, 7434, 7626, 7695, 8072, 8329, 8392, 8452, 8494, 8583, 8836 |
+
+- **Forced in:** 23 (6,769 words, the longest talk left once 1267 is out;
+  it replaced 277), and the Untitled 617, 154, 206, 166 (replacing 1273,
+  1405, 1520, 628). The Untitled five are 154, 166, 206, 617, 1053, all
+  1944–1960.
+- **What the strata hold:** 1990s: 20 "delivers a message titled" editorial
+  previews, 7 pull quotes, 3 opening lines. 2010+: 24 summary preview +
+  quote kicker (both discarded under v4's rule), 6 pull quote + quote.
+  Non-sermons, round-robin: all 3 sustainings left (7626, 8452, 8836), all 4
+  read-for-speaker left (3309, 3804, 4578, 4775), 8 reports (incl. the
+  mission-tour reports 747, 874, 982 and 3500), 8 brief remarks, 7 editorial
+  notes.
+- **Measured labels:** `labels.json` (heuristic version 2) already measured
+  every one of the 5,911 GC talks and holds a label for each with an
+  official preview or kicker: 111 of the 150 (the other 39 are pre-1971
+  with no Church data, nothing to compare). So `score-labels --ids <the
+  200>` covers them as it is; after `prepare --ids`, each of the 111
+  labels' `input_sha256` is checked against the new input (§8 step 10).
+
+**Measures:**
+
+1. **Every v4 gate** on all 200 (mechanical gates with "first try" = no
+   `validate` error, label check, non-sermons, discards never kept, the
+   largest request; 23 is now the longest talk in the pilot).
+2. **Stories sharing a paragraph** (`report`'s `stories`): a story whose
+   starting paragraph another story of the same answer also starts in counts
+   once per extra story. On the 50: v4 **11** (119 ×4, 620 ×2, 3162, 5322,
+   2301, 2838, 8037), v3 run 1 2, v3 run 2 6, v2 6. **Expected well below
+   11**, about v3's 2–6; 119's count of 15 down to v3's 7–8, its
+   sketch of Christ's life one story. Story totals on the 50 against v4's
+   208 and v3's 187/186. Read every remaining shared paragraph: two
+   separate examples side by side (5322 P17) are fine.
+3. **The 50, paired against v4** (`/srv/projects/talk-metadata-history/pv4-run1/final/`)
+   **and v3's two runs**, with v3's run-1-vs-run-2 agreement as the noise
+   floor (PILOT_V3/PILOT_V4 measures, per field): only stories should move.
+   Any other field beyond 1 SE is listed and read, expecting about 3.5 of 22
+   by chance.
+4. **The 150 read on their own:** the same gates; the 5 generated titles;
+   the 30 non-sermons' content types (sustainings 7626, 8452, 8836 get no
+   kicker); the 20 editorial previews get a generated preview; the 24
+   summary/quote talks discard both; stories per talk and sharing a paragraph
+   against the 50's rate.
+5. **The pool** (`report`'s `time`): agent time per session, `in_flight`
+   (max 10, the mean), talks per minute over the run, and the child's wake
+   delay (one talk's `raw/` write to the next talk's claim) against v4's
+   3–3.6 s per group. 200 talks should take ~20–25 min.
+6. **Usage:** output tokens per session and API-equivalent cost against v4's
+   12,553 / $0.0171; the meter (`rate_limit_info`) before and after, with no
+   other session open if possible. If a window runs out, the `usage_blocked`
+   wait is itself a result: record it.
+7. **§7 unknown 5:** the batch hash before = after (`runs/<child>.json`
+   `hashes`), and `report`'s `tools` with no `unexpected` session.
+
+**Before the run** (with the inputs prepared):
+
+```bash
+W=/srv/projects/talk-metadata-work
+H=/srv/projects/talk-metadata-history/pv5-run1
+mkdir -p "$H" && ls "$W/runs" > "$H/runs-before.txt"
+```
+
+The work folder's `final/` holds v4's 50 records (copies in
+`/srv/projects/talk-metadata-history/pv4-run1/final/`). They stay: their
+`prompt_version` is 4, so the skip rule makes them pending under v5, and
+each v5 answer overwrites its v4 record.
+
 ---
 
 ## 7. Running it in T3
@@ -1480,7 +1609,7 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
   the §6 topics control; any other path is refused.
   1. `step.try("pick")` first checks that the script is new enough
      (`talk_metadata.py version` reports `api` ≥ the workflow's `SCRIPT_API`,
-     now 5: `claim`'s jobs carry the input's `generate`), then gets the pending talk IDs once, splits them into batches of
+     now 6: `claim`'s jobs carry the input's `generate`, and `hash --without-outputs`), then gets the pending talk IDs once, splits them into batches of
      100, and saves the list. An empty `ids` list means no talks, never "all".
   2. For each batch: `invoke(\`batch-<n>-a<attempt>\`, talkBatch, { ids, attempt }, { key: \`<run id>/pv<N>/batch-<n>/a<attempt>/\` })`.
      `invoke` waits for the child to end, including while it is paused.
@@ -1501,65 +1630,110 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      failed save left waiting before any agent starts.
   6. At the end, return the counts. There's no retry pass: a talk in `failed/`
      has already had its one retry (§3).
-- **Child, `talk-batch`:** payload `{ ids, attempt, work? }`, about 150–250
-  saved entries.
-  1. Work through the ids in groups of 5, all 5 at a time. `claim` returns a
-     job per talk it may start, with its attempt: 2, the stored errors and
-     the previous answer, for a talk that failed once and still has its
-     retry. The retry's brief shows that answer as JSON and says "keep every
-     field that passed; change only what these errors name". Before claiming,
-     `claim` validates any `raw/` answer left waiting (unless another run
-     holds a fresh claim on the talk). Each talk is
-     `agent.try(\`talk-<id>-a<attempt>\`, …)`. After each group,
-     `step.try(\`save-<n>\`)` runs `validate`. A talk already in `final/` is
-     skipped inside that step.
-  2. **The retry round** takes the talks that failed our checks in this
-     round. `validate` drops their claims, so the round claims them again
-     (`claim-<n>-retry`), which also gives their attempt and errors. A verdict
-     marked `already` is an old record: this round's agent wrote nothing
-     (it failed outright). It isn't retried, because that would reuse the
-     step name `talk-<id>-a2`.
-  3. **A talk with no `raw/` file** (its agent failed outright, or writing
-     `raw/` failed) stays pending, and `release` drops its claim. Then the
-     next attempt of the batch (a new run) can start it at once instead of
-     waiting 30 minutes for the claim to go stale. An outright failure that
-     isn't a usage limit also counts against the talk
-     (`agent_failures/<id>.json`). At 2 the talk is **parked**: `next` and
-     `claim` leave it out, and `report` lists it with its reasons. To try it
-     again, delete that file. One talk that always times out can't hold up
-     the run.
-  4. After each group the child writes `runs/<run id>.json` (every talk's
-     agent outcome, reason, times, and the hash check). `report` reads it.
-  5. **`usage_blocked`** needs evidence, in a group or its retry round: a
-     failed agent whose reason looks like a usage or rate limit, or every
-     agent of the round failed and there were at least 2. A failed
-     `agent.try` carries `reason` as "the agent's turn was cut short:
-     <detail>", "…was stopped: <detail>", "the agent could not be started: …"
-     or "the agent did not return a result…" (read from the T3 0.1.14
-     server). On a Claude usage limit the detail is "Claude API rate limit
-     reached. Try again later.", "API Error: Request rejected (429) …" or
-     Claude Code's own "…hit your limit…" line, and an overloaded API (529)
-     is waited out the same way. A timeout reads "it was not done after 15m"
-     and doesn't count. So a lone talk that times out (a group of one, e.g.
-     1267) is not mistaken for usage running out. The child ends at once and
-     returns `{ outcome: "usage_blocked", done, failed }`.
-  6. **Quality stop:** more than 20% of the talks validated in this run
-     failed our checks (counted from 10 talks on). The child ends and returns
-     `{ outcome: "quality_stop", reasons }`, and the parent asks the
-     question, so there's only one place to answer. Verdicts marked `already`
-     count as neither done nor failed: they weren't validated in this run. A
-     retry whose agent failed (say, usage ran out mid-retry) can't raise a
-     false quality stop.
-  7. **A failed `save-<n>`** (v4): `validate` itself failed, so the group's
-     talks wait in `raw/` with no verdict. The child ends at once with
-     `{ outcome: "save_failed", reasons }` and the parent asks. In the v0
-     pilot the save-9 crash ended "done" and three talks went uncounted.
-     `validate` also no longer crashes on an answer: a check that throws is a
-     `failed/` verdict, "check crashed: …", with the retry intact.
-  8. Otherwise return `{ outcome: "done", done, failed }`.
+- **Child, `talk-batch`:** payload `{ ids, attempt, work? }`. From v8
+  (prompt_version 5) it runs a **rolling pool of `POOL` = 10 talks**: a new
+  talk starts as soon as any talk ends, so no agent waits for a slower one.
+  v7 ran fixed groups of 5, and each group waited for its slowest agent (v4
+  pilot: group wall 57–103 s, mean 81 s, against an agent median of 57 s).
+  About 5–6 saved entries per talk (500–600 per child of 100), well inside
+  the ~4k entries where the scale test's wake stayed near its baseline.
+  1. **Each talk is one pipeline**, `Effect.all(ids.map(talk), { concurrency:
+     POOL })`, with its own step names, all unique and stable across a
+     resume:
+     - `claim-<id>`: `claim` for this talk alone. It validates a `raw/`
+       answer left waiting first, and gives the job its attempt: 2, with the
+       stored errors and the previous answer, for a talk that failed once and
+       still has its retry (the brief shows that answer as JSON and says "keep
+       every field that passed; change only what these errors name"). Its
+       time is the talk's start in the run log.
+     - `talk-<id>-a<attempt>` (`agent.try`, the name v7 used), then
+       `raw-<id>-a<attempt>` (the atomic write of `raw/<id>.json` and its
+       meta).
+     - `save-<id>-a<attempt>`: `validate` for this talk alone. A talk already
+       in `final/` is skipped inside that step.
+     - or, with no `raw/` file (the agent failed outright, or writing `raw/`
+       failed), `release-<id>-a<attempt>`: the talk stays pending and its
+       claim is dropped, so the next attempt of the batch (a new run) can
+       start it at once instead of waiting 30 minutes for the claim to go
+       stale. An outright failure that isn't a usage limit also counts against
+       the talk (`agent_failures/<id>.json`). At 2 the talk is **parked**:
+       `next` and `claim` leave it out, and `report` lists it with its
+       reasons. To try it again, delete that file.
+     - `after-<id>-a<attempt>`: the pool's decision (below) and the run log
+       `runs/<run id>.json` (every talk's agent outcome, reason, start and end,
+       the pool size and the hash check; `report` reads it). Log writes are
+       chained, so an older snapshot never lands over a newer one.
+     - **The retry**, when the talk failed our checks: `claim-<id>-retry`,
+       then the same steps at attempt 2. A verdict marked `already` is an old
+       record: this agent wrote nothing (it failed outright). It isn't
+       retried, because that would reuse the step name `talk-<id>-a2`.
+  2. **The stop.** After every attempt, `after-<id>-a<attempt>` decides, and
+     journals, whether the pool stops:
+     - **`usage_blocked`:** a failed agent whose reason looks like a usage or
+       rate limit, or 3 outright agent failures in a row with no success
+       between (`FAIL_STREAK`; v7 asked for every agent of a group, at least
+       2). A failed `agent.try` carries `reason` as "the agent's turn was cut
+       short: <detail>", "…was stopped: <detail>", "the agent could not be
+       started: …" or "the agent did not return a result…" (read from the T3
+       0.1.14 server). On a Claude usage limit the detail is "Claude API rate
+       limit reached. Try again later.", "API Error: Request rejected (429) …"
+       or Claude Code's own "…hit your limit…" line, and an overloaded API
+       (529) is waited out the same way. A timeout reads "it was not done
+       after 15m" and doesn't count, so a lone talk that times out (1267) is
+       not mistaken for usage running out.
+     - **`save_failed`:** `validate` itself failed for this talk. Its answer
+       waits in `raw/`; `release-raw-<id>-a<attempt>` drops this run's claim
+       on it, so the next attempt's `claim` validates it before any agent
+       starts. It's never counted as done in this run (in the v0 pilot the
+       save-9 crash ended "done" and three talks went uncounted). `validate`
+       doesn't crash on an answer: a check that throws is a `failed/`
+       verdict, "check crashed: …", with the retry intact.
+     - **`quality_stop`:** more than 20% of the talks validated in this run
+       failed our checks (counted from 10 talks on). Verdicts marked
+       `already` count as neither done nor failed, so a retry whose agent
+       failed can't raise a false quality stop.
+
+     Once stopped, a talk whose turn comes (or whose retry comes) isn't
+     claimed: its `claim-` step journals `stopped` instead. Agents already
+     running finish and their answers are saved, so nothing is lost; a talk
+     left failed once keeps its retry for the batch's next attempt. The stop
+     is read only inside the journaled claim steps and set only from the
+     journaled `after-` steps, so a replay makes the same decisions. (After a
+     server restart mid-batch the in-memory failure streak restarts from the
+     journaled values; at worst one more talk starts.)
+  3. When every pipeline has ended, the child returns `save_failed` first if
+     any save failed, else `usage_blocked`, else `quality_stop`, else `done`,
+     with `{ done, failed, reasons, talks, hashes }`. The parent's handling
+     of each (usage wait, the two questions) is unchanged.
+  4. **The hash check, per batch** (§7 unknown 5): `hash-before` and
+     `hash-after` around the whole batch, over the work folder **without the
+     folders the workflow writes** (`raw/`, `final/`, `failed/`, `claims/`,
+     `runs/`, `agent_failures/`; `hash --without-outputs`). v7 hashed around
+     each group, leaving out only that group's own written files; with
+     overlapping agents no window is free of other talks' writes. What the
+     batch hash can't see (a write into one of those folders) the
+     **provider-log audit** covers, per session: `report`'s `tools` lists
+     each session's tool calls and flags any session that called anything
+     but `Read`, `ToolSearch` and the submit tool, read a file other than
+     its own `inputs/<id>.json`, or mentions the measured folder. In the v4
+     pilot every session was exactly one `Read` of its own input, one
+     `ToolSearch` and one submit. A changed hash adds a line to `reasons`;
+     it doesn't stop the run.
+  5. **Pool size, why 10.** Usage per talk doesn't depend on it, only how
+     fast a window fills. At 5 (fixed groups) the v4 pilot did 50 talks in
+     14 min, about 1,070 per five-hour window, which roughly matched the
+     window. The limit on the pool is the child's wakes: every agent that
+     ends wakes the run, and a wake costs ~3–3.6 s (v4 pilot). With ~57 s
+     agents, 10 at once end about every 6 s, so the child is replaying about
+     half the time; at 15–20 the wakes would queue behind each other. At 10
+     the estimate is ~9–10 talks a minute, so a five-hour window fills in
+     ~2–2.5 h and the parent's `usage_blocked` wait (30 minutes, up to 48 in
+     a row) takes over until it resets. The weekly window is still the real
+     limit on the full run. The 200-talk pilot measures the wake delay and
+     `report`'s `in_flight` under the pool.
 - **Both workflows go in the same file,** so `invoke` gets the child
-  definition directly. Raise both versions together. They're at version 7
-  (the test pair at 6) from prompt_version 4.
+  definition directly. Raise both versions together. They're at version 8
+  (the test pair at 7) from prompt_version 5 (7 and 6 from prompt_version 4).
 - **Paths:** `SCRIPT` is
   `/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py`, a stable
   worktree with `talk-metadata/build` checked out, and `PYTHON` is the main
@@ -1617,6 +1791,35 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
     preview_paragraphs", 2009 a1 the preview keys, 2009 a2 "Expected no excess
     property at title", 5924 and 7754 the kicker and preview keys. The 4
     good ones (687 with its required `title`) were final.
+  **prompt_version 5 runs (2026-12-02, workflow v8 / test pair v7, fake
+  agent, no usage).** Run under candidate names (`tmcand-meta-test`, the
+  file copied with only the four workflow names changed, removed after) so
+  the live `talk-meta@7` stayed untouched until they passed. New in v8's
+  fake: `delays` (a durable `sleep` before it answers, so the run waits on it
+  as on an agent and the talks overlap) and the test-only `pool`. The
+  throwaway folders came from 14 of v4's pilot answers validated under the v5
+  script (all 14 final) and `testwork`.
+  - `pv5-pool-1`: 14 talks, pool 4, delays 15/50/30 s, 900119 and 902009 bad
+    on their first try, 905322 timing out: done 13, failed 0. `report`'s
+    `in_flight` max 4, mean 3.1 over 255 s; each retry started inside the
+    pool as soon as its first try was saved, while the others ran; 905322
+    released and counted once (`agent_failures`), no claim or `raw/` left;
+    the batch hash before = after. (`pv5-park-1`: its second outright failure
+    parked it.)
+  - `pv5-usage-1`: 10 talks, pool 4, usage limit on attempt 1; 900189 bad on
+    its first try and its retry cut off by usage on attempt 2. Attempt 1: the
+    pool's first 4 failed with the usage reason, the other 6 were never
+    claimed, `usage_blocked`; 1-minute wait. Attempt 2: done 6, then
+    900189's retry hit usage, the three talks already running finished and
+    were saved, the rest weren't claimed, `usage_blocked`. Attempt 3: the
+    retry with its errors (final, attempt 1 in `earlier_attempts`) and the
+    rest: done 10, failed 0. No usage failure was counted against a talk.
+  - `pv5-savefail-1`: 8 talks, pool 3, the script wrapped so `validate`
+    exits non-zero for 905628. The child stopped the pool, counted 5 done
+    (not 905628), dropped its claim with the answer left in `raw/`, and
+    ended `save_failed`; the parent asked `save-0-a1`. On "continue",
+    attempt 2's claim validated the waiting answer (final, no agent) and
+    ran the other two: done 8, failed 0.
 - **Where to watch:** in Open workflows, the parent shows overall progress
   and each child holds its batch's agent threads. Don't poll
   `t3 workflow show --json` in a tight loop; on a big run it's heavy. Use
@@ -1701,7 +1904,9 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
    in tokens.
 4. Time and Pro usage per talk, which sets group size and pacing.
 5. Whether a full-access Haiku agent really changes no files. Compare a hash
-   of the work folder before and after every talk.
+   of the work folder before and after every talk. (From v8: a hash per batch
+   without the workflow's own folders, plus each session's tool calls from
+   its provider log; "Shape", child step 4.)
 6. How T3 copes with thousands of hidden agent threads. This one only gets
    watched during the pilot.
 
@@ -1816,7 +2021,34 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      `t3 workflow start talk-meta --input '{"ids":[119,189,288,620,687,722,1208,1267,1575,1815,2009,2391,2675,2777,3162,4704,4725,4791,4802,4806,5001,5322,5395,5552,5628,5924,6059,6068,6152,6160,7754,7837,7852,8100,8128,8130,8132,8159,8393,8536,525,1231,2301,2838,3130,3650,3725,5266,8037,8293]}' --key pilot-pv4-1`.
      Then `report` (with `discards`), `score-labels` and the §6 v4
      measures against v3's two runs.
-10. **Full run.**
+10. **prompt_version 5** (2026-12-02): the stories line (header), workflow
+   v8's rolling pool of 10 (§7, "Shape"), the 200-talk pilot (§6, "Gates
+   under prompt_version 5"); `PV = 5`, `schema_version` 3, script api 6
+   (`hash --without-outputs`; `report` adds `stories`, `tools` and
+   `time.in_flight`; `sample --base`); workflow `talk-meta` and `talk-batch`
+   version 8 (`talk-meta-test` and `talk-batch-test` 7).
+   - **Decided 2026-12-02 (William), after the v4 pilot (PILOT_V4.md, PR
+     #44):** (a) keep, (b) keep, (c) accept, with no code change; the
+     stories line (wording William's); a bigger pilot (the 50 + 150 new);
+     concurrency above 5 as a rolling pool, knowing the five-hour and weekly
+     windows bound total throughput. Still not decided, so not in v5: the
+     5628 plea line and the 8752 lyric clause.
+   - Proof before locking: the fake-agent runs `pv5-pool-1`, `pv5-usage-1`
+     and `pv5-savefail-1` (§7), the unit tests, and the 14 v4 answers that
+     validate unchanged under v5.
+   - Ready when: the stable worktree pulled, `~/.t3/workflows/talk-meta.ts`
+     = the repo copy (v8, `PV = 5`) and loaded (`talk-meta@8`), `version`
+     reports api 6 / `prompt_version` 5, `prepare --ids <the 200>` run in the
+     work folder (the 50's inputs unchanged, checked by hash; the 111
+     labelled new talks' `input_sha256` matching `labels.json`), `next --ids
+     <the 200>` lists all 200, a no-agent path check
+     (`orch-pathcheck-pv5-1`, 0 chosen talks), and `runs-before.txt` in
+     `/srv/projects/talk-metadata-history/pv5-run1/`.
+   - Pilot, once, from `/srv/projects/talk-metadata-work`:
+     `t3 workflow start talk-meta --input '{"ids":[119,189,288,620,687,722,1208,1267,1575,1815,2009,2391,2675,2777,3162,4704,4725,4791,4802,4806,5001,5322,5395,5552,5628,5924,6059,6068,6152,6160,7754,7837,7852,8100,8128,8130,8132,8159,8393,8536,525,1231,2301,2838,3130,3650,3725,5266,8037,8293,18,23,26,76,141,154,157,166,206,316,325,350,491,492,617,646,647,694,695,774,987,1053,1136,1160,1168,1361,1386,1430,1775,1822,2310,2394,2458,2540,2688,2768,2772,2834,2845,3000,3056,3060,3084,3276,3354,3453,3468,3598,3663,3667,3670,3734,3877,3884,3886,3978,4131,4204,4344,4717,4850,4956,4961,5084,5093,5163,5172,5233,5246,5394,5407,5451,5482,5535,5609,5633,5638,5687,5780,5784,5831,5837,5838,5990,5993,6000,6009,6140,6207,6305,7800,7841,7855,7862,7893,7951,8006,8033,8059,8097,8136,8154,8209,8248,8281,8323,8386,8421,8528,8579,8582,8599,8611,8613,8625,8654,8682,8745,8795,8846,22,187,747,874,982,1232,1233,1234,1350,2003,2081,2154,2232,2303,2377,3309,3500,3804,4578,4775,7434,7626,7695,8072,8329,8392,8452,8494,8583,8836]}' --key pilot-pv5-1`.
+     Then `report --ids <the 200>` (with `stories`, `tools`, `in_flight`),
+     `score-labels --ids <the 200>`, and the §6 v5 measures.
+11. **Full run.**
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.
