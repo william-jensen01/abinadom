@@ -28,7 +28,7 @@ const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/py
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
 const SCRIPT_API = 7; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
-// validate's `already` verdicts carry the stored record's `thread_id` (7)
+// validate's `already` verdicts carry the stored record's `run_id`, `attempt` and `thread_id` (7)
 const T3_BIN = "/home/wbjen/.local/bin/t3";
 const PV = 5; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
@@ -198,7 +198,8 @@ const Verdict = Schema.Struct({
   attempt: Schema.optional(Schema.Number),
   retry: Schema.optional(Schema.Boolean),
   already: Schema.optional(Schema.Boolean),
-  thread_id: Schema.optional(Schema.NullOr(Schema.String)), // SCRIPT_API 7: the stored record's agent thread, on `already`
+  run_id: Schema.optional(Schema.NullOr(Schema.String)), // SCRIPT_API 7, on `already`: the run that wrote the stored record
+  thread_id: Schema.optional(Schema.NullOr(Schema.String)), // SCRIPT_API 7, on `already`: its agent thread (null for the fake)
 });
 // validated: answers a failed save left in raw/, which claim validates before claiming (counted like a save's).
 // stopped: the pool had stopped (usage, a failed save, the quality stop) when this talk's turn came, so it
@@ -471,13 +472,16 @@ const batchBody = (test: boolean) =>
             { returns: Validated },
             twice ? tm("validate", String(id)).pipe(Effect.flatMap(() => tm("validate", String(id)))) : tm("validate", String(id)),
           );
-          if (saved.outcome === "done") verdict = saved.value.find((v) => v.talk_id === id) ?? null;
-          // v9 (PILOT_V5, 1386): the engine runs a step again when the run was interrupted after the step's command
-          // finished but before its result was journaled (pool fibers are cut off when the run suspends). A second
-          // `validate` then finds raw/ gone and returns the stored record as `already`. When that record was written
-          // by this attempt's own agent thread, it's this attempt's verdict: retry it if it failed, count it if final.
-          if (verdict?.already && log.thread && verdict.thread_id === log.thread) {
-            verdict = { ...verdict, already: false };
+          if (saved.outcome === "done") {
+            verdict = saved.value.find((v) => v.talk_id === id) ?? null;
+            // v9 (PILOT_V5, 1386): the engine runs a step again when the run was interrupted after the step's
+            // command finished but before its result was journaled (pool fibers are cut off when the run suspends).
+            // A second `validate` then finds raw/ gone and returns the stored record as `already`. When that record
+            // was written by this run's own attempt (its provenance names this run and this attempt), it's this
+            // attempt's verdict: retry it if it failed, count it if final. Any other `already` stays an old record.
+            if (verdict?.already && verdict.run_id === run.id && verdict.attempt === attempt) {
+              verdict = { ...verdict, already: false };
+            }
           }
           else {
             saveFailed = `save-${id}-a${attempt}: ${saved.reason}`;

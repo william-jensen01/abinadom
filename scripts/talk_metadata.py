@@ -982,19 +982,19 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
     raw_path, meta_path = work.raw(tid), work.raw_meta(tid)
     if status == "final":
         # Already done for this input/prompt/schema: a leftover raw file is a re-run step's copy.
-        # `thread_id` (api 7): the agent thread that wrote the stored record. The workflow takes an `already`
-        # verdict from its own attempt's thread as its own: the engine ran this save step again after the first
+        # `run_id`, `attempt`, `thread_id` (api 7): who wrote the stored record. The workflow takes an `already`
+        # verdict written by its own run and attempt as its own: the engine ran this save step again after the first
         # run had already validated (PILOT_V5, 1386), so this is that first run's verdict, not an old record.
         _remove(raw_path); _remove(meta_path); _remove(work.claim(tid))
-        rec = read_json(work.final(tid))
-        return {"talk_id": tid, "status": "final", "errors": [], "already": True,
-                "attempt": (rec.get("provenance") or {}).get("attempt", 1),
-                "thread_id": (rec.get("provenance") or {}).get("thread_id")}
+        prov = read_json(work.final(tid)).get("provenance") or {}
+        return {"talk_id": tid, "status": "final", "errors": [], "already": True, "attempt": prov.get("attempt", 1),
+                "run_id": prov.get("run_id"), "thread_id": prov.get("thread_id")}
     if not raw_path.exists():
         if status in ("failed", "exhausted"):
             rec = read_json(work.failed(tid))
             return {"talk_id": tid, "status": "failed", "errors": rec["reasons"],
                     "attempt": rec.get("attempt", 1), "retry": status == "failed", "already": True,
+                    "run_id": (rec.get("provenance") or {}).get("run_id"),
                     "thread_id": (rec.get("provenance") or {}).get("thread_id")}
         return {"talk_id": tid, "status": "pending", "errors": ["no raw result"]}
 
@@ -1752,7 +1752,7 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 # 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
 # 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it).
 # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7).
-SCRIPT_API = 7  # 7: validate's `already` verdicts carry the stored record's `thread_id` (workflow v9, PILOT_V5 1386)
+SCRIPT_API = 7  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "

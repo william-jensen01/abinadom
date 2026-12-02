@@ -397,7 +397,7 @@ def test_validate_moves_raw_to_final_with_provenance_and_reruns_harmlessly(work)
     [again] = tm.cmd_validate(work, [1234])
     assert again["status"] == "final" and again["already"]
     # api 7: the re-run names the thread that wrote the record, so the workflow can tell its own verdict (1386).
-    assert again["thread_id"] == "t-1" and again["attempt"] == 1
+    assert (again["run_id"], again["attempt"], again["thread_id"]) == (final["provenance"]["run_id"], 1, "t-1")
     assert work.final(1234).read_bytes() == before
     assert tm.cmd_next(work) == []
     assert tm.cmd_report(work)["counts"]["final"] == 1
@@ -420,7 +420,8 @@ def test_failure_then_retry_then_exhausted(work):
     [again] = tm.cmd_validate(work, [1234])  # no raw: reports the stored failure, changes nothing
     assert again["status"] == "failed" and again["already"]
     # api 7 (PILOT_V5, 1386): a save step the engine ran twice gets this, and must still see its retry.
-    assert again["retry"] and again["attempt"] == 1 and again["thread_id"] == rec["provenance"]["thread_id"]
+    assert again["retry"] and again["attempt"] == 1
+    assert (again["run_id"], again["thread_id"]) == (rec["provenance"]["run_id"], rec["provenance"]["thread_id"])
     put_raw(work, make_result(search_terms=["faith"]), attempt=2)
     [res2] = tm.cmd_validate(work, [1234])
     assert res2["status"] == "failed" and not res2["retry"]
@@ -1505,7 +1506,9 @@ def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
     # PILOT_V5 1386: the engine ran save- again, the second validate returned `already`, the retry was skipped.
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
     assert "thread_id: Schema.optional(Schema.NullOr(Schema.String))" in ts
-    assert "if (verdict?.already && log.thread && verdict.thread_id === log.thread) {" in ts
+    assert "if (verdict?.already && verdict.run_id === run.id && verdict.attempt === attempt) {" in ts
+    # the fix sits inside the "done" branch: the `else` (a failed save) still belongs to `saved.outcome`
+    assert re.search(r'if \(saved\.outcome === "done"\) \{.*?\n          \}\n          else \{\n            saveFailed', ts, re.S)
     assert "verdict = { ...verdict, already: false };" in ts
     # The retry and the counts still read `already` only after that: an old record stays old.
     assert "!v.already && !first.saveFailed" in ts and "if (v.already) continue;" in ts
