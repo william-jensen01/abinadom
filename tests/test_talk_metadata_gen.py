@@ -192,33 +192,140 @@ _DROP = object()
     ({"search_terms": ["october conference 1961", "b", "c", "d", "e"]}, "holds a date"),
     ({"extra": 1}, "unknown key"),
     ({"skipped": {"mood": "n/a"}}, "unknown field"),
-    ({"title": "Prayer Is Heard"}, "title must be absent"),
     ({"content_type": "read_for_speaker"}, "needs read_for_speaker: true"),
 ])
 def test_each_check_fails(over, needle):
     assert needle in errs_for(**over)
 
 
-def test_presence_follows_the_official_labels():
-    # Official preview is a summary, kicker a quote, topics present: those three must be absent.
+def _official_input():
     inp = make_input(official={"preview": "Elder Doe teaches that prayer matters a great deal.",
                                "kicker": "Prayer brings peace to the weary soul.", "topics": ["Prayer"]},
                      official_missing=[], generate=list(tm.ALWAYS))
     inp.pop("topic_list")
+    return inp
+
+
+def test_presence_follows_the_official_labels():
+    # prompt_version 4: official preview a summary, kicker a quote, topics present. Groups returned for them are
+    # discarded (stored with the reason, listed in fixes), not failed; v1–v3 failed them as "must be absent".
+    inp = _official_input()
     r = make_result(official_preview_kind="summary", official_kicker_kind="quote")
-    errs = " | ".join(tm.check_result(r, inp))
-    assert "preview must be absent" in errs and "kicker must be absent" in errs and "topics must be absent" in errs
-    for k in tm.KICKER_GROUP + tm.PREVIEW_GROUP + ["topics"]:
-        r.pop(k)
-    assert tm.check_result(r, inp) == []
-    # Labelled opening_lines: a generated preview is now required, alongside the official one.
-    r2 = dict(r, official_preview_kind="opening_lines")
+    ev = tm.evaluate(r, inp)
+    assert ev["errors"] == []
+    assert not set(tm.KICKER_GROUP + tm.PREVIEW_GROUP + ["topics"]) & set(ev["result"])
+    assert set(ev["discarded"]) == {"preview", "kicker", "topics"}
+    assert ev["discarded"]["preview"]["value"] == {"preview": r["preview"], "preview_paragraphs": r["preview_paragraphs"]}
+    assert "'summary'" in ev["discarded"]["preview"]["reason"] and "'quote'" in ev["discarded"]["kicker"]["reason"]
+    assert ev["discarded"]["topics"]["value"] == {"topics": ["Prayer", "Faith"]}
+    assert sum(f.startswith(("preview discarded", "kicker discarded", "topics discarded")) for f in ev["fixes"]) == 3
+    # Left out, they pass the same way, with nothing discarded: the kept answer is the same either way.
+    bare = {k: v for k, v in r.items() if k not in tm.KICKER_GROUP + tm.PREVIEW_GROUP + ["topics"]}
+    ev2 = tm.evaluate(bare, inp)
+    assert ev2["errors"] == [] and ev2["discarded"] == {} and ev2["result"] == ev["result"]
+    # Labelled opening_lines: the generated preview is kept, alongside the official one, so it must be returned.
+    r2 = dict(bare, official_preview_kind="opening_lines")
     assert "preview must be returned" in " | ".join(tm.check_result(r2, inp))
     r2.update(preview="Elder Doe teaches that Heavenly Father hears every sincere prayer and answers it in His own time and way.",
               preview_paragraphs=[3])
     assert tm.check_result(r2, inp) == []
     # A present official field can't be labelled missing.
-    assert "can't be 'missing'" in " | ".join(tm.check_result(dict(r, official_kicker_kind="missing"), inp))
+    assert "can't be 'missing'" in " | ".join(tm.check_result(dict(bare, official_kicker_kind="missing"), inp))
+
+
+def test_a_discarded_group_is_never_content_checked():
+    # A bad preview, kicker or topics the labels don't keep can't fail the talk (William, 2026-12-02).
+    inp = _official_input()
+    r = make_result(official_preview_kind="summary", official_kicker_kind="quote",
+                    preview="Mr. Smith " + "rambles " * 60, preview_paragraphs=[99],
+                    kicker="Zebra quantum marmalade … [sic]", kicker_source="not in the talk", kicker_paragraphs=[3, 9],
+                    topics=["Not On The List"] * 12)
+    ev = tm.evaluate(r, inp)
+    assert ev["errors"] == [] and set(ev["discarded"]) == {"preview", "kicker", "topics"}
+    assert ev["discarded"]["kicker"]["value"]["kicker_source"] == "not in the talk"
+    # The same defects in a kept group still fail.
+    kept = tm.evaluate(dict(r, official_preview_kind="opening_lines", official_kicker_kind="editorial_note"), inp)
+    errs = " | ".join(kept["errors"])
+    assert "preview must start with" in errs and "kicker_source is not an exact copy" not in errs  # [3, 9] fails first
+    assert "two consecutive" in errs and "kicker contains an ellipsis" in errs
+
+
+def test_an_unasked_title_or_null_title_is_discarded():
+    # 3130 (v3 run 1) and 2009 (v3 run 2, which exhausted it) returned "title": null where title wasn't asked for.
+    for title in (None, "Prayer Is Heard"):
+        ev = _ev(title=title)
+        assert ev["errors"] == [] and "title" not in ev["result"]
+        assert ev["discarded"]["title"] == {"value": {"title": title},
+                                            "reason": "title isn't in generate: the talk's title isn't 'Untitled'"}
+
+
+@pytest.mark.parametrize("ct", ["sustaining", "prayer"])
+def test_a_sustaining_or_prayer_kicker_is_discarded_and_the_kept_one_is_null(ct):
+    # §4.2 (v3 rule, enforced in code from v4): a sustaining or a prayer has no kicker.
+    good = good_raw()
+    ev = _ev(content_type=ct)
+    assert ev["errors"] == []
+    assert (ev["result"]["kicker"], ev["result"]["kicker_source"], ev["result"]["kicker_paragraphs"]) == (None, None, [])
+    assert ev["discarded"]["kicker"]["value"] == {k: good[k] for k in tm.KICKER_GROUP}
+    assert ct in ev["discarded"]["kicker"]["reason"] and ct in ev["result"]["skipped"]["kicker"]
+    # A bad kicker on such a talk is discarded too, never failed.
+    ev = _ev(content_type=ct, kicker="Zebra … quantum", kicker_source="nowhere", kicker_paragraphs=[42])
+    assert ev["errors"] == [] and ev["discarded"]["kicker"]["value"]["kicker_source"] == "nowhere"
+    # Null with Haiku's own reason: kept as returned, nothing discarded, skipped untouched.
+    ev = _ev(content_type=ct, kicker=None, kicker_source=None, kicker_paragraphs=[], skipped={"kicker": "a sustaining"})
+    assert ev["errors"] == [] and ev["discarded"] == {} and ev["result"]["skipped"] == {"kicker": "a sustaining"}
+    assert ev["fixes"] == []
+    # Null with no reason: validate gives the rule as the reason.
+    ev = _ev(content_type=ct, kicker=None, kicker_source=None, kicker_paragraphs=[])
+    assert ev["errors"] == [] and ev["discarded"] == {} and ct in ev["result"]["skipped"]["kicker"]
+    # Left out entirely while the label keeps a kicker: still "must be returned" (the schema bounces it first).
+    assert "kicker must be returned" in " | ".join(
+        _ev(content_type=ct, kicker=_DROP, kicker_source=_DROP, kicker_paragraphs=_DROP)["errors"])
+    # A sermon keeps its kicker.
+    assert _ev()["result"]["kicker"] == good["kicker"] and _ev()["discarded"] == {}
+
+
+def test_a_sustaining_kicker_where_the_official_is_a_quote_is_discarded_for_the_label():
+    inp = _official_input()
+    ev = tm.evaluate(make_result(official_preview_kind="summary", official_kicker_kind="quote", content_type="sustaining"), inp)
+    assert ev["errors"] == [] and "kicker" not in ev["result"] and "'quote'" in ev["discarded"]["kicker"]["reason"]
+
+
+def test_validate_stores_discards_in_final_and_answer_of_puts_them_back(work, tmp_path):
+    put_raw(work, dict(good_raw(), content_type="sustaining", title=None))
+    assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
+    rec = json.loads(work.final(1234).read_text())
+    assert set(rec["discarded"]) == {"kicker", "title"} and "title" not in rec and rec["kicker"] is None
+    assert any(f.startswith("kicker discarded") for f in rec["fixes"])
+    back = tm.answer_of(rec)
+    assert back["kicker"] == good_raw()["kicker"] and back["title"] is None and "discarded" not in back
+    assert tm.cmd_report(work)["discards"]["kicker: content_type 'sustaining': a sustaining or a prayer has no kicker"] == \
+        {"count": 1, "non_null": 1, "talks": [1234]}
+    # testwork's fake answer is the agent's whole answer, so it validates to the same record.
+    out = tm.cmd_testwork(work, tm.Work(tmp_path / "t"), copies=1)
+    t = tm.Work(tmp_path / "t")
+    fake = json.loads((t.root / "fake" / f"{out['ids'][0]}.json").read_text())
+    assert fake["kicker"] == good_raw()["kicker"] and fake["title"] is None
+    tm.write_atomic(t.raw(out["ids"][0]), tm.dump(fake))
+    assert tm.cmd_validate(t, out["ids"])[0]["status"] == "final"
+    rec2 = json.loads(t.final(out["ids"][0]).read_text())
+    assert {k: v for k, v in rec2.items() if k not in ("provenance", "talk_id")} == \
+        {k: v for k, v in rec.items() if k not in ("provenance", "talk_id")}
+
+
+def test_testwork_fills_a_pre_v4_answers_missing_groups_with_null(work, tmp_path):
+    # A record from before v4 has no preview group where the official preview is a summary; the fake answer
+    # must still carry it, because the workflow's schema requires it of every talk.
+    inp = _official_input()
+    tm.write_atomic(work.input(1234), tm.dump(inp))
+    bare = {k: v for k, v in make_result(official_preview_kind="summary", official_kicker_kind="quote").items()
+            if k not in tm.KICKER_GROUP + tm.PREVIEW_GROUP + ["topics"]}
+    put_raw(work, bare)
+    assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
+    out = tm.cmd_testwork(work, tm.Work(tmp_path / "t"), copies=1)
+    fake = json.loads((tmp_path / "t" / "fake" / f"{out['ids'][0]}.json").read_text())
+    assert all(fake[k] in (None, []) for k in tm.KICKER_GROUP + tm.PREVIEW_GROUP)
+    assert set(fake["skipped"]) == {"preview", "kicker"}
 
 
 def test_unknown_title_accepts_any_of_the_five():
@@ -461,7 +568,8 @@ def test_next_with_an_empty_list_means_no_talks(work):
 
 
 def test_claim_gives_each_talk_its_attempt_and_errors(work):
-    assert tm.cmd_claim(work, "r-1", [1234])["jobs"] == [{"id": 1234, "attempt": 1, "errors": []}]
+    assert tm.cmd_claim(work, "r-1", [1234])["jobs"] == [
+        {"id": 1234, "attempt": 1, "errors": [], "generate": tm.ALWAYS + ["preview", "kicker", "topics"]}]
     put_raw(work, make_result(search_terms=["faith"]))
     tm.cmd_validate(work, [1234])
     job = tm.cmd_claim(work, "r-2", [1234])["jobs"][0]  # validate dropped r-1's claim
@@ -695,17 +803,18 @@ def test_version_reports_the_api_the_workflow_needs():
 
 def test_prompt_version_matches_the_workflow_and_prompt_file():
     v = tm.cmd_version()
-    assert v["prompt_version"] == tm.PROMPT_VERSION == 3
+    assert v["prompt_version"] == tm.PROMPT_VERSION == 4
+    assert v["schema_version"] == tm.SCHEMA_VERSION == 3  # v4 changes the output contract (§5)
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
     assert f"const PV = {tm.PROMPT_VERSION};" in ts
-    assert tm.PROMPT_SRC.name == "prompt_v3.md" == tm.PROMPT_NAME
-    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 3)\n")
+    assert tm.PROMPT_SRC.name == "prompt_v4.md" == tm.PROMPT_NAME
+    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 4)\n")
     # older prompts stay as history
-    for old in (0, 1, 2):
+    for old in (0, 1, 2, 3):
         assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
-    # a prompt bump raises every workflow version (PR #39 pattern): talk-meta/talk-batch 6, the test pair 5
-    assert 'workflow("talk-batch", { version: 6,' in ts and 'workflow("talk-batch-test", { version: 5,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 6,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 5,', ts)
+    # a prompt bump raises every workflow version (PR #39 pattern): talk-meta/talk-batch 7, the test pair 6
+    assert 'workflow("talk-batch", { version: 7,' in ts and 'workflow("talk-batch-test", { version: 6,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 7,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 6,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -720,9 +829,37 @@ def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references
     assert refs and set(refs) == {"4"}
 
 
-def test_prompt_v3_is_no_longer_than_v2():
+def test_prompt_v3_is_no_longer_than_v2_and_v4_no_longer_than_v3():
     d = ROOT / "docs" / "talk-metadata"
     assert len((d / "prompt_v3.md").read_text().split()) <= len((d / "prompt_v2.md").read_text().split())
+    assert len((d / "prompt_v4.md").read_text().split()) <= len((d / "prompt_v3.md").read_text().split())
+
+
+def test_prompt_v4_always_asks_for_the_preview_and_kicker():
+    """William, 2026-12-02: one fixed shape, code decides what to keep. No line may make the preview or kicker
+    depend on a label or on `generate`; topics and title still follow `generate`."""
+    text = tm.PROMPT_SRC.read_text()
+    v3 = (ROOT / "docs" / "talk-metadata" / "prompt_v3.md").read_text()
+    for gone in ("Do you generate one?", "Generate a preview (`preview`, `preview_paragraphs`) whenever",
+                 "a `summary` needs none", "Your labels\n  of the official fields can add", "Leave out the `kicker` group",
+                 "## preview (when", "## kicker (when", "wherever\n   you label"):
+        assert gone in v3 and gone not in text, gone
+    assert "## preview (always)" in text and "## kicker (always)" in text
+    assert "always return a generated preview\nand kicker" in text
+    shape = _section(text, "Result shape")
+    assert "Every talk returns the `kicker` group" in shape and "Include `topics`\nand `title` only when `generate` lists them" in shape
+    # restored from v2 (v3 dropped it; 119's topic case fixes in v3 run 2)
+    assert "Most names are lowercase ('faith', 'repentance',\n  'death'); only proper names are capitalized." in _section(text, "topics")
+    # the v3 content rules stay
+    assert "**A sustaining or a prayer has no kicker:** skip it as in rule 4." in _section(text, "kicker")
+    assert _section(text, "kicker").split("\nChecks:")[0].split("Real Church kickers")[1] == \
+        _section(v3, "kicker").split("\nChecks:")[0].split("Real Church kickers")[1]
+    assert _section(text, "preview").split("Real official previews in this form:")[1] == \
+        _section(v3, "preview").split("Real official previews in this form:")[1]
+    for head in ("likely_questions", "stories", "search_terms", "title", "content_type"):
+        assert _section(text, head) == _section(v3, head), head
+    # Not decided (5628): no plea or invitation line.
+    assert "plea" not in text.lower()
 
 
 def _section(text, head):

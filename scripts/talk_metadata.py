@@ -18,13 +18,16 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
   claim --run R <ids>           validate any raw/ left waiting, then write
                                 claims/<id> for talks this run may start; gives
                                 each one's attempt (2 after one failure, with the
-                                errors and the previous answer)
+                                errors and the previous answer) and the input's
+                                `generate` (the workflow's per-talk schema)
   release --run R <ids> [--count-failure ids --reason R] [--with-raw]
                                 drop this run's claims on talks with no raw/
                                 (with --with-raw, on these talks regardless);
                                 count outright agent failures (parked at 2)
   validate <ids>                move raw/<id>.json to final/ (with provenance)
-                                or failed/ (with the reasons); prints a JSON list
+                                or failed/ (with the reasons); prints a JSON list.
+                                v4: a group the labels or `generate` don't call
+                                for is discarded (final/ `discarded`), not failed
   report [--ids ...]            progress counts, failures by reason, agent
                                 failures (runs/*.json), time and usage (T3's
                                 provider logs)
@@ -71,9 +74,11 @@ from typing import Any, Dict, Iterable, List, Optional
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
 
-PROMPT_VERSION = 3  # 3: positive kicker-source test with real Church examples; no lyric or sustaining/prayer kickers
+PROMPT_VERSION = 4  # 4: every talk returns the preview and kicker groups; validate keeps or discards them (§5)
+# 3: positive kicker-source test with real Church examples; no lyric or sustaining/prayer kickers
 # 2: kicker source rules from 2023+ Church evidence, no dated-fact questions, rules renumbered
-SCHEMA_VERSION = 2  # 2: content_type `prayer`, the generated `title`
+SCHEMA_VERSION = 3  # 3: preview and kicker groups always returned; final/ records what validate discarded
+# 2: content_type `prayer`, the generated `title`
 PROMPT_SRC = REPO / "docs" / "talk-metadata" / f"prompt_v{PROMPT_VERSION}.md"
 PROMPT_NAME = f"prompt_v{PROMPT_VERSION}.md"
 MODEL = "claude-haiku-5-5"
@@ -92,8 +97,12 @@ OFFICIAL = ["preview", "kicker", "topics"]
 
 PREVIEW_KINDS = ["summary", "pull_quote", "opening_lines", "editorial_note", "missing"]
 KICKER_KINDS = ["quote", "editorial_note", "missing"]
+# The official kinds whose generated value is kept (§5, prompt_version 4: every talk returns both groups,
+# and validate keeps or discards them by these labels; a discarded value is stored under `discarded`).
 PREVIEW_GENERATED_FOR = {"missing", "editorial_note", "opening_lines", "pull_quote"}
 KICKER_GENERATED_FOR = {"missing", "editorial_note"}
+# §4.2 (v3, William 2026-12-01; enforced in code from v4): a sustaining or a prayer has no kicker.
+NO_KICKER_TYPES = {"sustaining", "prayer"}
 CONTENT_TYPES = ["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "prayer", "other"]
 TEXT_PROBLEMS = ["garbled", "truncated", "multiple_speakers", "mostly_quotation"]
 STORY_KINDS = ["personal", "family", "historical", "scriptural", "analogy", "other"]
@@ -115,7 +124,7 @@ PREVIEW_GROUP = ["preview", "preview_paragraphs"]
 # §4.8: a title is generated only for talks whose official title is exactly this (188 talks, 1942–1969).
 UNTITLED = "Untitled"
 # Keys validate adds to a final/ record beside the agent's answer.
-RECORD_EXTRAS = ("provenance", "advisories", "fixes")
+RECORD_EXTRAS = ("provenance", "advisories", "fixes", "discarded")
 # Paragraphs that are leftover page markup, not talk text (8037, 8100, 8128, 8130, 8132; 2014–2015).
 JUNK_PARAGRAPH = re.compile(r"^\s*end #(primary|secondary)\s*$", re.I)
 
@@ -648,21 +657,63 @@ def normalize(r: Dict[str, Any], inp: Dict[str, Any]) -> tuple:
     return r, fixes
 
 
+GROUPS = {"preview": PREVIEW_GROUP, "kicker": KICKER_GROUP, "topics": ["topics"], "title": ["title"]}
+
+
+def kept_fields(r: Dict[str, Any], inp: Dict[str, Any]) -> Dict[str, bool]:
+    """§5 (prompt_version 4): which field groups validate keeps. The preview and
+    kicker by the agent's own label of the official one, topics and title by
+    `generate`. A group returned where this is False is discarded, not kept."""
+    generate = set(inp["generate"])
+    return {
+        "preview": r.get("official_preview_kind") in PREVIEW_GENERATED_FOR,
+        "kicker": r.get("official_kicker_kind") in KICKER_GENERATED_FOR,
+        "topics": "topics" in generate,
+        "title": "title" in generate,
+    }
+
+
+def _discard_reason(field: str, r: Dict[str, Any]) -> str:
+    if field == "preview":
+        return f"official preview labelled {r['official_preview_kind']!r}: the Church's preview stands"
+    if field == "kicker":
+        return f"official kicker labelled {r['official_kicker_kind']!r}: the Church's kicker stands"
+    if field == "topics":
+        return "topics isn't in generate: the talk has official topics"
+    return f"title isn't in generate: the talk's title isn't {UNTITLED!r}"
+
+
 def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
     """Every §4 check and the §5 presence and label rules, on the answer as
-    normalize() fixes it. {result: the fixed answer (or raw when its shape is
-    wrong), errors: [] = pass, advisories, fixes}."""
+    normalize() fixes it. {result: the kept answer (or raw when its shape is
+    wrong), errors: [] = pass, advisories, fixes, discarded}.
+
+    prompt_version 4 (§5): every talk returns the preview and kicker groups, and
+    code decides what to keep. A group the labels or `generate` don't call for
+    is discarded (taken out of the result, stored under `discarded` with the
+    reason, and listed in `fixes`), never failed and never content-checked; so
+    is the kicker of a sustaining or a prayer, whose kept kicker is null."""
     errs = check_shape(raw)
     if errs:
-        return {"result": raw, "errors": errs, "advisories": [], "fixes": []}
-    r, fixes = normalize(raw, inp)
+        return {"result": raw, "errors": errs, "advisories": [], "fixes": [], "discarded": {}}
+    r = copy.deepcopy(raw)
+    need = kept_fields(r, inp)
+    discarded: Dict[str, Dict[str, Any]] = {}
+    dfixes: List[str] = []
+    for field, keys in GROUPS.items():
+        present = [k for k in keys if k in r]
+        if not need[field] and present:
+            why = _discard_reason(field, r)
+            discarded[field] = {"value": {k: r.pop(k) for k in present}, "reason": why}
+            dfixes.append(f"{field} discarded ({why})")
+    r, fixes = normalize(r, inp)
+    fixes = dfixes + fixes
     notes: List[str] = []
     tid = inp["talk_id"]
     paras = {p["p"]: p["text"] for p in inp["paragraphs"]}
     talk_text = " ".join(paras[n] for n in sorted(paras))
     official = inp["official"]
     skipped = r["skipped"]
-    generate = set(inp["generate"])
 
     def para_ok(n: int) -> bool:
         return n in paras
@@ -680,24 +731,28 @@ def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
         if official.get(field) and kind == "missing":
             errs.append(f"official {field} is present, so official_{field}_kind can't be 'missing'")
 
-    # §5: which optional fields must be present, and which absent. Null with a reason counts as returned.
-    need = {
-        "preview": r["official_preview_kind"] in PREVIEW_GENERATED_FOR,
-        "kicker": r["official_kicker_kind"] in KICKER_GENERATED_FOR,
-        "topics": "topics" in generate,
-        "title": "title" in generate,
-    }
-    groups = {"preview": PREVIEW_GROUP, "kicker": KICKER_GROUP, "topics": ["topics"], "title": ["title"]}
-    for field, keys in groups.items():
+    # §5: a group that is kept must be returned. Null with a reason counts as returned. (One that isn't kept
+    # was discarded above; v1–v3 failed it as "must be absent".)
+    for field, keys in GROUPS.items():
         present = [k for k in keys if k in r]
         if need[field] and len(present) != len(keys):
             errs.append(f"{field} must be returned (fields {keys}; null with a reason in skipped counts); "
                         f"missing {sorted(set(keys) - set(present))}")
-        if not need[field] and present:
-            errs.append(f"{field} must be absent (not in generate, and official kind doesn't call for it); got {present}")
+
+    # §4.2 (v3, William 2026-12-01; enforced here from v4): a sustaining or a prayer has no kicker. A kicker it
+    # returns is discarded, and the kept kicker is null with the reason in skipped.
+    ct = r["content_type"]
+    if need["kicker"] and ct in NO_KICKER_TYPES and all(k in r for k in KICKER_GROUP):
+        why = f"content_type {ct!r}: a sustaining or a prayer has no kicker"
+        if (r["kicker"], r["kicker_source"], r["kicker_paragraphs"]) != (None, None, []):
+            discarded["kicker"] = {"value": {k: r[k] for k in KICKER_GROUP}, "reason": why}
+            fixes.append(f"kicker discarded ({why})")
+            r.update(kicker=None, kicker_source=None, kicker_paragraphs=[])
+        if not str(skipped.get("kicker") or "").strip():
+            skipped["kicker"] = why
+            fixes.append(f"kicker is null: validate gave skipped the reason ({why})")
 
     # §4.1
-    ct = r["content_type"]
     if ct == "other" and not (r.get("content_type_reason") or "").strip():
         errs.append("content_type 'other' needs a one-line content_type_reason")
     if ct == "read_for_speaker" and not r["read_for_speaker"]:
@@ -835,7 +890,7 @@ def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
             errs.append(f"search term names the speaker: {t!r}")
         if YEAR.search(t):
             errs.append(f"search term holds a date: {t!r}")
-    return {"result": r, "errors": errs, "advisories": notes, "fixes": fixes}
+    return {"result": r, "errors": errs, "advisories": notes, "fixes": fixes, "discarded": discarded}
 
 
 def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
@@ -891,7 +946,7 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
         attempt = int(meta.get("attempt") or 1)
     except (ValueError, TypeError, AttributeError, UnicodeDecodeError):  # a damaged meta file: attempt 1, no thread
         meta, attempt = {}, 1
-    ev: Dict[str, Any] = {"advisories": [], "fixes": []}
+    ev: Dict[str, Any] = {"advisories": [], "fixes": [], "discarded": {}}
     try:
         raw = read_json(raw_path)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
@@ -902,7 +957,7 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
             ev = evaluate(raw, read_json(inp_path))
             errors = ev["errors"]
         except Exception as e:  # noqa: BLE001
-            ev = {"advisories": [], "fixes": []}
+            ev = {"advisories": [], "fixes": [], "discarded": {}}
             errors = [f"check crashed: {type(e).__name__}: {e}"]
     prov = {
         "input_sha256": work.input_sha(tid),
@@ -925,6 +980,9 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any]) -> Dict[str, An
             record["advisories"] = ev["advisories"]
         if ev["fixes"]:
             record["fixes"] = ev["fixes"]
+        if ev.get("discarded"):
+            # Generated values validate didn't keep (§5, v4): stored, never loaded as anyone's data.
+            record["discarded"] = ev["discarded"]
         if work.failed(tid).exists():
             # Keep the answers that failed (§6 label check and pilot review read them); failed/ is for talks still failing.
             prev = read_json(work.failed(tid))
@@ -1301,12 +1359,14 @@ def cmd_claim(work: Work, run: str, ids: List[int]) -> Dict[str, Any]:
             continue
         write_atomic(path, dump({"run": run, "at": now_iso(), "at_epoch": time.time()}))
         claimed.append(tid)
+        # `generate` tells the workflow which talk-specific keys its `returns` schema requires (title, topics; §5).
+        generate = list(read_json(work.input(tid)).get("generate") or [])
         if st == "failed":
             rec = read_json(work.failed(tid))
             jobs.append({"id": tid, "attempt": int(rec.get("attempt", 1)) + 1, "errors": rec.get("reasons", []),
-                         "previous": rec.get("raw")})
+                         "previous": rec.get("raw"), "generate": generate})
         else:
-            jobs.append({"id": tid, "attempt": 1, "errors": []})
+            jobs.append({"id": tid, "attempt": 1, "errors": [], "generate": generate})
     return {"claimed": claimed, "skipped": skipped, "jobs": jobs, "validated": validated}
 
 
@@ -1395,6 +1455,17 @@ def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any
     return out
 
 
+def answer_of(record: Dict[str, Any]) -> Dict[str, Any]:
+    """The agent's answer behind a final/ record: the kept fields with the
+    discarded values put back (as validate's fixes left them)."""
+    out = copy.deepcopy({k: v for k, v in record.items() if k not in RECORD_EXTRAS})
+    for field, d in (record.get("discarded") or {}).items():
+        out.update(copy.deepcopy(d.get("value") or {}))
+        if isinstance(out.get("skipped"), dict) and out["skipped"].get(field) == d.get("reason"):
+            out["skipped"].pop(field)  # the reason validate wrote when it nulled the kicker (sustaining/prayer)
+    return out
+
+
 def _attempts(work: Work, tid: int) -> List[Dict[str, Any]]:
     """Every validated answer for a talk: {attempt, status, reasons, raw, thread_id, provenance}."""
     out = []
@@ -1409,7 +1480,7 @@ def _attempts(work: Work, tid: int) -> List[Dict[str, Any]]:
             out.append({"attempt": e.get("attempt"), "status": "failed", "reasons": e.get("reasons") or [],
                         "raw": e.get("raw"), "thread_id": e.get("thread_id"), "provenance": None})
         if status == "final":
-            raw = {k: v for k, v in rec.items() if k not in RECORD_EXTRAS}
+            raw = answer_of(rec)
             out.append({"attempt": prov.get("attempt"), "status": "final", "reasons": [], "raw": raw,
                         "thread_id": prov.get("thread_id"), "provenance": prov})
         else:
@@ -1450,6 +1521,17 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
                 if tid not in e["talks"]:
                     e["talks"].append(tid)
     first_try = [a for atts in attempts_all.values() for a in atts if a["attempt"] == 1]
+    # §6 (v4): what validate discarded from the final answers, by field and reason, with the talks.
+    discards: Dict[str, Dict[str, Any]] = {}
+    for tid in pool:
+        if work.status(tid) != "final":
+            continue
+        for field, d in sorted((read_json(work.final(tid)).get("discarded") or {}).items()):
+            nonnull = any(v not in (None, []) for v in (d.get("value") or {}).values())
+            e = discards.setdefault(f"{field}: {d.get('reason')}", {"count": 0, "non_null": 0, "talks": []})
+            e["count"] += 1
+            e["non_null"] += nonnull
+            e["talks"].append(tid)
 
     agent_failures: Dict[str, Dict[str, Any]] = {}
     walls: List[float] = []
@@ -1486,6 +1568,7 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
         "parked": {t: read_json(work.agent_failures(t)).get("failures") for t in pool if work.status(t) == "parked"},
         "first_try": {"answers": len(first_try), "passed": sum(a["status"] == "final" for a in first_try)},
         "failures_by_reason": dict(sorted(by_reason.items(), key=lambda kv: -kv[1]["count"])),
+        "discards": dict(sorted(discards.items(), key=lambda kv: -kv[1]["count"])),
         "agent_failures": dict(sorted(agent_failures.items(), key=lambda kv: -kv[1]["count"])),
         "time": {"agent_s": _quantiles([s["duration_ms"] / 1000 for s in sessions if s["duration_ms"]]),
                  "wall_s_group_start_to_raw": _quantiles(walls)},
@@ -1528,7 +1611,7 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = ()) -> Dict[str, Any]:
 # Raised when the workflow needs a command or output this script didn't have
 # before; the workflow refuses to start against an older script.
 # 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
-SCRIPT_API = 4
+SCRIPT_API = 5  # 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it)
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -1839,14 +1922,23 @@ def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = N
     """A synthetic work folder for plumbing tests with a fake agent: for each
     current final/ record in src, `copies` new talks (id 900000 + 10000*k + id)
     with the same input under the new id, and fake/<id>.json holding the
-    recorded answer, which passes every check. No db, no agent."""
+    recorded answer, which passes every check. No db, no agent.
+
+    The fake answer has the shape the workflow's `returns` schema asks of a
+    real agent (§5, prompt_version 4): the discarded values put back, and a
+    preview or kicker group the record never had (an answer from before v4)
+    returned as null with a reason, which validate then discards."""
     made = []
     pool = src.input_ids() if ids is None else ids
     for tid in pool:
         if src.status(tid) != "final":
             continue
         inp = read_json(src.input(tid))
-        answer = {k: v for k, v in read_json(src.final(tid)).items() if k not in RECORD_EXTRAS}
+        answer = answer_of(read_json(src.final(tid)))
+        for field, keys in (("preview", PREVIEW_GROUP), ("kicker", KICKER_GROUP)):
+            if not any(k in answer for k in keys):
+                answer.update({k: [] if k.endswith("_paragraphs") else None for k in keys})
+                answer["skipped"] = dict(answer.get("skipped") or {}, **{field: "testwork: not in the recorded answer"})
         for k in range(copies):
             new = 900000 + 10000 * k + tid
             write_atomic(out.input(new), dump(dict(inp, talk_id=new)))

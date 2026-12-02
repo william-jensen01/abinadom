@@ -1,4 +1,4 @@
-# Talk metadata generation spec (draft, prompt_version 3)
+# Talk metadata generation spec (draft, prompt_version 4)
 
 Haiku 5.5 fills in talk metadata that is missing, using one agent per talk,
 started by a T3 Code workflow (§7) on the Claude Pro subscription only, never
@@ -38,6 +38,40 @@ is no longer than v2 (2,916 words against 2,918). Topics, questions, checks
 and schema keep their meaning; no check changes, so v3 compares cleanly with
 v2 (§6, "Gates under prompt_version 3"). The prompt is
 [prompt_v3.md](prompt_v3.md); [prompt_v2.md](prompt_v2.md) stays as history.
+
+**prompt_version 4** (2026-12-02) follows the v3 re-pilot (branch
+`talk-metadata/pilot-v3-results`, `PILOT_V3.md`, PR #42) and William's
+decision on it: **one fixed shape, code decides what to keep.** Almost every
+check failure in four pilots was a field present or absent when it shouldn't
+be, not bad content: v0's half-returned groups and 6160's dropped preview,
+5266's null without keys, and all six v3 failures (3130 run 1; 2009, 5924 and
+7754 run 2 dropped a preview their own `opening_lines`/`pull_quote` label
+called for; 3130 run 1 and 2009's retry returned an unasked `"title": null`,
+which exhausted 2009). Haiku labelled the official preview and kicker and then
+had to decide from its own label which fields to return, and the workflow's
+`returns` schema had those fields optional, so T3's in-session correction
+couldn't catch a missing one. Content checks pass about 100%. So, from v4:
+- **Every talk returns the preview group and the kicker group** (null with a
+  reason in `skipped` is fine); `title` only for "Untitled" talks and `topics`
+  only when in `generate`, as before. The workflow's `returns` schema is built
+  per talk and **requires** them, and lists nothing else, so a missing group
+  or an unasked key is bounced back to the agent inside its own session (§5,
+  §7).
+- **Haiku still labels** the official preview and kicker (William's earlier
+  decision), but the label no longer decides what Haiku returns. **`validate`
+  decides what to keep** (§5): the generated preview when the official kind
+  is `missing`, `editorial_note`, `opening_lines` or `pull_quote`; the
+  generated kicker when it is `missing` or `editorial_note`, and never for a
+  sustaining or a prayer (the v3 rule, now enforced in code). Anything else
+  is **discarded**: stored under `discarded` with the reason and a line in
+  `fixes`, never failed, never content-checked, never treated as Church data.
+  Church data is never overwritten.
+- The prompt ([prompt_v4.md](prompt_v4.md)) is v3 with every conditional
+  "generate one when…/leave out … when not called for" line rewritten as
+  "always return the preview and kicker"; every v3 content rule is kept, and
+  the topics line v3 dropped ("Most names are lowercase…") is back. 2,853
+  words against v3's 2,916. No content check changes. `schema_version` 3.
+  [prompt_v3.md](prompt_v3.md) stays as history.
 
 Why a new version for a small change: the skip rule (§3) counts a talk done
 only when its record's `prompt_version` matches, so any change to what Haiku
@@ -197,7 +231,8 @@ brings a request near 100k. Most of each request is the agent's fixed overhead.
 <work folder>/                 a folder of its own, registered as a T3 project (§7)
   inputs/<talk_id>.json        written by `talk_metadata.py prepare`; agents only read it
   raw/<talk_id>.json           written by the workflow from the agent's typed result
-  final/<talk_id>.json         written by `validate`: raw + provenance, only if every check passes
+  final/<talk_id>.json         written by `validate`: the kept answer + provenance (+ fixes, advisories,
+                               discarded), only if every check passes
   failed/<talk_id>.json        written by `validate`: reason, attempt count, raw answer
   manifest.json                prompt_version, schema_version, model, effort, topic list hash
 ```
@@ -240,7 +275,12 @@ data folder for the loader.
 - **The agent's job:**
   - Read `inputs/<talk_id>.json`.
   - Return the §5 JSON as its typed result. T3's `returns` schema checks the
-    shape and asks the agent to fix it up to 2 times.
+    shape and asks the agent to fix it up to 2 times. From v4 the schema is
+    built per talk from the input's `generate` (which `claim` passes on with
+    each job): the preview and kicker groups are required for every talk,
+    `title` and `topics` only where `generate` lists them, and T3 checks the
+    result as a closed JSON Schema, so a missing key and a key the schema
+    doesn't list are both sent back for correction.
   - Change no files.
   - The fixed instructions open the brief, so every agent starts the same way.
 - **Skip rule:** a talk is done when `final/<talk_id>.json` exists and its
@@ -276,7 +316,9 @@ data folder for the loader.
 2. Generate the fields listed in `generate`, plus a preview or kicker
    wherever you label the official one as needing it (§1). Never restate or
    "improve" an official field. Label the official preview and kicker using
-   the kinds in §1.
+   the kinds in §1. **From v4** the prompt asks for the preview and kicker on
+   every talk, and `validate` keeps them only where this rule calls for them
+   (§5, "Kept or discarded").
 3. Every claim must be traceable to the text. Fields that ask for evidence take
    paragraph numbers from the `P` numbering.
 4. When a field can't be done honestly, return `null` (or `[]`) and give a
@@ -312,6 +354,9 @@ talk, and lists what it changed under `fixes` in `final/`:
 - a question without "?" gets one
 - `preview: null` without `preview_paragraphs` counts as `[]`; likewise
   `kicker: null` for `kicker_source`/`kicker_paragraphs` (5266)
+- (v4) a field group the labels or `generate` don't call for, and a kicker on
+  a sustaining or a prayer, is discarded instead of failed (§5, "Kept or
+  discarded"); v1–v3 failed it as "must be absent"
 
 Ranges are advisories: a value outside the asked range passes and is listed
 under `advisories` in `final/`; only the wide outer limit fails. A count of 0
@@ -334,7 +379,8 @@ the kicker overlap is ≥ 85%; topics are on the list; paragraph numbers exist;
 the official labels agree with `official_missing`; the preview starts with
 the title and surname (or, with a null title, the full name); no speaker name,
 year or generic stop-list term in the search terms; a field group the label
-calls for is returned (null with a reason counts); `read_for_speaker` and
+calls for is returned (null with a reason counts); from v4 these run only on
+kept fields, never on discarded ones; `read_for_speaker` and
 `other` are consistent; the §4.8 title checks.
 
 ### 4.1 `content_type` (always)
@@ -363,6 +409,10 @@ non-sermon preview once, in its preview section, and no longer repeats it
 under content_type.
 
 ### 4.2 `kicker` (when the official kicker is missing or you label it `editorial_note`)
+
+From v4 every talk returns a kicker group; `validate` keeps it only in the
+cases this heading names, and never for a sustaining or a prayer (§5, "Kept
+or discarded").
 
 Follow the Church's 2023+ convention (§2).
 
@@ -583,7 +633,8 @@ Follow the Church's 2023+ convention (§2).
 
 - Choose **2–6** topics from the provided list (the 335 names in
   `conference_topic`). Most names are lowercase ('faith', 'repentance',
-  'death'); only proper names are capitalized. Copy them as listed. Order them
+  'death'); only proper names are capitalized. Copy them as listed. (v3's
+  prompt dropped the lowercase line; v4 restores it.) Order them
   by importance in the talk. Talks that already have topics average 4.1 (16,508 assignments across
   4,069 talks).
 - A topic counts only when the talk's main message is about it, or at least
@@ -597,6 +648,9 @@ Follow the Church's 2023+ convention (§2).
   7–8 is an advisory; 0 needs a reason.
 
 ### 4.4 `preview` (every talk whose official preview kind isn't `summary`)
+
+From v4 every talk returns a preview group; `validate` keeps it only when the
+official preview kind isn't `summary` (§5, "Kept or discarded").
 
 Stored as the generated preview, next to `talk_preview` and never replacing it.
 How the generated previews are displayed or embedded is decided later, not in
@@ -787,11 +841,40 @@ checks it, and in `validate`, which checks everything else.
 }
 ```
 
-- **Must be absent:** a field that isn't in `generate` and isn't called for by
-  the agent's own label.
-- **Must be present:** a field group that `generate` or the label calls for.
-  Null with a reason counts as present.
-- `schema_version` is 2 from v1 (the `prayer` type and `title`).
+- **Always returned (v4):** both field groups, `preview` + `preview_paragraphs`
+  and `kicker` + `kicker_source` + `kicker_paragraphs`, on every talk; null
+  (`[]`) with a reason counts. `topics` only when `generate` lists it, `title`
+  only for "Untitled" talks. The workflow's per-talk `returns` schema
+  requires exactly these (and lists nothing else), so T3 sends a missing or
+  an unasked key back to the agent in its own session. v1–v3 asked for a
+  group only where the label or `generate` called for it.
+- **Must be present** (`validate`, unchanged): a field group that `generate`
+  or the label calls for. Null with a reason counts as present. Under the v4
+  schema this can only fail for an answer that bypassed it.
+- **Kept or discarded (v4, William 2026-12-02: one fixed shape, code decides
+  what to keep).** `validate` keeps:
+  - the preview group when `official_preview_kind` is `missing`,
+    `editorial_note`, `opening_lines` or `pull_quote` (discarded for
+    `summary`);
+  - the kicker group when `official_kicker_kind` is `missing` or
+    `editorial_note` (discarded for `quote`), except for a `content_type` of
+    `sustaining` or `prayer`, whose kept kicker is null (§4.2, the v3 rule,
+    enforced in code). If such a talk's `skipped` has no kicker reason,
+    validate writes the rule there.
+  - `topics` and `title` only when `generate` lists them (an unasked
+    `"title": null`, 3130 v3 run 1 and 2009 v3 run 2, is discarded).
+
+  A discarded group is taken out of the kept answer and stored in `final/` as
+  `"discarded": {"<field>": {"value": {<the keys as returned>}, "reason":
+  "<why>"}}`, with a `"<field> discarded (<why>)"` line in `fixes`. It is
+  never content-checked (a bad discarded kicker can't fail a talk) and never
+  loaded as Church or generated data; Church data is never overwritten.
+  v1–v3 failed a group that wasn't called for ("must be absent").
+  `talk_metadata.py report` tallies the discards by field and reason
+  (`discards`, with how many were non-null). `answer_of()` puts the discarded
+  values back, for `score-labels`, `report` and `testwork`.
+- `schema_version` is 3 from v4 (the groups are always returned, and `final/`
+  can hold `discarded`); 2 from v1 (the `prayer` type and `title`).
 - **Must appear in `skipped`:** a field the agent can't do.
 - **`content_type_reason`** is the one-line reason §4.1 asks for with
   `other`; it may be left out otherwise.
@@ -1244,6 +1327,114 @@ a final, a failed-once, an exhausted and a parked talk, a run log from
 before and one from run 1, and a talk outside the list; and checks that it
 stops, moving nothing, when a `raw/` answer is waiting.
 
+### Gates under prompt_version 4
+
+All v3 gates stand, read the same way. v4 changes no content check: a group
+that isn't called for is discarded instead of failed (§5, "Kept or
+discarded"), and discarded values are never content-checked. **One run** of
+the same 50 talks (`pilot50.json`), key `pilot-pv4-1`.
+
+**Measures:**
+
+1. **Every v3 gate** (mechanical gates, label check, non-sermons), with
+   "first try" read as no `validate` error.
+2. **Against v3's two runs and the noise floor** (PILOT_V3.md, "The noise
+   floor"): the same per-field measures, v4 against each v3 run, paired by
+   talk. A difference counts as v4's only where v4-vs-v3 agreement is below
+   v3's run-1-vs-run-2 agreement by more than its standard error.
+3. **Presence failures:** expected 0 (the schema requires the groups). Count
+   any `must be returned` error, and from T3's agent threads any submission
+   T3 sent back for correction (how many, and for what).
+4. **Discards by kind:** `report`'s `discards` (field, reason, how many
+   non-null, which talks). Expected: a preview for each `summary` talk, a
+   kicker for each `quote` talk, the kicker of each sustaining/prayer talk.
+5. **Discarded values never reach the kept fields:** for every final record,
+   no kept preview where the label is `summary`, no kept kicker where it is
+   `quote`, and a null kept kicker on every `sustaining`/`prayer` talk (3130,
+   8293, 525 in the pilot): `kicker`, `kicker_source` null and
+   `kicker_paragraphs` `[]`.
+6. **Cost:** output tokens per session (median) against v3's 13,299 / 12,597;
+   the summary/quote talks now write a preview and kicker they'll discard.
+
+**Proof before locking** (2026-12-02, read-only,
+[measurements/proof_v4_keep_discard.py](measurements/proof_v4_keep_discard.py),
+with v3's `talk_metadata.py` from `0fd50b6` beside it). Every stored v1, v2
+and v3 pilot answer (225: the finals of v1, the v1 topics control, v2, v3 run
+1 and run 2; every `provenance.earlier_attempts`; 2009's `failed/` record),
+each against the input it was made from (input hashes checked), through the
+v3 and the v4 `evaluate`. The v3 re-run agrees with every stored verdict.
+
+| Source | Answers | v3 pass | v4 pass | Kept fields identical | Kept fields changed |
+|---|---|---|---|---|---|
+| v1 | 51 | 50 | 50 | 48 | 2 (525, 3130: sustaining/prayer kicker) |
+| v1 topics control | 20 | 20 | 20 | 20 | 0 |
+| v2 | 50 | 50 | 50 | 49 | 1 (8293: sustaining kicker) |
+| v3 run 1 | 51 | 50 | 50 | 50 | 0 |
+| v3 run 2 | 53 | 49 | 50 | 49 | 0 (plus 2009 a2, newly passing) |
+
+Every answer that failed before, and every change:
+
+| Answer | v3 | v4 | v4 per-talk schema | Why |
+|---|---|---|---|---|
+| v1 525 a1 | pass | pass | fits | prayer: kicker discarded, kept kicker null |
+| v1 3130 a1 | pass | pass | fits | sustaining: kicker discarded, kept kicker null |
+| v2 8293 a1 | pass | pass | rejected (no preview group: a pre-v4 answer) | sustaining: the v2 sustaining-motion kicker discarded, kept kicker null |
+| v1 6068 a1 | fail | fail | rejected (no kicker group) | a story quote not copied exactly (unchanged) |
+| v3 r1 3130 a1 | fail | fail | **rejected**: no preview group; `title` not listed | preview must be returned |
+| v3 r2 2009 a1 | fail | fail | **rejected**: no preview group | preview must be returned |
+| v3 r2 5924 a1 | fail | fail | **rejected**: no preview or kicker group | preview must be returned |
+| v3 r2 7754 a1 | fail | fail | **rejected**: no preview or kicker group | preview must be returned |
+| v3 r2 2009 a2 | fail | **pass** | **rejected**: `title` not listed | the unasked `title: null` discarded |
+
+- **No v3 pass fails under v4; kept fields are identical** except the three
+  sustaining/prayer kickers from before v3's rule, which v4 discards (the
+  rule, now in code; v3's own answers already had them null).
+- The **4 preview-missing answers still fail `validate`** (the field really
+  is absent) and **the per-talk schema rejects all six presence failures**,
+  so under v4 T3 would have sent each back inside its session. The schema
+  column mirrors the workflow's rule in Python (required: the §5 keys and
+  both groups, `topics`/`title` exactly when `generate` lists them;
+  `content_type_reason` optional; nothing else). The real Effect schema gave
+  the same verdicts in T3 (§7, run `pv4-schema-1`). 131 of the 225 stored
+  answers fit it; the rest are pre-v4 answers that left out a group their
+  label didn't call for, which v4 asks of every talk.
+- **Mutations, on the 220 answers that pass under v4:** each hard content
+  check's defect injected wherever v4 keeps the field; **4,378 of 4,378
+  fail**: story quote word / paragraph (187 each), kicker source word,
+  overlap < 85%, > 40 words (124 each), topic off the list, > 8 topics (76
+  each), question evidence, > 10 questions (220 each), preview paragraph,
+  surname, > 50 words (170 each), > 5 paragraphs (166), label against
+  `official_missing`, the five search-term defects (220 each), kept preview
+  / kicker group dropped (170 / 136), null kept kicker / preview without a
+  reason (124 / 170), the two content-type defects (220 each), a 1-word
+  title on an Untitled talk (4).
+- **Defects in discarded fields don't fail the talk, 654 of 654,** and the
+  kept fields are unchanged: a bad preview on `summary` talks (50), a bad
+  kicker on `quote` talks (84), on sustaining/prayer talks (12), and on every
+  kept kicker after relabelling the talk `sustaining` (136), an unasked
+  title (216) or off-list topics (144), and a null kicker with no reason on
+  sustaining/prayer talks (12: validate writes the rule as the reason).
+- The one rule that changed for kept fields: a sustaining or prayer talk's
+  null kicker no longer needs Haiku's reason in `skipped` (validate writes
+  it), since code decides that kicker. v1's mutation "null kicker without a
+  reason" still fails on every other kept kicker.
+
+**Before the run** (the setup the workflow needs, plus one list):
+
+```bash
+W=/srv/projects/talk-metadata-work
+H=/srv/projects/talk-metadata-history/pv4-run1
+mkdir -p "$H" && ls "$W/runs" > "$H/runs-before.txt"
+```
+
+The work folder's `final/` still holds v3 run 2's 49 records and
+`failed/2009.json` (copies in `/srv/projects/talk-metadata-history/pv3-run2/`,
+checked byte for byte). They stay: their `prompt_version` is 3, so the skip
+rule makes all 50 pending under v4. Each talk's v4 answer then overwrites its
+v3 record, as every earlier version's did, and a v4 pass on 2009 removes the
+stale `failed/2009.json` (`validate` carries only a current failure into
+`earlier_attempts`). Nothing is lost: the history copies are the record.
+
 ---
 
 ## 7. Running it in T3
@@ -1289,7 +1480,7 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
   the §6 topics control; any other path is refused.
   1. `step.try("pick")` first checks that the script is new enough
      (`talk_metadata.py version` reports `api` ≥ the workflow's `SCRIPT_API`,
-     now 4), then gets the pending talk IDs once, splits them into batches of
+     now 5: `claim`'s jobs carry the input's `generate`), then gets the pending talk IDs once, splits them into batches of
      100, and saves the list. An empty `ids` list means no talks, never "all".
   2. For each batch: `invoke(\`batch-<n>-a<attempt>\`, talkBatch, { ids, attempt }, { key: \`<run id>/pv<N>/batch-<n>/a<attempt>/\` })`.
      `invoke` waits for the child to end, including while it is paused.
@@ -1367,8 +1558,8 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      `failed/` verdict, "check crashed: …", with the retry intact.
   8. Otherwise return `{ outcome: "done", done, failed }`.
 - **Both workflows go in the same file,** so `invoke` gets the child
-  definition directly. Raise both versions together. They're at version 4
-  (the test pair at 3).
+  definition directly. Raise both versions together. They're at version 7
+  (the test pair at 6) from prompt_version 4.
 - **Paths:** `SCRIPT` is
   `/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py`, a stable
   worktree with `talk-metadata/build` checked out, and `PYTHON` is the main
@@ -1407,6 +1598,25 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
     answers: `usage_blocked` → wait → attempt 2 done 10, failed 0, both
     retries passed. Runs and results:
   SMOKE_TEST.md, "Before the 50-talk pilot".
+
+  **prompt_version 4 runs (2026-12-02, workflow v7 / test pair v6, fake
+  agent, no usage).** From v4 the fake checks its answer against the talk's
+  schema as T3's submit tool does (`Schema.decodeUnknownEffect` with
+  `onExcessProperty: "error"`) and fails like an agent whose result didn't
+  fit. The throwaway folder came from v3 run 1's answers validated under v4
+  and `testwork` (which now gives each fake answer every group the schema
+  requires).
+  - `pv4-regress-1`: 10 talks (Untitled 687, prayer 525, sustainings 3130 and
+    8293, summary/quote talks 5924, 7754, 8128), usage blocked on attempt 1,
+    2009 and 8293 bad on their first try: `usage_blocked` → 1-minute wait →
+    attempt 2 done 10, failed 0, both retries final. `report`'s `discards`:
+    3 `quote` kickers and 2 `summary` previews (null ones testwork filled).
+  - `pv4-schema-1`: the six stored v3 presence failures as the fake's answers,
+    beside 4 good ones. All six were rejected by the real schema: 3130 r1 a1
+    "Expected no excess property at title; Missing key at preview,
+    preview_paragraphs", 2009 a1 the preview keys, 2009 a2 "Expected no excess
+    property at title", 5924 and 7754 the kicker and preview keys. The 4
+    good ones (687 with its required `title`) were final.
 - **Where to watch:** in Open workflows, the parent shows overall progress
   and each child holds its batch's agent threads. Don't poll
   `t3 workflow show --json` in a tight loop; on a big run it's heavy. Use
@@ -1443,7 +1653,10 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
 - **The rest:**
   - `workspace` root
   - `timeout: "15 minutes"`
-  - `returns`: the §5 schema
+  - `returns`: the §5 schema for this talk (v4: `talkResult(job.generate)`;
+    the preview and kicker groups required, `topics`/`title` only when
+    `generate` lists them; T3's submit tool checks it closed, so an unlisted
+    key is an error, not dropped)
 - **Always the `.try` forms.** A plain `agent` that gives up pauses the run
   for a person, and a paused run gives up its `concurrency` place while its
   running agents may continue. With `.try`, failures come back as data and the
@@ -1576,7 +1789,34 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      then save its `report` and `score-labels`, run the §6 run-2 reset, and
      start the same input with `--key pilot-pv3-2`. Then the §6 measures and
      the review.
-9. **Full run.**
+9. **prompt_version 4** (2026-12-02): one fixed shape, code decides what to
+   keep (header, §3, §5 "Kept or discarded"); `PV = 4`, `schema_version` 3,
+   script api 5; workflow `talk-meta` and `talk-batch` version 7
+   (`talk-meta-test` and `talk-batch-test` 6).
+   - **Decided 2026-12-02 (William), after the v3 re-pilot (PILOT_V3.md, PR
+     #42):** always ask for every field; the per-talk `returns` schema
+     requires the preview and kicker groups; Haiku keeps labelling, but the
+     label no longer decides what it returns; `validate` keeps or discards
+     (and enforces "a sustaining or a prayer has no kicker"); discarded values
+     are stored, never content-checked, never Church data; the topics
+     lowercase line comes back. Not decided, so not in v4: PILOT_V3's plea /
+     invitation line (5628) and the 8752 lyric-phrase clause.
+   - Proof before locking: §6, "Gates under prompt_version 4" (225 stored
+     answers, 4,378 hard mutations, 654 discarded-field mutations), and the
+     fake-agent runs `pv4-regress-1` and `pv4-schema-1` (§7).
+   - Ready when: the stable worktree pulled, `~/.t3/workflows/talk-meta.ts`
+     = the repo copy (v7, `PV = 4`) and loaded by the server
+     (`talk-meta@7` in its "Workflows registered" log line), `version`
+     reports `prompt_version` 4 in the work folder, `prepare --ids
+     <pilot50>` run in the work folder (it writes `prompt_v4.md` and the
+     manifest), `next --ids <pilot50>` lists all 50, a no-agent path check
+     (`orch-pathcheck-pv4-1`, 0 chosen talks), and `runs-before.txt`
+     written in `/srv/projects/talk-metadata-history/pv4-run1/` (§6).
+   - Pilot, once, from `/srv/projects/talk-metadata-work`:
+     `t3 workflow start talk-meta --input '{"ids":[119,189,288,620,687,722,1208,1267,1575,1815,2009,2391,2675,2777,3162,4704,4725,4791,4802,4806,5001,5322,5395,5552,5628,5924,6059,6068,6152,6160,7754,7837,7852,8100,8128,8130,8132,8159,8393,8536,525,1231,2301,2838,3130,3650,3725,5266,8037,8293]}' --key pilot-pv4-1`.
+     Then `report` (with `discards`), `score-labels` and the §6 v4
+     measures against v3's two runs.
+10. **Full run.**
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.
