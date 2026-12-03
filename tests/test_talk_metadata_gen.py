@@ -1927,6 +1927,47 @@ def test_minimal_agent_message_is_the_input_file_and_v9s_retry_lines():
     assert tm.agent_message(text, 1234, ["x"]).endswith("- x\n\nFix every one.")
 
 
+def test_minimal_agent_user_framing_is_v9s_brief_with_the_input_inline():
+    text = json.dumps(make_input(), indent=1, ensure_ascii=False) + "\n"
+    prompt = "# The prompt\n\nRules.\n\n"
+    m = tm.agent_message(text, 1234, framing="user", prompt=prompt)
+    # v9's brief: the prompt, "---", the talk line ("Read <work>/inputs/<id>.json … and submit the result" turned
+    # into "here it is in full"), then the input file
+    assert m == "\n".join(["# The prompt\n\nRules.", "", "---", "",
+                           "Your talk: talk_id 1234. Here is inputs/1234.json in full; submit the result with StructuredOutput.",
+                           "", "```json", text.rstrip("\n"), "```"])
+    assert "no file to read" not in m and "only source" not in m
+    # the retry lines are the same in both framings
+    prev = good_raw()
+    r_user = tm.agent_message(text, 1234, ["speaker named"], prev, framing="user", prompt=prompt)
+    r_sys = tm.agent_message(text, 1234, ["speaker named"], prev)
+    assert r_user.split(text.rstrip("\n"), 1)[1] == r_sys.split(text.rstrip("\n"), 1)[1]
+    with pytest.raises(ValueError):
+        tm.agent_message(text, 1234, framing="user")
+    with pytest.raises(ValueError):
+        tm.agent_message(text, 1234, framing="other", prompt=prompt)
+    args = tm.claude_args(Path("/x/claude"), Path("/w/prompt_v5.md"), {"type": "object"}, "user")
+    assert args[args.index("--system-prompt") + 1] == tm.USER_FRAMING_SYSTEM_PROMPT
+    assert "--system-prompt-file" not in args and "/w/prompt_v5.md" not in args
+    assert tm.claude_args(Path("/x/claude"), Path("/w/p.md"), {})[4:6] == tm.claude_args(Path("/x/claude"), Path("/w/p.md"), {}, "system")[4:6]
+
+
+def test_minimal_agent_framing_cli_reaches_claude(tmp_path, capsys):
+    w = _fake_work(tmp_path)
+    assert tm.main(["--work", str(w.root), "agent", "--run", "r", "--attempt", "1", "--framing", "user",
+                    "--claude", str(FAKE_CLAUDE), "1234"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["outcome"] == "done"
+    start = json.loads((w.root / "sessions" / f"events.{out['session']}.log").read_text().splitlines()[0]
+                       .split(" MINIMAL: ", 1)[1])["event"]["payload"]
+    assert start["framing"] == "user" and "--system-prompt" in start["args"] and "--system-prompt-file" not in start["args"]
+    assert tm.main(["--work", str(w.root), "agent", "--run", "r", "--attempt", "1", "--claude", str(FAKE_CLAUDE), "1234"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    start = json.loads((w.root / "sessions" / f"events.{out['session']}.log").read_text().splitlines()[0]
+                       .split(" MINIMAL: ", 1)[1])["event"]["payload"]
+    assert start["framing"] == "system" and "--system-prompt-file" in start["args"]
+
+
 def test_minimal_agent_flags_and_clean_environment():
     args = tm.claude_args(Path("/x/claude"), Path("/w/prompt_v5.md"), {"type": "object"})
     assert args[:2] == ["/x/claude", "-p"]
@@ -2106,6 +2147,11 @@ def test_workflow_v10_runs_the_minimal_agent_step():
     assert "const WORKS = [WORK, CONTROL_WORK, MINIMAL_PILOT_WORK];" in ts
     # the agent's timeout (15 minutes) is the script's, and the slept-machine guard is unchanged
     assert tm.AGENT_TIMEOUT_SECONDS == 15 * 60 and "const TIMEOUT_WALL_MAX_S = 20 * 60;" in ts
+    # the framing (default system: the flag isn't passed) goes from the parent's payload to every child and call
+    assert 'const Framing = Schema.Literals(["system", "user"]);' in ts
+    assert ts.count("framing: Schema.optional(Framing)") == 4
+    assert '...(payload.framing ? { framing: payload.framing } : {}),' in ts
+    assert '...(framing ? ["--framing", framing] : []),' in ts
 
 
 def test_minimal_agent_reads_a_real_usage_limit(tmp_path):

@@ -403,3 +403,154 @@ If neither does, William chooses:
 7. **The usage saving is unmeasured.** Take a clean five-hour reading over
    ~200 talks with nothing else running on the account before planning the
    full run's windows.
+
+## Fallback framing: the prompt as the user message (2026-12-03)
+
+This tests the "where the prompt sits" hypothesis above, on the same pilot50,
+with `prompt_v5.md`, the checks, the schema and the effort unchanged.
+- `talk_metadata.py agent --framing user` (script api 10). The default
+  `system` is PR #48's step, unchanged.
+- The workflow passes an optional `framing` from the parent's payload to each
+  child and each call.
+- Candidate `tmcand-meta-user`, key `tmcand-pilot50-user-1`, parent
+  `cb7139c8…`, child `f37c4a59…`, started 00:13:48Z. The candidate was
+  removed afterwards.
+- Work folder: `/srv/projects/talk-metadata-minimal-pilot-user`.
+- Numbers and scripts (the same scripts, copied):
+  `/srv/projects/talk-metadata-history/minimal-pilot50-user/`.
+
+### What Haiku receives
+
+Captured with a logging proxy on smoke talk 3130:
+`minimal-pilot50-user/smoke_request_3130_user.redacted.json`.
+
+| Part | Contents |
+|---|---|
+| system[1] | `You are a Claude agent, built on Anthropic's Claude Agent SDK.` (the CLI adds it) |
+| system[2] | `You fill in metadata for General Conference talks.` (`--system-prompt`) |
+| user[0] | the CLI's system-reminder with the account's email address, as before |
+| user[1] | v9's brief: `prompt_v5.md` verbatim, then `---`, then the talk line and the input file |
+| settings | unchanged: thinking adaptive, effort high, `max_tokens` 128000, tools StructuredOutput only |
+
+user[1] is v9's `brief` with only the talk line adapted. v9 said "Read
+`<work>/inputs/<id>.json`, by that absolute path, and submit the result. It
+is the only file to read; ignore any other inputs/ folder." It now reads:
+
+````
+<prompt_v5.md, trailing whitespace trimmed>
+
+---
+
+Your talk: talk_id 3130. Here is inputs/3130.json in full; submit the result with StructuredOutput.
+
+```json
+<the input file>
+```
+````
+
+A retry appends v9's retry lines after the closing fence, as in the system
+framing.
+
+### Results (same 50, first tries paired where marked)
+
+| | pv5 (harness) | system framing | **user framing** |
+|---|---|---|---|
+| Done / failed | 50 / 0 | 50 / 0 | **50 / 0** |
+| First try | 49/50 | 49/50 (3130) | **49/50** (525: the same `skipped.kicker_source` slip) |
+| Output per talk (thinking) | 13.3k (12.8k full run) | 7.5k (6.2k) | **8.9k (7.7k)** |
+| Thinking, user − system, paired | | | **+1,487 ± 227** |
+| Tokens per talk | 263k | 25.1k | **25.0k** |
+| Cache writes per talk | 44.7k | 7.2k | **13.0k** |
+| List price per talk | $0.0171 | $0.0053 | **$0.0071** (+$0.0018 ± 0.0002 paired) |
+| Requests per call | 4 | 1 (42), 2 (9) | **1 (45), 2 (6)** |
+| Largest request | 93k | 26.3k | **24.8k** (1267) |
+| Agent time, median / max | 60 / 109 s | 30 / 51 s | **33 / 59 s** |
+| Throughput | 7.56 talks/min | 17.0 | **14.2** (210.8 s) |
+| **Stories** | **172** | 130 | **143** |
+| Stories vs pv5 per talk | | −0.84 ± 0.15 | **−0.58 ± 0.14** |
+| Stories, user − system, paired | | | **+0.26 ± 0.15** |
+| Search terms | 613 | 574 | **581** |
+| Questions | 299 | 296 | **297** |
+
+The cost rises because the prompt now sits in the user message after the
+CLI's email reminder. The CLI's cache point after the talk makes the prompt
+part of each talk's 1-hour cache write (~13k instead of ~7k tokens). It is no
+longer a cache read.
+
+### §6 gates
+
+| Gate | Result |
+|---|---|
+| First try | **49/50**. 525 (prayer): "skipped names an unknown field 'kicker_source'"; a2 final |
+| No talk fails after its retry | **0** |
+| Kicker source, story quote, topics | **pass** (all 50 final) |
+| Largest request < 100k | **24,846** |
+| Labels | **preview 37/0, kicker 20/0** (all attempts too) |
+| Non-sermons 10/10 | **10/10**. 3650 back to `read_for_speaker`; 3725 `sermon` with `read_for_speaker: true`, as in the system framing |
+| Measure 5 | **0 violations** (16 kickers on `quote`, 9 previews on `summary` discarded) |
+| Batch hash before = after | **the run reported a change, and it was my mistake.** I copied the analysis scripts into the work folder's `analysis/` while the batch ran. With `analysis/` put back as it was at the start, `hash --without-outputs` gives `e8a98559…`, the batch's "before" hash, so the inputs, prompt and manifest are unchanged. The analysis now lives in the history folder |
+| In-call schema bounces | 6 of 51 (system framing 9 of 51) |
+
+### Quality against pv5 (noise floor = v3's two runs)
+
+`compare_minimal.py` (in `minimal-pilot50-user/compare_user.out`), n = 49:
+
+| Field | r1~r2 (noise) | pv5~v3 | system~v3 | **user~v3** | v5−user ± SE | **SE** (system's) |
+|---|---|---|---|---|---|---|
+| story count equal | 0.51 | 0.58 | 0.38 | **0.47** | +0.11 ± 0.06 | **2.0** (3.6) |
+| story paragraphs | 0.77 | 0.81 | 0.68 | **0.75** | +0.06 ± 0.03 | **2.3** (3.7) |
+| kicker source | 0.58 | 0.61 | 0.47 | 0.52 | +0.09 ± 0.08 | 1.2 (1.6) |
+| kicker source near | 0.70 | 0.77 | 0.61 | 0.62 | +0.15 ± 0.07 | **2.3** (2.4) |
+| kicker text similarity | 0.79 | 0.83 | 0.73 | 0.74 | +0.10 ± 0.05 | **2.0** (2.0) |
+| kicker paragraphs | 0.76 | 0.79 | 0.74 | 0.71 | +0.08 ± 0.07 | 1.0 (0.7) |
+| term count within 2 | 0.90 | 0.93 | 0.84 | 0.89 | +0.04 ± 0.03 | 1.3 (2.0) |
+| search terms | 0.23 | 0.22 | 0.20 | 0.22 | +0.00 ± 0.01 | 0.3 (1.1) |
+| topics (n 14) | 0.75 | 0.68 | 0.61 | 0.66 | +0.03 ± 0.05 | 0.6 (1.8) |
+| question evidence | 0.55 | 0.59 | 0.55 | 0.55 | +0.04 ± 0.03 | 1.5 (1.7) |
+| question count equal | 0.43 | 0.47 | 0.49 | 0.38 | +0.09 ± 0.07 | 1.3 (−0.3) |
+| preview paragraphs | 0.56 | 0.58 | 0.56 | 0.54 | +0.04 ± 0.04 | 1.0 (0.5) |
+| preview text similarity | 0.59 | 0.64 | 0.66 | 0.66 | −0.01 ± 0.02 | −0.7 (−0.9) |
+| content type, labels, text_problems | | | | | within 1 SE | |
+
+**9 of 22 fields are still beyond 1 SE, the same count as the system
+framing.** Field by field:
+- **Stories move about a third of the way back, but not to pv5.**
+  - 143 stories, against 130 (system) and 172 (pv5).
+  - Against pv5: −0.58 ± 0.14 per talk, still about 4 SE. 20 talks have
+    fewer and 3 have more.
+  - Story agreement with v3 (0.47) is now just under v3's own run-to-run
+    agreement (0.51), but still 2 SE below pv5's.
+  - The talks read before: 2675 is back to 8 (pv5 10, system 5), 288 to 5
+    (pv5 5), 3162 to 4. But 5001 still drops the pool of Bethesda (3), and
+    8037 (0) and 3130 (0) are as in the system framing.
+- **Kicker: unchanged** from the system framing (near 2.3 SE, text 2.0 SE).
+- **Search terms: count closer** (581, within 2 at 1.3 SE); overlap at noise.
+- **Topics: noise**, as before. **Questions:** counts unchanged (297);
+  evidence 1.5 SE, as before.
+
+### Verdict
+
+**User framing narrows the drift but doesn't remove it.** Thinking rises by a
+quarter (6.2k → 7.7k), still 40% below the harness's 12.8k. Stories recover 13
+of the 42 lost, and the kicker drift is untouched. The cost rises by a third
+($0.0053 → $0.0071), still −61% against the full run's $0.0183.
+
+Across the three set-ups, thinking and stories move together (12.8k / 172,
+7.7k / 143, 6.2k / 130). That points at how much Haiku thinks, not where the
+prompt sits.
+
+### Recommendation
+
+Don't adopt the user framing on its own: it costs more and still fails the
+adopt bar (≈ 170 stories, story count equal ≥ 0.5). As instructed, no other
+variant was run. William chooses:
+1. **One `--effort max` A/B on the system framing** (the cheaper layout, ~$0.30
+   to $0.50 list, ~3 minutes). It is the one pre-registered test left, and it
+   aims straight at the thinking gap. Same adopt bar. If it fails, take (2).
+2. **Finish on v9's harness.** The remaining 4,692 talks match the 1,219
+   already made, at about 3.5× the cost per talk.
+3. **Accept** the system framing's stricter stories at $0.0053 a talk, with
+   the agent step recorded in `provenance`.
+
+My recommendation is (1), then (2) if it fails. The kicker drift matters as
+much as the stories, and neither framing fixed it.

@@ -1798,6 +1798,13 @@ CLAUDE_ENV_SET = {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",  # no memory index
     "DISABLE_AUTOUPDATER": "1",  # the binary doesn't change under a running batch
 }
+# Where the prompt goes (--framing; PILOT_MINIMAL.md "Fallback framing"):
+# - system (the default, PR #48): prompt_vN.md is the whole system prompt; the user message is the talk.
+# - user: v9's brief as the user message (the prompt, "---", the talk line, as T3's agents got it), with the
+#   input file in full where v9 said to Read it; the system prompt is one neutral line (the CLI still puts its
+#   identity line before it).
+FRAMINGS = ("system", "user")
+USER_FRAMING_SYSTEM_PROMPT = "You fill in metadata for General Conference talks."
 
 
 def _js_nullable(t: Dict[str, Any]) -> Dict[str, Any]:
@@ -1846,19 +1853,39 @@ def talk_json_schema(generate: Iterable[str]) -> Dict[str, Any]:
             "required": [k for k in props if k != "content_type_reason"], "additionalProperties": False}
 
 
-def agent_message(input_text: str, tid: int, errors: Iterable[str] = (), previous: Any = None) -> str:
+def agent_message(input_text: str, tid: int, errors: Iterable[str] = (), previous: Any = None,
+                  framing: str = "system", prompt: Optional[str] = None) -> str:
     """The user message: the talk's input file in full (the prompt's "the end of this
     brief names it"), then, on a retry, the errors and the previous answer exactly as
-    v9's brief gave them (§3 Retries)."""
+    v9's brief gave them (§3 Retries). With framing `user` it is v9's brief: the
+    prompt, "---", then v9's talk line with "Read <work>/inputs/<id>.json … and submit
+    the result" turned into "here is inputs/<id>.json in full" and the submit tool named."""
     errors = list(errors)
-    lines = [
-        f"Your talk: talk_id {tid}. Its input file, inputs/{tid}.json, is below in full; it is your only source. "
-        "There is no file to read and no tool but StructuredOutput: submit the result with it.",
-        "",
-        "```json",
-        input_text.rstrip("\n"),
-        "```",
-    ]
+    if framing == "user":
+        if prompt is None:
+            raise ValueError("framing user needs the prompt")
+        lines = [
+            prompt.rstrip(),
+            "",
+            "---",
+            "",
+            f"Your talk: talk_id {tid}. Here is inputs/{tid}.json in full; submit the result with StructuredOutput.",
+            "",
+            "```json",
+            input_text.rstrip("\n"),
+            "```",
+        ]
+    elif framing == "system":
+        lines = [
+            f"Your talk: talk_id {tid}. Its input file, inputs/{tid}.json, is below in full; it is your only source. "
+            "There is no file to read and no tool but StructuredOutput: submit the result with it.",
+            "",
+            "```json",
+            input_text.rstrip("\n"),
+            "```",
+        ]
+    else:
+        raise ValueError(f"unknown framing {framing!r}")
     if errors:
         lines += ["", "This is a retry. Your previous answer for this talk failed these checks:"]
         lines += [f"- {e}" for e in errors]
@@ -1879,12 +1906,15 @@ def claude_env(environ: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return env
 
 
-def claude_args(claude: Path, prompt_file: Path, schema: Dict[str, Any]) -> List[str]:
+def claude_args(claude: Path, prompt_file: Path, schema: Dict[str, Any], framing: str = "system") -> List[str]:
     """The call (every flag checked against `claude --help`, 2.1.332; `--system-prompt-file`
-    is accepted though the help lists only `--system-prompt`). The message goes on stdin."""
+    is accepted though the help lists only `--system-prompt`). The message goes on stdin.
+    Framing `user`: the prompt is in the message, the system prompt one neutral line."""
+    system = (["--system-prompt", USER_FRAMING_SYSTEM_PROMPT] if framing == "user"
+              else ["--system-prompt-file", str(prompt_file)])
     return [str(claude), "-p",
             "--model", MODEL, "--effort", EFFORT,
-            "--system-prompt-file", str(prompt_file),
+            *system,
             "--tools", "",
             "--strict-mcp-config",
             "--setting-sources", "",
@@ -1991,7 +2021,8 @@ def session_usage(msgs: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def cmd_agent(work: Work, run: str, attempt: int, tid: int, errors: Iterable[str] = (), previous: Any = None,
-              claude: Optional[Path] = None, timeout: int = AGENT_TIMEOUT_SECONDS) -> Dict[str, Any]:
+              claude: Optional[Path] = None, timeout: int = AGENT_TIMEOUT_SECONDS,
+              framing: str = "system") -> Dict[str, Any]:
     """One talk, one `claude -p` call (workflow v10's agent step). Prints
     {outcome: done, value, session, model_actual, usage} or {outcome: failed,
     reason, kind, session, rate_limit_info, usage}; it fails as a command only on a
@@ -2009,18 +2040,21 @@ def cmd_agent(work: Work, run: str, attempt: int, tid: int, errors: Iterable[str
         raise SystemExit(f"prompt hash {sha} != manifest {manifest.get('prompt_sha256')}")
     input_text = work.input(tid).read_text(encoding="utf-8")
     generate = json.loads(input_text).get("generate") or []
-    message = agent_message(input_text, tid, errors, previous)
+    if framing not in FRAMINGS:
+        raise SystemExit(f"unknown framing {framing!r}")
+    message = agent_message(input_text, tid, errors, previous, framing,
+                            prompt_file.read_text(encoding="utf-8") if framing == "user" else None)
     sessions = work.root / SESSIONS
     sessions.mkdir(parents=True, exist_ok=True)
     session = f"minimal-{run}-{tid}-a{attempt}-{int(time.time() * 1000)}"
-    args = claude_args(claude or CLAUDE_BIN, prompt_file, talk_json_schema(generate))
+    args = claude_args(claude or CLAUDE_BIN, prompt_file, talk_json_schema(generate), framing)
     msgs: List[Dict[str, Any]] = []
     err_chunks: List[str] = []
     started = time.time()
     with open(sessions / f"events.{session}.log", "a", encoding="utf-8") as log:
         _log_line(log, {"type": "minimal.start", "talk_id": tid, "run": run, "attempt": attempt,
                         "args": args[:-1] + ["<schema>"], "message_sha256": sha256_bytes(message.encode("utf-8")),
-                        "message_chars": len(message), "prompt_sha256": sha})
+                        "message_chars": len(message), "prompt_sha256": sha, "framing": framing})
         proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 cwd=str(sessions), env=claude_env(), start_new_session=True)
 
@@ -2313,7 +2347,8 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7).
 # 9: `agent` (workflow v10's minimal agent step: one `claude -p` call per talk); usage-reset and report read
 #    the work folder's sessions/ logs; hash --without-outputs leaves out sessions/
-SCRIPT_API = 9  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
+# 10: `agent --framing system|user` (where the prompt goes; PILOT_MINIMAL.md "Fallback framing")
+SCRIPT_API = 10  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
 # 8: `usage-reset`; release takes several --run and --attempt (a failure counted once per run and attempt);
 #    `version` reports surname_words (workflow v9, the v9 review)
 
@@ -2810,6 +2845,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--job", help="JSON {errors, previous}: a retry's stored errors and previous answer (claim's job)")
     p.add_argument("--claude", type=Path, help=f"the claude executable (default {CLAUDE_BIN}); a fake in the tests")
     p.add_argument("--timeout", type=int, default=AGENT_TIMEOUT_SECONDS, help="seconds before the call is stopped")
+    p.add_argument("--framing", choices=FRAMINGS, default="system",
+                   help="system: the prompt is the system prompt (default); user: v9's brief as the user message")
     p.add_argument("id", type=int)
     p = sub.add_parser("revalidate")
     p.add_argument("ids", type=int, nargs="+")
@@ -2850,7 +2887,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "agent":
         job = json.loads(a.job) if a.job else {}
         out = cmd_agent(work, a.run, a.attempt, a.id, job.get("errors") or [], job.get("previous"),
-                        claude=a.claude, timeout=a.timeout)
+                        claude=a.claude, timeout=a.timeout, framing=a.framing)
     elif a.cmd == "revalidate":
         out = cmd_revalidate(work, a.ids)
     elif a.cmd == "cf-scan":

@@ -41,10 +41,10 @@ const WORKS = [WORK, CONTROL_WORK, MINIMAL_PILOT_WORK]; // the folders talk-meta
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
-const SCRIPT_API = 9; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
+const SCRIPT_API = 10; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
 // validate's `already` verdicts carry the stored record's `run_id`, `attempt` and `thread_id` (7); `usage-reset`,
 // release with several --run and with --attempt, `version` reporting surname_words (8); `agent`, the minimal agent
-// step, and usage-reset/report reading the work folder's sessions/ (9)
+// step, and usage-reset/report reading the work folder's sessions/ (9); `agent --framing` (10)
 const PV = 5; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
 // Agents at once, as a rolling pool (v8; v7 ran fixed groups of 5, each waiting for its slowest agent). Every
@@ -281,6 +281,11 @@ const FAKE_USAGE = "the agent's turn was cut short: Claude API rate limit reache
 const FAKE_TIMEOUT = "the agent's turn was stopped: it was not done after 15m (fake agent)";
 const FAKE_OUTAGE = "the agent's turn was cut short: API Error: Connection error. (fake agent)";
 
+// framing: where the agent step puts the prompt (`talk_metadata.py agent --framing`): "system" (the default) makes
+// prompt_v5.md the system prompt; "user" sends v9's brief (the prompt, then the talk) as the user message
+// (PILOT_MINIMAL.md "Fallback framing"). Absent means system, and the flag isn't passed.
+const Framing = Schema.Literals(["system", "user"]);
+
 // probe: the parent's one-talk check after a usage wait. Its agent's failure is never counted against the talk
 // (release only), and any outright failure stops it as usage_blocked (v9 review fix 1).
 const BatchPayload = Schema.Struct({
@@ -288,6 +293,7 @@ const BatchPayload = Schema.Struct({
   attempt: Schema.Number,
   work: Schema.optional(Schema.String),
   probe: Schema.optional(Schema.Boolean),
+  framing: Schema.optional(Framing),
 });
 const TestBatchPayload = Schema.Struct({
   ids: Schema.Array(Schema.Number),
@@ -302,6 +308,7 @@ const TestBatchPayload = Schema.Struct({
   // the in-workflow fake below stands in for the whole step, as in v9.
   claude: Schema.optional(Schema.String),
   agent_timeout_s: Schema.optional(Schema.Number), // test only: the agent step's timeout (15 minutes otherwise)
+  framing: Schema.optional(Framing),
 });
 
 // ---------------------------------------------------------------------------------------------------------
@@ -365,6 +372,7 @@ const batchBody = (test: boolean) =>
     // held the call to the same shape). A replay returns the journaled value; a step cut off mid-call (a server
     // restart) runs again, with a new call. The test workflow runs the same step with a fake claude (`claude`), or
     // the in-workflow fake below.
+    const framing: string | undefined = payload.framing;
     const minimalAgent = (job: JobT, returns: any, claude?: string, timeoutS?: number) =>
       step.try(
         `talk-${job.id}-a${job.attempt}`,
@@ -375,6 +383,7 @@ const batchBody = (test: boolean) =>
             "--job", JSON.stringify({ errors: job.errors, previous: job.previous ?? null }),
             ...(claude ? ["--claude", claude] : []),
             ...(timeoutS ? ["--timeout", String(timeoutS)] : []),
+            ...(framing ? ["--framing", framing] : []),
             String(job.id),
           );
           if (r.outcome !== "done") return yield* Effect.fail(new Error(`${r.reason} [session ${r.session}]`));
@@ -747,6 +756,7 @@ const parentBody = (test: boolean, child: any) =>
             ...(payload.agent_timeout_s ? { agent_timeout_s: payload.agent_timeout_s } : {}),
           }
         : { ids, attempt, work }),
+      ...(payload.framing ? { framing: payload.framing } : {}),
       ...(probe ? { probe: true } : {}),
     });
     const took = (label: string, attempt: number, v: any, blocked: boolean = v.outcome === "usage_blocked") => {
@@ -911,6 +921,7 @@ const ParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
   usage_wait: Schema.optional(Schema.String),
   work: Schema.optional(Schema.String), // WORK (default) or CONTROL_WORK (§6 topics control)
+  framing: Schema.optional(Framing), // the agent step's framing (default system)
 });
 const TestParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
@@ -922,6 +933,7 @@ const TestParentPayload = Schema.Struct({
   provider_logs: Schema.optional(Schema.String), // test only: `usage-reset --provider-logs` (a fake reset time)
   claude: Schema.optional(Schema.String), // test only (v10): the fake claude for the real agent step
   agent_timeout_s: Schema.optional(Schema.Number), // test only (v10): the agent step's timeout
+  framing: Schema.optional(Framing), // the agent step's framing (default system)
 });
 
 workflow(

@@ -2319,6 +2319,11 @@ talk count. Small child runs keep each wake near the ~7.5 s baseline.
      (`tests/fixtures/real_usage_limit.log`), a 3-talk smoke test and the 50-talk pilot. Results:
      [PILOT_MINIMAL.md](PILOT_MINIMAL.md). Every gate passes, at $0.0053 a talk against $0.0183. But thinking
      halved and stories dropped from 172 to 130, so it is not adopted. William decides the fallback.
+   - **Fallback framing (script api 10, `agent --framing user`; the workflow's optional `framing`).** v9's brief
+     (prompt_v5.md, `---`, the talk line, the input file in full) goes in as the user message, and the system prompt
+     is one neutral line. The default stays `system`. The pilot on the same 50 passed every gate at $0.0071 a talk.
+     Thinking rose from 6.2k to 7.7k (the harness used 12.8k), and stories rose from 130 to 143 (pv5 172). It
+     narrows the drift but does not remove it: [PILOT_MINIMAL.md](PILOT_MINIMAL.md) "Fallback framing".
 
 **Still to decide or confirm:**
 - Batch size: 100 to start. Measure the child's wake delay in the pilot.
