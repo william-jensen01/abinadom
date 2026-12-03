@@ -710,8 +710,8 @@ From `compare_minimal.py` (`minimal-pilot50-max/compare_max.out`), n = 49.
 and it doesn't fix the kicker.**
 - Stories: 162 against 172, story count equal 0.57 ≥ 0.5. **Pass.**
 - Cost "well under the harness": $0.0238 against $0.0171–0.0183 list, with
-  the meter about 3.5× pv5 per talk, 4.4× slower agents and 2.4× lower
-  throughput. **Fail.**
+  the meter about 3.5× pv5 per talk, agents 2.9× slower and throughput 2.4×
+  lower than the harness. **Fail.**
 - The kicker drift (1.8–2.2 SE) is the same as at high in both framings.
   It is not a thinking effect.
 
