@@ -1968,6 +1968,36 @@ def test_minimal_agent_framing_cli_reaches_claude(tmp_path, capsys):
     assert start["framing"] == "system" and "--system-prompt-file" in start["args"]
 
 
+def test_minimal_agent_effort_reaches_claude_and_provenance(tmp_path, capsys):
+    args = tm.claude_args(Path("/x/claude"), Path("/w/p.md"), {}, "system", "max")
+    assert args[args.index("--effort") + 1] == "max"
+    # the default is PR #48's: high, and nothing else in the call changes with the level
+    assert tm.claude_args(Path("/x/claude"), Path("/w/p.md"), {}) == [
+        "high" if x == "max" else x for x in args]
+    w = _fake_work(tmp_path)
+    assert tm.main(["--work", str(w.root), "agent", "--run", "r", "--attempt", "1", "--effort", "max",
+                    "--claude", str(FAKE_CLAUDE), "1234"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["outcome"] == "done"
+    start = json.loads((w.root / "sessions" / f"events.{out['session']}.log").read_text().splitlines()[0]
+                       .split(" MINIMAL: ", 1)[1])["event"]["payload"]
+    assert start["effort"] == "max" and start["args"][start["args"].index("--effort") + 1] == "max"
+    assert tm.session_effort(w, out["session"]) == "max"
+    # a harness thread, an unknown session and no thread fall back to EFFORT in validate
+    assert tm.session_effort(w, "abc-thread") is None and tm.session_effort(w, "minimal-none") is None
+    assert tm.session_effort(w, None) is None
+    with pytest.raises(SystemExit):
+        tm.main(["--work", str(w.root), "agent", "--run", "r", "--attempt", "1", "--effort", "low",
+                 "--claude", str(FAKE_CLAUDE), "1234"])
+    capsys.readouterr()
+    # validate records the call's own effort
+    tm.write_atomic(w.raw(1234), tm.dump(out["value"]))
+    tm.write_atomic(w.raw_meta(1234), tm.dump({"attempt": 1, "thread_id": out["session"], "run_id": "r"}))
+    tm.cmd_validate(w, [1234])
+    rec = json.loads((w.final(1234) if w.final(1234).exists() else w.failed(1234)).read_text())
+    assert rec["provenance"]["effort"] == "max"
+
+
 def test_minimal_agent_flags_and_clean_environment():
     args = tm.claude_args(Path("/x/claude"), Path("/w/prompt_v5.md"), {"type": "object"})
     assert args[:2] == ["/x/claude", "-p"]
@@ -2152,6 +2182,11 @@ def test_workflow_v10_runs_the_minimal_agent_step():
     assert ts.count("framing: Schema.optional(Framing)") == 4
     assert '...(payload.framing ? { framing: payload.framing } : {}),' in ts
     assert '...(framing ? ["--framing", framing] : []),' in ts
+    # the effort likewise (absent: the flag isn't passed, the script's EFFORT applies)
+    assert 'const Effort = Schema.Literals(["high", "max"]);' in ts
+    assert ts.count("effort: Schema.optional(Effort)") == 4
+    assert '...(payload.effort ? { effort: payload.effort } : {}),' in ts
+    assert '...(effort ? ["--effort", effort] : []),' in ts
 
 
 def test_minimal_agent_reads_a_real_usage_limit(tmp_path):

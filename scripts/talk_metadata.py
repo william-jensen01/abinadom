@@ -1060,7 +1060,7 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any],
         "schema_version": SCHEMA_VERSION,
         "prompt_sha256": manifest.get("prompt_sha256"),
         "model": MODEL,
-        "effort": EFFORT,
+        "effort": session_effort(work, meta.get("thread_id")) or EFFORT,
         "model_actual": meta.get("model_actual"),
         "thread_id": meta.get("thread_id"),
         "run_id": meta.get("run_id"),
@@ -1804,6 +1804,9 @@ CLAUDE_ENV_SET = {
 #   input file in full where v9 said to Read it; the system prompt is one neutral line (the CLI still puts its
 #   identity line before it).
 FRAMINGS = ("system", "user")
+# The thinking effort (--effort; PILOT_MINIMAL.md "Effort max"): EFFORT (high, PR #48) unless the run asks for max.
+# The level used is in each call's sessions/ log (`minimal.start`), and validate records it in provenance.effort.
+EFFORTS = ("high", "max")
 USER_FRAMING_SYSTEM_PROMPT = "You fill in metadata for General Conference talks."
 
 
@@ -1906,14 +1909,16 @@ def claude_env(environ: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return env
 
 
-def claude_args(claude: Path, prompt_file: Path, schema: Dict[str, Any], framing: str = "system") -> List[str]:
+def claude_args(claude: Path, prompt_file: Path, schema: Dict[str, Any], framing: str = "system",
+                effort: str = EFFORT) -> List[str]:
     """The call (every flag checked against `claude --help`, 2.1.332; `--system-prompt-file`
-    is accepted though the help lists only `--system-prompt`). The message goes on stdin.
+    is accepted though the help lists only `--system-prompt`; `--effort` takes low, medium,
+    high, xhigh, max). The message goes on stdin.
     Framing `user`: the prompt is in the message, the system prompt one neutral line."""
     system = (["--system-prompt", USER_FRAMING_SYSTEM_PROMPT] if framing == "user"
               else ["--system-prompt-file", str(prompt_file)])
     return [str(claude), "-p",
-            "--model", MODEL, "--effort", EFFORT,
+            "--model", MODEL, "--effort", effort,
             *system,
             "--tools", "",
             "--strict-mcp-config",
@@ -2020,9 +2025,25 @@ def session_usage(msgs: List[Dict[str, Any]]) -> Dict[str, Any]:
             "num_turns": result.get("num_turns")}
 
 
+def session_effort(work: "Work", thread_id: Optional[str]) -> Optional[str]:
+    """The effort an agent step's call used, from its sessions/ log's `minimal.start` (api 11); None for a
+    v9 harness thread, a log from before api 11 (those calls all ran at EFFORT), or no log."""
+    if not thread_id or not str(thread_id).startswith("minimal-"):
+        return None
+    log = work.root / SESSIONS / f"events.{thread_id}.log"
+    try:
+        with open(log, encoding="utf-8") as f:
+            first = f.readline()
+        payload = json.loads(first.split(" MINIMAL: ", 1)[1])["event"]["payload"]
+    except (OSError, IndexError, ValueError, KeyError, TypeError):
+        return None
+    eff = payload.get("effort") if payload.get("type") == "minimal.start" else None
+    return eff if isinstance(eff, str) else None
+
+
 def cmd_agent(work: Work, run: str, attempt: int, tid: int, errors: Iterable[str] = (), previous: Any = None,
               claude: Optional[Path] = None, timeout: int = AGENT_TIMEOUT_SECONDS,
-              framing: str = "system") -> Dict[str, Any]:
+              framing: str = "system", effort: str = EFFORT) -> Dict[str, Any]:
     """One talk, one `claude -p` call (workflow v10's agent step). Prints
     {outcome: done, value, session, model_actual, usage} or {outcome: failed,
     reason, kind, session, rate_limit_info, usage}; it fails as a command only on a
@@ -2042,19 +2063,22 @@ def cmd_agent(work: Work, run: str, attempt: int, tid: int, errors: Iterable[str
     generate = json.loads(input_text).get("generate") or []
     if framing not in FRAMINGS:
         raise SystemExit(f"unknown framing {framing!r}")
+    if effort not in EFFORTS:
+        raise SystemExit(f"unknown effort {effort!r}")
     message = agent_message(input_text, tid, errors, previous, framing,
                             prompt_file.read_text(encoding="utf-8") if framing == "user" else None)
     sessions = work.root / SESSIONS
     sessions.mkdir(parents=True, exist_ok=True)
     session = f"minimal-{run}-{tid}-a{attempt}-{int(time.time() * 1000)}"
-    args = claude_args(claude or CLAUDE_BIN, prompt_file, talk_json_schema(generate), framing)
+    args = claude_args(claude or CLAUDE_BIN, prompt_file, talk_json_schema(generate), framing, effort)
     msgs: List[Dict[str, Any]] = []
     err_chunks: List[str] = []
     started = time.time()
     with open(sessions / f"events.{session}.log", "a", encoding="utf-8") as log:
         _log_line(log, {"type": "minimal.start", "talk_id": tid, "run": run, "attempt": attempt,
                         "args": args[:-1] + ["<schema>"], "message_sha256": sha256_bytes(message.encode("utf-8")),
-                        "message_chars": len(message), "prompt_sha256": sha, "framing": framing})
+                        "message_chars": len(message), "prompt_sha256": sha, "framing": framing,
+                        "effort": effort})
         proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 cwd=str(sessions), env=claude_env(), start_new_session=True)
 
@@ -2348,7 +2372,8 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 # 9: `agent` (workflow v10's minimal agent step: one `claude -p` call per talk); usage-reset and report read
 #    the work folder's sessions/ logs; hash --without-outputs leaves out sessions/
 # 10: `agent --framing system|user` (where the prompt goes; PILOT_MINIMAL.md "Fallback framing")
-SCRIPT_API = 10  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
+# 11: `agent --effort high|max` (PILOT_MINIMAL.md "Effort max"); validate's provenance.effort is the call's own
+SCRIPT_API = 11  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
 # 8: `usage-reset`; release takes several --run and --attempt (a failure counted once per run and attempt);
 #    `version` reports surname_words (workflow v9, the v9 review)
 
@@ -2847,6 +2872,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--timeout", type=int, default=AGENT_TIMEOUT_SECONDS, help="seconds before the call is stopped")
     p.add_argument("--framing", choices=FRAMINGS, default="system",
                    help="system: the prompt is the system prompt (default); user: v9's brief as the user message")
+    p.add_argument("--effort", choices=EFFORTS, default=EFFORT,
+                   help=f"claude's --effort (default {EFFORT}); recorded in provenance.effort")
     p.add_argument("id", type=int)
     p = sub.add_parser("revalidate")
     p.add_argument("ids", type=int, nargs="+")
@@ -2887,7 +2914,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "agent":
         job = json.loads(a.job) if a.job else {}
         out = cmd_agent(work, a.run, a.attempt, a.id, job.get("errors") or [], job.get("previous"),
-                        claude=a.claude, timeout=a.timeout, framing=a.framing)
+                        claude=a.claude, timeout=a.timeout, framing=a.framing,
+                        effort=a.effort)
     elif a.cmd == "revalidate":
         out = cmd_revalidate(work, a.ids)
     elif a.cmd == "cf-scan":

@@ -554,3 +554,182 @@ variant was run. William chooses:
 
 My recommendation is (1), then (2) if it fails. The kicker drift matters as
 much as the stories, and neither framing fixed it.
+
+## Effort max (2026-12-03)
+
+This is the last pre-registered test: the **system** framing (PR #48's layout)
+at `--effort max`, on the same pilot50. `prompt_v5.md`, the checks and the
+schema are unchanged.
+- `talk_metadata.py agent --effort high|max` (script api 11). The default is
+  `high`, so PR #48's behaviour is unchanged. `claude --help` (2.1.332) lists
+  low, medium, high, xhigh and max. The script accepts only high and max.
+- The workflow passes an optional `effort` from the parent's payload to each
+  child and each call, the same way as `framing`. If it is absent, the flag
+  isn't passed.
+- **Provenance:** each call's `minimal.start` log line now records `effort`.
+  `validate` reads it from the session log into `provenance.effort`; before
+  this it always wrote the constant `high`. All 50 records here say `max`.
+  Older records keep `high`, which is what they ran at. `revalidate` keeps the
+  stored value.
+- Candidate `tmcand-meta-max`, key `tmcand-pilot50-max-1`. Parent `0f2736fe…`
+  and child `9cf7711f…`, started 00:42:49Z. The candidate was removed
+  afterwards.
+- Work folder: `/srv/projects/talk-metadata-minimal-pilot-max`. Nothing was
+  written there during the batch.
+- Numbers and scripts:
+  `/srv/projects/talk-metadata-history/minimal-pilot50-max/`.
+
+### Proof that max was sent
+
+One real call each at high and at max on smoke talk 3130, through the real
+`agent` command, with a wrapper that sets `ANTHROPIC_BASE_URL` to a local
+logging proxy. Redacted copies are
+`minimal-pilot50-max/smoke_request_3130_{high,max}.redacted.json`.
+
+The two request bodies differ only in these places:
+- `output_config.effort`: "high" → **"max"**, both top-level and on the
+  Environment message;
+- the cwd in the Environment text (the two smoke folders);
+- `metadata.user_id`'s session id.
+
+Every other field is identical: system prompt, tools, `thinking: adaptive`,
+`max_tokens` 128000 and `context_management`. Both calls had
+`apiKeySource: "none"` (Pro login).
+
+| Smoke 3130 | Thinking | Output | List $ | Time |
+|---|---|---|---|---|
+| high | 4,182 | 5,151 | $0.0055 | 22 s |
+| max | **42,780** | 43,740 | **$0.0221** | 173 s |
+
+### Results (same 50)
+
+| | pv5 (harness) | system, high | user, high | **system, max** |
+|---|---|---|---|---|
+| Done / failed | 50 / 0 | 50 / 0 | 50 / 0 | **50 / 0** |
+| First try | 49/50 | 49/50 | 49/50 | **50/50** |
+| Output per talk (thinking) | 13.3k (12.8k full run) | 7.5k (6.2k) | 8.9k (7.7k) | **45.0k (43.9k)** |
+| Tokens per talk | 263k | 25.1k | 25.0k | **58.6k** |
+| **List price per talk** | **$0.0171** (full run $0.0183) | $0.0053 | $0.0071 | **$0.0238** |
+| Paired vs pv5, cost | | −$0.0117 | | **+$0.0068 ± 0.0005** |
+| Requests per call | 4 | 1 (42), 2 (9) | 1 (45), 2 (6) | **1 (50)**: no in-call bounces |
+| Largest request | 93k | 26.3k | 24.8k | **24,852** (1267) |
+| Agent time, median / max | 60 / 109 s | 30 / 51 s | 33 / 59 s | **171 / 296 s** |
+| Throughput | 7.56 talks/min | 17.0 | 14.2 | **3.1** (977.8 s) |
+| **Stories** | **172** | 130 | 143 | **162** |
+| Stories vs pv5 per talk | | −0.84 ± 0.15 | −0.58 ± 0.14 | **−0.20 ± 0.09** |
+| Story count equal (vs v3; noise 0.51, pv5 0.58) | 0.58 | 0.38 | 0.47 | **0.57** |
+| Search terms | 613 | 574 | 581 | **617** |
+| Questions | 299 | 296 | 297 | **318** (+0.38 ± 0.11) |
+| Fields beyond 1 SE (of 22) | — | 9 | 9 | **7** |
+
+Output is 96% of the cost ($0.0225 of $0.0238). That makes max **39% dearer
+per talk than pv5's harness** and 30% dearer than the full run's $0.0183. It
+is also 4.5× the system framing at high. At list price, the 4,692 talks left
+would cost about $112, against about $86 on the harness. They would take
+about 25 h at this throughput, against about 10 h.
+
+### §6 gates
+
+| Gate | Result |
+|---|---|
+| First try | **50/50** (3130's `skipped.kicker_source` slip didn't recur) |
+| No talk fails after its retry | **0** |
+| Kicker source, story quote, topics | **pass** (all 50 final) |
+| Largest request < 100k | **24,852** |
+| Labels | **preview 37/0, kicker 20/0** (all attempts too); 3162 `opening_lines`, as before |
+| Non-sermons 10/10 | **10/10**. 3650 `read_for_speaker`. 3725 `sermon` with `read_for_speaker: true`. 525, 3130 and 8293 have a null kicker with a reason. 8037's kicker was discarded (`quote`) |
+| Measure 5 | **0 violations** (16 kickers on `quote`, 9 previews on `summary` discarded) |
+| Batch hash before = after | **same** (`18c911cf…`, 53 files) |
+| Tools | StructuredOutput ×50; `unexpected` none |
+
+### Quality against pv5 (noise floor = v3's two runs)
+
+From `compare_minimal.py` (`minimal-pilot50-max/compare_max.out`), n = 49.
+
+| Field | r1~r2 (noise) | pv5~v3 | sys-high | user-high | **sys-max** | v5−max ± SE | **SE** |
+|---|---|---|---|---|---|---|---|
+| story count equal | 0.51 | 0.58 | 0.38 | 0.47 | **0.57** | +0.01 ± 0.05 | 0.2 |
+| story paragraphs | 0.77 | 0.81 | 0.68 | 0.75 | **0.78** | +0.04 ± 0.02 | **1.6** |
+| kicker source | 0.58 | 0.61 | 0.47 | 0.52 | **0.47** | +0.14 ± 0.08 | **1.8** |
+| kicker source near | 0.70 | 0.77 | 0.61 | 0.62 | **0.59** | +0.18 ± 0.08 | **2.2** |
+| kicker text similarity | 0.79 | 0.83 | 0.73 | 0.74 | **0.73** | +0.11 ± 0.06 | **1.8** |
+| kicker paragraphs | 0.76 | 0.79 | 0.74 | 0.71 | 0.68 | +0.11 ± 0.08 | **1.3** |
+| preview paragraphs | 0.56 | 0.58 | 0.56 | 0.54 | 0.51 | +0.07 ± 0.05 | **1.5** |
+| preview text similarity | 0.59 | 0.64 | 0.66 | 0.66 | 0.64 | +0.00 ± 0.02 | 0.2 |
+| topics (n 14) | 0.75 | 0.68 | 0.61 | 0.66 | 0.62 | +0.06 ± 0.05 | **1.2** |
+| term count within 2 | 0.90 | 0.93 | 0.84 | 0.89 | 0.95 | −0.02 ± 0.03 | −0.6 |
+| search terms | 0.23 | 0.22 | 0.20 | 0.22 | 0.21 | +0.01 ± 0.01 | 0.4 |
+| question evidence | 0.55 | 0.59 | 0.55 | 0.55 | 0.59 | −0.01 ± 0.03 | −0.2 |
+| question count equal | 0.43 | 0.47 | 0.49 | 0.38 | 0.48 | −0.01 ± 0.08 | −0.1 |
+| content type, labels, text_problems | | | | | | within 1 SE | |
+
+- **Stories: back within noise of pv5.** Story count equal is 0.57: above
+  v3's run-to-run 0.51 and within 0.2 SE of pv5. The count is 162 against
+  172, −0.20 ± 0.09 per talk (about 2 SE on the raw count). That is inside the
+  range of earlier runs (v2 166, v3 187 / 183). Per talk: 29 equal, 15 fewer
+  and 6 more. Story paragraphs are at 1.6 SE.
+- **Search terms and questions: fully back.** Terms are at noise. Questions
+  are slightly more (318), but question agreement is at noise.
+- **Kicker: still off, the same as at high.** Source near is at 2.2 SE and
+  source / text at 1.8 SE. These are the system framing's own numbers, so more
+  thinking does not move the kicker choice. 1267, 1208, 2301 and 4725 still
+  take a different paragraph. 1267 is `sermon` again (pv5 `report`).
+- **7 of 22 fields are beyond 1 SE** (about 3.5 are expected by chance). Six
+  of the seven are kicker, preview-paragraph or topics fields, not stories.
+
+### The stories lost at high
+
+| Talk | pv5 | sys-high | user-high | **sys-max** | Read |
+|---|---|---|---|---|---|
+| 5001 | 5 | 3 | 3 | **4** | **Bethesda (P1) still dropped**, so the title story is lost in all three minimal runs. The man born blind (P8) is back |
+| 8037 | 3 | 0 | 0 | **2** | both temple celebrations are back; the broadcasts (P2) are still dropped |
+| 3130 | 1 | 0 | 0 | **0** | still 0; borderline, as before. v3 r2 also has 0 |
+| 2675 | 10 | 5 | 8 | **10** | **all 10 back, the same paragraphs as pv5** (P10's Filipino member, P12's 1,200 youths) |
+| 288 | 5 | 2 | 5 | **5** | **all 5, the same paragraphs as pv5** (sego roots P6, West High P14, Aunt Sally P65) |
+
+### Usage (meter)
+
+| Reading (account-wide) | Five-hour | Seven-day |
+|---|---|---|
+| 00:36:37Z, before the smoke | 0.34 | 0.75 |
+| 00:42:12Z, just before the pilot | 0.38 | 0.76 |
+| 00:59:07Z, the pilot's last call | 0.51 | 0.77 |
+
+- **The delta is 0.13 five-hour for 50 talks (0.26% per talk) and 0.01
+  seven-day. It is an upper bound, and it is confounded.** During the pilot
+  this coordinator session (Opus) was mostly waiting. The parent thread's log
+  shows no readings in the window. Even so, other sessions share the account,
+  and 0.34 → 0.38 moved before the pilot (which includes the two smoke calls).
+- Even read generously, it is **about 3.5× PILOT_V5's clean 0.075% per talk on
+  the harness.** That fits the list price: output tokens dominate. At that
+  rate, the 4,692 talks left would need about 12 five-hour windows.
+
+### Verdict
+
+**Effort max meets the story half of the adopt bar but fails the cost half,
+and it doesn't fix the kicker.**
+- Stories: 162 against 172, story count equal 0.57 ≥ 0.5. **Pass.**
+- Cost "well under the harness": $0.0238 against $0.0171–0.0183 list, with
+  the meter about 3.5× pv5 per talk, 4.4× slower agents and 2.4× lower
+  throughput. **Fail.**
+- The kicker drift (1.8–2.2 SE) is the same as at high in both framings.
+  It is not a thinking effect.
+
+Across the four set-ups, stories track thinking (6.2k / 130, 7.7k / 143,
+12.8k / 172, 43.9k / 162). Max overshoots the harness's thinking by 3.4× to
+recover stories the harness got at 12.8k.
+
+### Recommendation
+
+**Don't adopt system-max. Finish the remaining 4,692 talks on v9's harness.**
+It is the only set-up that matches the 1,219 answers already made on both
+stories and kicker, and it is cheaper than max per talk.
+
+If William prefers cost to consistency, the alternative is to **accept
+system-high**: $0.0053 a talk, stricter stories (130 against 172) and the
+same kicker drift, with `provenance.effort` and the `minimal-` thread prefix
+marking those answers.
+
+`xhigh` sits between high and max. It wasn't tried, because only one run was
+approved. It could land near pv5's thinking at below-harness cost, but it
+would not fix the kicker drift either.
