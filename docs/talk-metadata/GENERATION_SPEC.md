@@ -367,6 +367,13 @@ Stored as the generated preview beside `talk_preview`, never replacing it.
     when the surname is an ordinary lowercase word in this talk or in ≥3 GC
     talks ([measurements/surname_words.json](measurements/surname_words.json),
     built by `surname-words`; required).
+  - A "<word> <surname>" pair the talk itself writes is taken out of the
+    term before the given-name and title checks, even when its first word
+    is one of the speaker's given names, unless it is the speaker's own
+    short name (the given name right before the surname, initials skipped).
+    "joseph smith" (the Prophet) in Joseph Fielding Smith's talk passes;
+    "fielding smith", "president smith" and "henry eyring" in Henry B.
+    Eyring's talk still fail.
 
 ### 4.8 `title` (only for talks titled "Untitled")
 
