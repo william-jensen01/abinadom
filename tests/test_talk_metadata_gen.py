@@ -845,19 +845,16 @@ def test_version_reports_the_api_the_workflow_needs():
 
 def test_prompt_version_matches_the_workflow_and_prompt_file():
     v = tm.cmd_version()
-    assert v["prompt_version"] == tm.PROMPT_VERSION == 5
-    assert v["schema_version"] == tm.SCHEMA_VERSION == 3  # v4 changed the output contract (§5); v5 doesn't
+    assert v["prompt_version"] == tm.PROMPT_VERSION == 1
+    assert v["schema_version"] == tm.SCHEMA_VERSION == 1
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
     assert f"const PV = {tm.PROMPT_VERSION};" in ts
-    assert tm.PROMPT_SRC.name == "prompt_v5.md" == tm.PROMPT_NAME
-    assert tm.PROMPT_SRC.read_text().startswith("# Talk metadata instructions (prompt_version 5)\n")
-    # older prompts stay as history
-    for old in (0, 1, 2, 3, 4):
-        assert (ROOT / "docs" / "talk-metadata" / f"prompt_v{old}.md").exists()
-    # a prompt bump raises every workflow version (PR #39 pattern); v9 (PILOT_V5's save re-run fix) raised them
-    # again with the prompt unchanged: talk-meta/talk-batch 9, the test pair 8
-    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
+    assert tm.PROMPT_SRC.name == "prompt_v1.md" == tm.PROMPT_NAME
+    # only the production prompt is kept; earlier versions are in git history
+    assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").glob("prompt_v*.md")) == ["prompt_v1.md"]
+    # a prompt change raises every workflow version (11: v10 was the unmerged minimal-agent pilot)
+    assert 'workflow("talk-batch", { version: 11,' in ts and 'workflow("talk-batch-test", { version: 11,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 11,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 11,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -872,37 +869,19 @@ def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references
     assert refs and set(refs) == {"4"}
 
 
-def test_prompt_v3_is_no_longer_than_v2_and_v4_no_longer_than_v3():
-    d = ROOT / "docs" / "talk-metadata"
-    assert len((d / "prompt_v3.md").read_text().split()) <= len((d / "prompt_v2.md").read_text().split())
-    assert len((d / "prompt_v4.md").read_text().split()) <= len((d / "prompt_v3.md").read_text().split())
-
-
-def test_prompt_v4_always_asks_for_the_preview_and_kicker():
-    """William, 2026-12-02: one fixed shape, code decides what to keep. No line may make the preview or kicker
-    depend on a label or on `generate`; topics and title still follow `generate`. (v5 is v4 plus one stories
-    line: test_prompt_v5_is_v4_plus_the_stories_line_and_nothing_else.)"""
-    text = (ROOT / "docs" / "talk-metadata" / "prompt_v4.md").read_text()
-    v3 = (ROOT / "docs" / "talk-metadata" / "prompt_v3.md").read_text()
+def test_prompt_always_asks_for_the_preview_and_kicker():
+    """One fixed shape, code decides what to keep. No line may make the preview or kicker depend on a label or on
+    `generate`; topics and title still follow `generate`."""
+    text = tm.PROMPT_SRC.read_text()
     for gone in ("Do you generate one?", "Generate a preview (`preview`, `preview_paragraphs`) whenever",
-                 "a `summary` needs none", "Your labels\n  of the official fields can add", "Leave out the `kicker` group",
-                 "## preview (when", "## kicker (when", "wherever\n   you label"):
-        assert gone in v3 and gone not in text, gone
+                 "a `summary` needs none", "Leave out the `kicker` group", "## preview (when", "## kicker (when"):
+        assert gone not in text, gone
     assert "## preview (always)" in text and "## kicker (always)" in text
     assert "always return a generated preview\nand kicker" in text
     shape = _section(text, "Result shape")
     assert "Every talk returns the `kicker` group" in shape and "Include `topics`\nand `title` only when `generate` lists them" in shape
-    # restored from v2 (v3 dropped it; 119's topic case fixes in v3 run 2)
     assert "Most names are lowercase ('faith', 'repentance',\n  'death'); only proper names are capitalized." in _section(text, "topics")
-    # the v3 content rules stay
     assert "**A sustaining or a prayer has no kicker:** skip it as in rule 4." in _section(text, "kicker")
-    assert _section(text, "kicker").split("\nChecks:")[0].split("Real Church kickers")[1] == \
-        _section(v3, "kicker").split("\nChecks:")[0].split("Real Church kickers")[1]
-    assert _section(text, "preview").split("Real official previews in this form:")[1] == \
-        _section(v3, "preview").split("Real official previews in this form:")[1]
-    for head in ("likely_questions", "stories", "search_terms", "title", "content_type"):
-        assert _section(text, head) == _section(v3, head), head
-    # Not decided (5628): no plea or invitation line.
     assert "plea" not in text.lower()
 
 
@@ -910,7 +889,7 @@ def _section(text, head):
     return text.split(f"\n## {head}", 1)[1].split("\n## ", 1)[0]
 
 
-def test_prompt_v3_kicker_rules():
+def test_prompt_kicker_rules():
     kicker = _section(tm.PROMPT_SRC.read_text(), "kicker")
     # the v2 ban list is replaced by the positive source test (William, 2026-12-01)
     assert "Never use as a source" not in kicker
@@ -922,7 +901,7 @@ def test_prompt_v3_kicker_rules():
 
 # The prompt's kicker examples: real 2023+ Church kickers (measurements/kicker_sources_2023plus.json),
 # none from the pilot 50. talk id -> (kicker_source as the prompt shows it, kicker or "the same").
-V3_KICKER_EXAMPLES = {
+KICKER_EXAMPLES = {
     8639: "True joy rests on our willingness to come closer to Christ and witness for\n  ourselves",
     8881: "I testify that the law of tithing is a law of faith. As we obey it, we\n  demonstrate our trust in the Lord",
     8744: "As we reach out to Him in faith, He will always be there",
@@ -932,14 +911,14 @@ V3_KICKER_EXAMPLES = {
 }
 
 
-def test_prompt_v3_kicker_examples_are_real_church_kickers_outside_the_pilot():
+def test_prompt_kicker_examples_are_real_church_kickers_outside_the_pilot():
     kicker = _section(tm.PROMPT_SRC.read_text(), "kicker")
     examples = kicker.split("as `kicker_source` → `kicker`:", 1)[1].split("\nChecks:", 1)[0]
     items = [" ".join(x.split()) for x in re.split(r"\n- ", "\n" + examples.strip()) if x.strip()]
-    assert len(items) == len(V3_KICKER_EXAMPLES)
+    assert len(items) == len(KICKER_EXAMPLES)
     church = {int(k["talk_id"]): k for k in json.loads(
         (ROOT / "docs" / "talk-metadata" / "measurements" / "kicker_sources_2023plus.json").read_text())}
-    for item, (tid, src) in zip(items, V3_KICKER_EXAMPLES.items()):
+    for item, (tid, src) in zip(items, KICKER_EXAMPLES.items()):
         src = " ".join(src.split())
         assert item.startswith(src + " → "), (tid, item)
         k = church[tid]
@@ -954,73 +933,7 @@ def test_prompt_v3_kicker_examples_are_real_church_kickers_outside_the_pilot():
         assert tm.norm(k["source_span"]) in tm.norm(src), tid
     pilot = Path("/srv/projects/talk-metadata-measured/sample/pilot50.json")
     if pilot.exists():
-        assert not set(V3_KICKER_EXAMPLES) & set(json.loads(pilot.read_text())["ids"])
-
-
-def _run2_reset_block():
-    spec = (ROOT / "docs" / "talk-metadata" / "GENERATION_SPEC.md").read_text()
-    blocks = re.findall(r"```bash\n(.*?)```", spec, re.S)
-    [block] = [b for b in blocks if b.startswith("# run-2 reset")]
-    return block
-
-
-def _run_reset(w, hist, ids):
-    import subprocess
-    env = dict(os.environ, W=str(w.root), H=str(hist), IDS=" ".join(map(str, ids)))
-    return subprocess.run(["bash", "-c", _run2_reset_block()], env=env, capture_output=True, text=True)
-
-
-def test_run2_reset_in_the_spec_makes_run1s_talks_pending_again(work, tmp_path):
-    """§6 "Gates under prompt_version 3": after run 1, the reset block moves what marks a talk done
-    (or counts against it) to the history folder, so `next` lists every talk again with attempt 1."""
-    w = work
-    good = good_raw()
-    ids = [1, 2, 3, 4]
-    for tid in ids + [5]:
-        tm.write_atomic(w.input(tid), tm.dump(make_input(talk_id=tid)))
-
-    def answer(tid, raw, attempt):
-        tm.write_atomic(w.raw(tid), tm.dump(dict(raw, talk_id=tid)))
-        tm.write_atomic(w.raw_meta(tid), tm.dump({"attempt": attempt, "thread_id": f"t-{tid}-{attempt}"}))
-        tm.cmd_validate(w, [tid])
-
-    hist = tmp_path / "history" / "pv3-run1"
-    (w.root / "runs").mkdir(parents=True)
-    tm.write_atomic(w.root / "runs" / "older.json", tm.dump({"talks": []}))
-    hist.mkdir(parents=True)
-    (hist / "runs-before.txt").write_text("older.json\n")  # `ls runs` before run 1
-    # run 1: 1 final, 2 failed once, 3 exhausted, 4 parked, 5 (not in the list) final
-    answer(1, good, 1)
-    answer(2, make_result(search_terms=["faith"]), 1)
-    answer(3, make_result(search_terms=["faith"]), 1)
-    answer(3, make_result(search_terms=["faith"]), 2)
-    tm.cmd_release(w, "r-1", [], count_failure=[4, 4], reason="timeout")
-    answer(5, good, 1)
-    tm.write_atomic(w.root / "runs" / "run1-child.json", tm.dump({"talks": []}))
-    assert [w.status(t) for t in ids] == ["final", "failed", "exhausted", "parked"]
-    assert tm.cmd_next(w, ids) == [2]  # without the reset run 2 would only retry talk 2
-
-    # a raw answer waiting: the block stops and moves nothing
-    tm.write_atomic(w.raw(2), tm.dump(good))
-    res = _run_reset(w, hist, ids)
-    assert res.returncode != 0 and "in flight" in res.stderr
-    assert w.final(1).exists() and not (hist / "final").exists()
-    w.raw(2).unlink()
-
-    res = _run_reset(w, hist, ids)
-    assert res.returncode == 0, res.stderr
-    assert tm.cmd_next(w, ids) == ids
-    assert tm.cmd_report(w, ids)["counts"]["pending"] == 4
-    assert all(j["attempt"] == 1 and "previous" not in j for j in tm.cmd_claim(w, "run-2", ids)["jobs"])
-    # moved, not deleted; talk 5 and the older run log stay
-    assert sorted(p.name for p in (hist / "final").iterdir()) == ["1.json"]
-    assert sorted(p.name for p in (hist / "failed").iterdir()) == ["2.json", "3.json"]
-    assert sorted(p.name for p in (hist / "agent_failures").iterdir()) == ["4.json"]
-    assert sorted(p.name for p in (hist / "runs").iterdir()) == ["run1-child.json"]
-    assert w.status(5) == "final" and (w.root / "runs" / "older.json").exists()
-    # a second reset into the same history folder refuses instead of mixing runs
-    res = _run_reset(w, hist, ids)
-    assert res.returncode != 0 and "exists already" in res.stderr
+        assert not set(KICKER_EXAMPLES) & set(json.loads(pilot.read_text())["ids"])
 
 
 # ---------------------------------------------------------------------------
@@ -1376,26 +1289,22 @@ def test_an_empty_question_fails_and_a_damaged_meta_doesnt_crash_validate(work):
 
 
 # ---------------------------------------------------------------------------
-# prompt_version 5 (William, 2026-12-02): the stories line, the rolling pool (workflow v8), the 200-talk pilot
+# The stories line, the rolling pool
 # ---------------------------------------------------------------------------
 
-V5_STORIES_LINE = """- One story is one event told as a whole. When the speaker walks through
+STORIES_LINE = """- One story is one event told as a whole. When the speaker walks through
   several moments of one account (a life, a journey, a sequence of events),
   return it once, labelled for the whole. A passing mention of an event in a
   clause isn't a story.
 """
 
 
-def test_prompt_v5_is_v4_plus_the_stories_line_and_nothing_else():
-    d = ROOT / "docs" / "talk-metadata"
-    v4, v5 = (d / "prompt_v4.md").read_text(), (d / "prompt_v5.md").read_text()
-    assert v5.count(V5_STORIES_LINE) == 1
-    assert v5.replace(V5_STORIES_LINE, "", 1) == v4.replace("(prompt_version 4)", "(prompt_version 5)", 1)
-    # It goes in the stories section, right after "Include every story…"; the plea and 8752 lines are not added.
-    stories = _section(v5, "stories")
+def test_prompt_stories_line():
+    text = tm.PROMPT_SRC.read_text()
+    assert text.count(STORIES_LINE) == 1
+    # In the stories section, right after "Include every story…".
+    stories = _section(text, "stories")
     assert stories.index("Include every story") < stories.index("One story is one event") < stories.index("For each story:")
-    assert "plea" not in v5.lower()
-    assert _section(v5, "kicker") == _section(v4, "kicker")
 
 
 def test_hash_without_outputs_ignores_only_the_folders_the_workflow_writes(work):
@@ -1519,8 +1428,6 @@ def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
 
 def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
-    assert 'workflow("talk-batch", { version: 9,' in ts and 'workflow("talk-batch-test", { version: 9,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 9,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 9,', ts)
     assert "const POOL = 10;" in ts and "GROUP" not in ts
     # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
     for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",
@@ -1532,7 +1439,7 @@ def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
 
 
 # ---------------------------------------------------------------------------
-# v9 hardening before the full run (GENERATION_SPEC §8 step 11)
+# v9 hardening
 # ---------------------------------------------------------------------------
 
 WORKFLOW_TS = ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts"
