@@ -63,6 +63,10 @@ work folder: the agents run in the work folder with full access.
                                 provider logs shows at or over its limit
   revalidate <ids>              validate a failed/ record's stored answer again
                                 under today's checks (keeps its provenance)
+  restore-earlier <ids>         put back a final's earlier answer that failed only
+                                the speaker check and passes today, when it differs
+                                from the final only in search_terms (keeps the
+                                replaced final under provenance `superseded`)
   cf-scan [--ids ...]           count invisible format characters (Unicode Cf)
                                 in the inputs; the checks drop them
 
@@ -978,10 +982,14 @@ def lowercase_use(word: str, text: str) -> bool:
 def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
     """§4.7 "leave out speaker names". A term holding the surname with one of the
     speaker's given names or a title names the speaker. The bare surname does
-    too, except (PILOT_V5, 325/1386/8006):
-    (a) after another given name that the talk itself puts before that surname:
-        "john tanner" in N. Eldon Tanner's talk about his great-great-grandfather,
-        "heinrich eyring" in Henry B. Eyring's;
+    too, except (PILOT_V5, 325/1386/8006; full run 2120/2196):
+    (a) "<word> <surname>" is another person when the talk itself writes that
+        pair and it isn't the speaker's own short name (the last given name
+        that isn't an initial, or an initial after it): "john tanner" in N. Eldon
+        Tanner's talk about his great-great-grandfather, "heinrich eyring" in
+        Henry B. Eyring's, "joseph smith" (the Prophet) in Joseph Fielding
+        Smith's. Such pairs are taken out of the term before the checks below,
+        so "joseph smith and fielding smith" still names him;
     (b) when the surname is also an ordinary lowercase word, in this talk or in
         at least ORDINARY_WORD_MIN_TALKS GC talks (surname_words): "temptation for
         young people" (Elder Young), Elder Child, Elder Strong."""
@@ -990,14 +998,26 @@ def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
     sur = norm(inp.get("speaker_surname") or "")
     if not sur or f" {sur} " not in t:
         return False
-    given = set(norm(inp.get("speaker_name") or "").split()) - set(sur.split())
+    given_list = [w for w in norm(inp.get("speaker_name") or "").split() if w not in sur.split()]
+    given = set(given_list)
+    # The speaker's own short name: the last given name that isn't an initial, and any initials after it
+    # ("stephen l richards", "henry b eyring"; norm turns "María" into "mar a").
+    own_at = max((i for i, w in enumerate(given_list) if len(w) > 1), default=len(given_list))
+    own = set(given_list[own_at:])
     titles = {x.lower() for x in TITLES} | ({inp["speaker_title"].lower()} if inp.get("speaker_title") else set())
+
+    def namesake(m: "re.Match[str]") -> str:
+        w = m[1]
+        if len(w) > 1 and w not in own and w not in titles and re.search(
+                rf"(?<![A-Za-z]){re.escape(w)}\s+{re.escape(inp['speaker_surname'])}(?![A-Za-z])", talk_text, re.I):
+            return " "
+        return m[0]
+
+    t = re.sub(rf" (\S+) {re.escape(sur)}(?= )", namesake, t)
+    if f" {sur} " not in t:
+        return False
     if any(f" {w} " in t for w in given | titles if len(w) > 1):
         return True
-    before = re.search(rf" (\S+) {re.escape(sur)} ", t)
-    if (before and before[1] not in given and before[1] not in titles and re.search(
-            rf"(?<![A-Za-z]){re.escape(before[1])}\s+{re.escape(inp['speaker_surname'])}(?![A-Za-z])", talk_text, re.I)):
-        return False
     key = surname_key(inp.get("speaker_surname") or "")
     return not (lowercase_use(key, talk_text) or surname_words().get(key, 0) >= ORDINARY_WORD_MIN_TALKS)
 
@@ -1010,7 +1030,8 @@ def _remove(path: Path) -> None:
 
 
 def validate_one(work: Work, tid: int, manifest: Dict[str, Any],
-                 revalidated_from: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                 revalidated_from: Optional[Dict[str, Any]] = None,
+                 superseded: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     inp_path = work.input(tid)
     if not inp_path.exists():
         return {"talk_id": tid, "status": "error", "errors": [f"no input {inp_path}"]}
@@ -1076,6 +1097,9 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any],
         for k in ("earlier_attempts", "model", "effort", "prompt_sha256"):
             if k in (revalidated_from.get("provenance") or {}):
                 prov[k] = revalidated_from["provenance"][k]
+    if superseded is not None:
+        # `restore-earlier`: the final this answer replaces, kept whole (its answer and provenance).
+        prov["superseded"] = superseded
     if not errors:
         record = dict(ev["result"])  # the answer as validate fixed it; `fixes` says what changed
         if ev["advisories"]:
@@ -1150,6 +1174,81 @@ def cmd_revalidate(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
         write_atomic(work.raw(tid), raw.encode("utf-8") if isinstance(raw, str) else dump(raw))
         res = validate_one(work, tid, manifest, revalidated_from=rec)
         out.append(dict(res, revalidated=True, earlier_reasons=rec.get("reasons")))
+    return out
+
+
+RESTORABLE_REASON = "search term names the speaker: "
+
+
+def cmd_restore_earlier(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
+    """Put back a final's earlier answer that failed only the speaker check, now
+    that the check is fixed (full run: 325 and 8006 failed the v8 check v9 fixed,
+    2120 and 2196 the v9 check that took "joseph smith" in Joseph Fielding Smith's
+    talk for him). The retry was told to drop a correct term, so the first answer
+    is the better one.
+
+    Taken only when: the talk is final (no raw/ or claim waiting); its last earlier
+    attempt failed with speaker-check reasons only; that answer passes every check
+    today; and, as validate fixes it, it differs from the final only in
+    search_terms. Then it goes through `validate_one` as `revalidate` does, with
+    that attempt's run, thread, model and times read back from runs/; provenance
+    `revalidated` keeps the old reasons and `superseded` keeps the replaced final
+    whole. Anything else is left alone, with the reason why."""
+    out = []
+    manifest = read_json(work.manifest) if work.manifest.exists() else {}
+    surname_words()  # loud before anything moves
+    runs = [read_json(f) for f in sorted((work.root / "runs").glob("*.json"))]
+    skip = {"provenance", "advisories", "fixes", "discarded"}
+    for tid in ids:
+        def leave(why: str) -> None:
+            out.append({"talk_id": tid, "restored": False, "why": why})
+        if not work.input(tid).exists() or work.status(tid) != "final":
+            leave("only a current final/ record is restored"); continue
+        if work.raw(tid).exists() or work.claim(tid).exists():
+            leave("raw/ or a claim is waiting: a run may be working on this talk"); continue
+        final = read_json(work.final(tid))
+        fprov = final.get("provenance") or {}
+        earlier = fprov.get("earlier_attempts") or []
+        if not earlier:
+            leave("no earlier attempt"); continue
+        e = earlier[-1]
+        if not e.get("reasons") or not all(str(r).startswith(RESTORABLE_REASON) for r in e["reasons"]):
+            leave(f"the earlier attempt failed more than the speaker check: {e.get('reasons')}"); continue
+        if not isinstance(e.get("raw"), dict):
+            leave("the earlier answer is not JSON"); continue
+        ev = evaluate(e["raw"], read_json(work.input(tid)))
+        if ev["errors"]:
+            leave(f"the earlier answer still fails: {ev['errors']}"); continue
+        answer = {k: v for k, v in final.items() if k not in skip}
+        other = sorted(k for k in set(ev["result"]) | set(answer) if k != "search_terms"
+                       and ev["result"].get(k) != answer.get(k))
+        if other:
+            leave(f"the earlier answer differs from the final in more than search_terms: {other}"); continue
+        entry = next((t for r in runs for t in r.get("talks") or []
+                      if t.get("id") == tid and t.get("attempt") == e.get("attempt")
+                      and t.get("thread") == e.get("thread_id")), None)
+        if entry is None:
+            leave("the earlier attempt's run entry is not in runs/"); continue
+        run_id = next(r["run_id"] for r in runs if entry in (r.get("talks") or []))
+        rec = {"talk_id": tid, "reasons": e["reasons"], "attempt": e.get("attempt", 1), "raw": e["raw"],
+               "provenance": {"validated_at": None, "earlier_attempts": earlier[:-1],
+                              **{k: fprov[k] for k in ("model", "effort", "prompt_sha256") if k in fprov}}}
+        meta = {"attempt": rec["attempt"], "thread_id": e.get("thread_id"), "run_id": run_id,
+                "started_at": entry.get("started_at"), "ended_at": entry.get("ended_at"),
+                "model_actual": entry.get("model_actual")}
+        if not rec["provenance"]["earlier_attempts"]:
+            del rec["provenance"]["earlier_attempts"]
+        write_atomic(work.raw_meta(tid), dump(meta))
+        write_atomic(work.raw(tid), dump(e["raw"]))
+        _remove(work.final(tid))  # validate_one takes a final talk as done; `superseded` keeps it
+        res = validate_one(work, tid, manifest, revalidated_from=rec, superseded=final)
+        if res["status"] != "final":  # can't happen (checked above); never lose the final
+            write_atomic(work.final(tid), dump(final))
+            _remove(work.failed(tid))
+            leave(f"validate did not pass it: {res['errors']}"); continue
+        old_t, new_t = final["search_terms"], ev["result"]["search_terms"]
+        out.append({"talk_id": tid, "restored": True, "attempt": rec["attempt"], "earlier_reasons": e["reasons"],
+                    "removed": [x for x in old_t if x not in new_t], "added": [x for x in new_t if x not in old_t]})
     return out
 
 
@@ -2462,6 +2561,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--provider-logs", type=Path)
     p = sub.add_parser("revalidate")
     p.add_argument("ids", type=int, nargs="+")
+    p = sub.add_parser("restore-earlier")
+    p.add_argument("ids", type=int, nargs="+")
     p = sub.add_parser("cf-scan")
     p.add_argument("--ids", type=int, nargs="*")
     a = ap.parse_args(argv)
@@ -2498,6 +2599,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_usage_reset(a.provider_logs)
     elif a.cmd == "revalidate":
         out = cmd_revalidate(work, a.ids)
+    elif a.cmd == "restore-earlier":
+        out = cmd_restore_earlier(work, a.ids)
     elif a.cmd == "cf-scan":
         out = cmd_cf_scan(work, a.ids)
     else:

@@ -577,6 +577,36 @@ def test_a_namesake_named_in_the_talk_is_not_the_speaker():
     assert tm.names_speaker("william tanner", inp, text)
 
 
+def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
+    # Full run 2120 / 2196: Joseph Fielding Smith's talk names the Prophet Joseph Smith.
+    text = ("the Father and the Son appeared to the Prophet Joseph Smith. "
+            "I know that Joseph Smith was and is a prophet. Hyrum Smith, the Patriarch.")
+    inp = make_input(speaker_name="Joseph Fielding Smith", speaker_surname="Smith", speaker_title="President",
+                     paragraphs=[{"p": 1, "text": text}])
+    assert not tm.names_speaker("joseph smith prophet", inp, text)
+    assert not tm.names_speaker("prophet joseph smith", inp, text)
+    assert not tm.names_speaker("hyrum smith patriarch", inp, text)
+    # The speaker's own names still count, also beside the namesake.
+    assert tm.names_speaker("joseph fielding smith", inp, text)
+    assert tm.names_speaker("fielding smith", inp, text)
+    assert tm.names_speaker("president smith", inp, text)
+    assert tm.names_speaker("joseph smith and fielding smith", inp, text)
+    assert tm.names_speaker("joseph smith and president smith", inp, text)
+    # A pair the talk never writes is no namesake.
+    assert tm.names_speaker("samuel smith", inp, text)
+    # The speaker's own short name (initials skipped) is never a namesake, even when the talk writes it.
+    text2 = "my grandfather Henry Eyring, and Heinrich Eyring before him"
+    inp2 = make_input(speaker_name="Henry B. Eyring", speaker_surname="Eyring", speaker_title="President",
+                      paragraphs=[{"p": 1, "text": text2}])
+    assert tm.names_speaker("henry eyring", inp2, text2)
+    assert not tm.names_speaker("heinrich eyring", inp2, text2)
+    # 158: the talk signs with the speaker's own name, initial without a dot; it is no namesake.
+    text3 = "Fraternally yours, Stephen L Richards"
+    inp3 = make_input(speaker_name="Stephen L Richards", speaker_surname="Richards", paragraphs=[{"p": 1, "text": text3}])
+    assert tm.names_speaker("stephen l richards testimony", inp3, text3)
+    assert tm.names_speaker("stephen richards", inp3, text3)
+
+
 def test_a_surname_used_as_an_ordinary_word_in_other_talks_needs_a_name_or_title():
     # PILOT_V5 325: Elder Young's talk never writes "young" in lowercase, but 3,469 GC talks do.
     text = "Brother Young, I find it much harder here to withstand temptation."
@@ -1709,6 +1739,71 @@ def test_revalidate_a_fixed_answer_moves_it_to_final(work, monkeypatch):
     prov = json.loads(work.final(1234).read_text())["provenance"]
     assert prov["attempt"] == 1 and prov["thread_id"] == "t-1" and prov["generated_at"] == "e"
     assert any("generic stop list" in r for r in prov["revalidated"]["earlier_reasons"])
+
+
+
+def _first_failed_on_speaker_then_retried(work, monkeypatch, second):
+    """Attempt 1 fails yesterday's speaker check on 'mission language'; attempt 2 (`second`) passes."""
+    monkeypatch.setattr(tm, "names_speaker", lambda t, inp, text: t == "mission language")
+    put_raw(work, good_raw())
+    tm.cmd_validate(work, [1234])
+    put_raw(work, second, attempt=2)
+    tm.write_atomic(work.raw_meta(1234), tm.dump({"attempt": 2, "thread_id": "t-2", "run_id": "r-1",
+                                                  "started_at": "s2", "ended_at": "e2"}))
+    tm.cmd_validate(work, [1234])
+    monkeypatch.undo()
+    assert work.status(1234) == "final"
+    tm.write_atomic(work.root / "runs" / "r-1.json", tm.dump({"run_id": "r-1", "talks": [
+        {"id": 1234, "attempt": 1, "thread": "t-1", "model_actual": "claude-haiku-5-5",
+         "started_at": "S1", "ended_at": "E1", "status": "failed"},
+        {"id": 1234, "attempt": 2, "thread": "t-2", "model_actual": "claude-haiku-5-5",
+         "started_at": "S2", "ended_at": "E2", "status": "final"}]}))
+    return json.loads(work.final(1234).read_text())
+
+
+def test_restore_earlier_puts_back_a_first_answer_the_speaker_check_wrongly_failed(work, monkeypatch):
+    # Full run 2120 / 2196: the retry dropped "joseph smith prophet" that a wrong check refused.
+    second = dict(good_raw(), search_terms=["answered prayer", "waiting on the lord", "language study",
+                                            "peace", "sincere prayer"])
+    replaced = _first_failed_on_speaker_then_retried(work, monkeypatch, second)
+    [out] = tm.cmd_restore_earlier(work, [1234])
+    assert out["restored"] and out["removed"] == ["language study"] and out["added"] == ["mission language"]
+    final = json.loads(work.final(1234).read_text())
+    assert final["search_terms"] == good_raw()["search_terms"]
+    prov = final["provenance"]
+    assert (prov["attempt"], prov["thread_id"], prov["run_id"]) == (1, "t-1", "r-1")
+    assert (prov["started_at"], prov["generated_at"], prov["model_actual"]) == ("S1", "E1", "claude-haiku-5-5")
+    assert prov["revalidated"]["earlier_reasons"] == ["search term names the speaker: 'mission language'"]
+    assert prov["superseded"] == replaced and "earlier_attempts" not in prov
+    assert prov["prompt_sha256"] == replaced["provenance"]["prompt_sha256"]
+    assert work.status(1234) == "final" and not work.failed(1234).exists() and not work.raw(1234).exists()
+    # Again: nothing left to restore.
+    assert tm.cmd_restore_earlier(work, [1234]) == [{"talk_id": 1234, "restored": False, "why": "no earlier attempt"}]
+    assert tm.main(["--work", str(work.root), "restore-earlier", "1234"]) == 0
+
+
+def test_restore_earlier_leaves_a_retry_that_changed_more_than_search_terms(work, monkeypatch):
+    second = dict(good_raw(), search_terms=["answered prayer", "waiting on the lord", "language study",
+                                            "peace", "sincere prayer"], stories=[])
+    second["skipped"] = dict(second.get("skipped") or {}, stories="no story")
+    before = _first_failed_on_speaker_then_retried(work, monkeypatch, second)
+    [out] = tm.cmd_restore_earlier(work, [1234])
+    assert not out["restored"] and "more than search_terms" in out["why"]
+    assert json.loads(work.final(1234).read_text()) == before
+    # Nor a pending talk.
+    tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
+    assert tm.cmd_restore_earlier(work, [5678])[0]["why"] == "only a current final/ record is restored"
+
+
+def test_restore_earlier_leaves_an_answer_that_failed_another_check(work):
+    put_raw(work, make_result(search_terms=["faith", "a", "b", "c", "d"]))
+    tm.cmd_validate(work, [1234])
+    put_raw(work, good_raw(), attempt=2)
+    tm.cmd_validate(work, [1234])
+    before = json.loads(work.final(1234).read_text())
+    [out] = tm.cmd_restore_earlier(work, [1234])
+    assert not out["restored"] and "more than the speaker check" in out["why"]
+    assert json.loads(work.final(1234).read_text()) == before
 
 
 # The real 8452 P2 (v9 review S3): "Sacred Grove" then two U+FEFF before the em dash.
