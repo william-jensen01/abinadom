@@ -876,6 +876,14 @@ this run.
     word in this talk or in ≥3 GC talks
     (`docs/talk-metadata/measurements/surname_words.json`, built by
     `surname-words`; "young" 3,469 talks). The file is required.
+  - Full-run fix (2120, 2196): a namesake pair the talk writes is taken out
+    of the term before the given-name and title checks, even when its first
+    word is one of the speaker's given names, unless it is the speaker's own
+    short name (the given name right before the surname, initials skipped).
+    "joseph smith" (the Prophet) in Joseph Fielding Smith's talk passes;
+    "fielding smith", "president smith" and "henry eyring" in Henry B.
+    Eyring's still fail. The first answers of 325, 2120, 2196 and 8006 (325
+    and 8006 failed the v8 check) were put back with `restore-earlier`.
   - Added after the smoke test: talk 1158 returned "henry d. moyle" and
     "semi-annual conference 1961", which the first check list let through
     ([SMOKE_TEST.md](SMOKE_TEST.md)).
