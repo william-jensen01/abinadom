@@ -26,8 +26,8 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 count outright agent failures (parked at 2)
   validate <ids>                move raw/<id>.json to final/ (with provenance)
                                 or failed/ (with the reasons); prints a JSON list.
-                                v4: a group the labels or `generate` don't call
-                                for is discarded (final/ `discarded`), not failed
+                                a group the labels or `generate` don't call for
+                                is discarded (final/ `discarded`), not failed
   report [--ids ...]            progress counts, failures by reason, agent
                                 failures (runs/*.json), time, agents in flight,
                                 usage and each session's tools (T3's provider
@@ -96,12 +96,9 @@ from typing import Any, Dict, Iterable, List, Optional
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
 
-PROMPT_VERSION = 5  # 5: the stories line: one story is one event told as a whole (William, 2026-12-02)
-# 4: every talk returns the preview and kicker groups; validate keeps or discards them (§5)
-# 3: positive kicker-source test with real Church examples; no lyric or sustaining/prayer kickers
-# 2: kicker source rules from 2023+ Church evidence, no dated-fact questions, rules renumbered
-SCHEMA_VERSION = 3  # 3: preview and kicker groups always returned; final/ records what validate discarded
-# 2: content_type `prayer`, the generated `title`
+# Production v1. Any change to what Haiku is told is a new prompt version (the skip rule compares it).
+PROMPT_VERSION = 1
+SCHEMA_VERSION = 1
 PROMPT_SRC = REPO / "docs" / "talk-metadata" / f"prompt_v{PROMPT_VERSION}.md"
 PROMPT_NAME = f"prompt_v{PROMPT_VERSION}.md"
 MODEL = "claude-haiku-5-5"
@@ -120,11 +117,11 @@ OFFICIAL = ["preview", "kicker", "topics"]
 
 PREVIEW_KINDS = ["summary", "pull_quote", "opening_lines", "editorial_note", "missing"]
 KICKER_KINDS = ["quote", "editorial_note", "missing"]
-# The official kinds whose generated value is kept (§5, prompt_version 4: every talk returns both groups,
+# The official kinds whose generated value is kept (§5: every talk returns both groups,
 # and validate keeps or discards them by these labels; a discarded value is stored under `discarded`).
 PREVIEW_GENERATED_FOR = {"missing", "editorial_note", "opening_lines", "pull_quote"}
 KICKER_GENERATED_FOR = {"missing", "editorial_note"}
-# §4.2 (v3, William 2026-12-01; enforced in code from v4): a sustaining or a prayer has no kicker.
+# §4.2: a sustaining or a prayer has no kicker.
 NO_KICKER_TYPES = {"sustaining", "prayer"}
 CONTENT_TYPES = ["sermon", "sustaining", "report", "read_for_speaker", "brief_remarks", "prayer", "other"]
 TEXT_PROBLEMS = ["garbled", "truncated", "multiple_speakers", "mostly_quotation"]
@@ -607,7 +604,7 @@ def check_shape(r: Any) -> List[str]:
     return errs
 
 
-# §4 ranges (prompt_version 1, William 2026-12-01). Each is (asked, hard limit): a value
+# §4 ranges. Each is (asked, hard limit): a value
 # inside `asked` passes quietly, one between the two passes with an advisory recorded in
 # final/, and one outside the hard limit fails the talk. A count of 0 is a separate rule:
 # fine whenever `skipped` gives a reason.
@@ -634,7 +631,7 @@ def _in_range(name: str, n: int, what: str, errs: List[str], notes: List[str]) -
 
 
 def normalize(r: Dict[str, Any], inp: Dict[str, Any]) -> tuple:
-    """What validate fixes itself instead of failing the talk (§4, prompt_version 1).
+    """What validate fixes itself instead of failing the talk (§4).
     Takes a result that passed check_shape; returns (a fixed copy, what was fixed)."""
     r = copy.deepcopy(r)
     fixes: List[str] = []
@@ -699,7 +696,7 @@ GROUPS = {"preview": PREVIEW_GROUP, "kicker": KICKER_GROUP, "topics": ["topics"]
 
 
 def kept_fields(r: Dict[str, Any], inp: Dict[str, Any]) -> Dict[str, bool]:
-    """§5 (prompt_version 4): which field groups validate keeps. The preview and
+    """§5: which field groups validate keeps. The preview and
     kicker by the agent's own label of the official one, topics and title by
     `generate`. A group returned where this is False is discarded, not kept."""
     generate = set(inp["generate"])
@@ -726,7 +723,7 @@ def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
     normalize() fixes it. {result: the kept answer (or raw when its shape is
     wrong), errors: [] = pass, advisories, fixes, discarded}.
 
-    prompt_version 4 (§5): every talk returns the preview and kicker groups, and
+    §5: every talk returns the preview and kicker groups, and
     code decides what to keep. A group the labels or `generate` don't call for
     is discarded (taken out of the result, stored under `discarded` with the
     reason, and listed in `fixes`), never failed and never content-checked; so
@@ -770,14 +767,14 @@ def evaluate(raw: Any, inp: Dict[str, Any]) -> Dict[str, Any]:
             errs.append(f"official {field} is present, so official_{field}_kind can't be 'missing'")
 
     # §5: a group that is kept must be returned. Null with a reason counts as returned. (One that isn't kept
-    # was discarded above; v1–v3 failed it as "must be absent".)
+    # was discarded above.)
     for field, keys in GROUPS.items():
         present = [k for k in keys if k in r]
         if need[field] and len(present) != len(keys):
             errs.append(f"{field} must be returned (fields {keys}; null with a reason in skipped counts); "
                         f"missing {sorted(set(keys) - set(present))}")
 
-    # §4.2 (v3, William 2026-12-01; enforced here from v4): a sustaining or a prayer has no kicker. A kicker it
+    # §4.2: a sustaining or a prayer has no kicker. A kicker it
     # returns is discarded, and the kept kicker is null with the reason in skipped.
     ct = r["content_type"]
     if need["kicker"] and ct in NO_KICKER_TYPES and all(k in r for k in KICKER_GROUP):
@@ -1107,7 +1104,7 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any],
         if ev["fixes"]:
             record["fixes"] = ev["fixes"]
         if ev.get("discarded"):
-            # Generated values validate didn't keep (§5, v4): stored, never loaded as anyone's data.
+            # Generated values validate didn't keep (§5): stored, never loaded as anyone's data.
             record["discarded"] = ev["discarded"]
         if work.failed(tid).exists() and revalidated_from is None:
             # Keep the answers that failed (§6 label check and pilot review read them); failed/ is for talks still failing.
@@ -1254,7 +1251,7 @@ def cmd_restore_earlier(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
 
 def cmd_cf_scan(work: Work, ids: Optional[List[int]] = None) -> Dict[str, Any]:
     """Unicode format characters (category Cf) in the inputs, by character and by
-    talk (v9 review S3: U+FEFF in 4 of the 203 pilot inputs). The checks drop
+    talk (e.g. U+FEFF). The checks drop
     them (drop_cf); run this after the full `prepare` to see what's there."""
     by_char: Dict[str, int] = {}
     talks: Dict[int, Dict[str, int]] = {}
@@ -1659,9 +1656,9 @@ def cmd_release(work: Work, run, ids: List[int], count_failure: Iterable[int] = 
 
     Talks in count_failure get one more outright agent failure recorded; at
     MAX_AGENT_FAILURES they're parked. A failure is recorded once per (run,
-    attempt): the engine runs an interrupted step again (PILOT_V5: 48 raw-,
-    8 save-, 1 claim- re-runs), and a re-run `release-` must not count the same
-    failure twice and park the talk on one real failure (v9 review S1).
+    attempt): the engine can run an interrupted step again, and a re-run
+    `release-` must not count the same failure twice and park the talk on one
+    real failure.
 
     with_raw: drop this run's claims even where raw/ is waiting. A child whose
     `save` failed does this, so the next attempt's claim validates those
@@ -1917,7 +1914,7 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
                 if tid not in e["talks"]:
                     e["talks"].append(tid)
     first_try = [a for atts in attempts_all.values() for a in atts if a["attempt"] == 1]
-    # §6 (v4): what validate discarded from the final answers, by field and reason, with the talks.
+    # What validate discarded from the final answers, by field and reason, with the talks.
     discards: Dict[str, Dict[str, Any]] = {}
     for tid in pool:
         if work.status(tid) != "final":
@@ -1929,9 +1926,8 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
             e["non_null"] += nonnull
             e["talks"].append(tid)
 
-    # Stories (§6, prompt_version 5): a story that shares its starting paragraph with an earlier story of the
-    # same answer counts once per extra story (119 in v4: 7 stories in 3 paragraphs = 4). v4 had 11 on the 50,
-    # v3 run 1 2, run 2 6, v2 6.
+    # Stories (§4.6): a story that shares its starting paragraph with an earlier story of the same answer
+    # counts once per extra story (7 stories in 3 paragraphs = 4).
     stories = {"total": 0, "talks": 0, "sharing_a_paragraph": 0, "by_talk": {}}
     for tid in pool:
         if work.status(tid) != "final":
@@ -2065,12 +2061,12 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 
 # Raised when the workflow needs a command or output this script didn't have
 # before; the workflow refuses to start against an older script.
-# 4: claim validates a waiting raw/ first and gives a retry its previous answer; prompt_version 1.
+# 4: claim validates a waiting raw/ first and gives a retry its previous answer.
 # 5: claim's jobs carry `generate` (the workflow builds each talk's `returns` schema from it).
 # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7).
-SCRIPT_API = 8  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9, PILOT_V5 1386)
+SCRIPT_API = 8  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9)
 # 8: `usage-reset`; release takes several --run and --attempt (a failure counted once per run and attempt);
-#    `version` reports surname_words (workflow v9, the v9 review)
+#    `version` reports surname_words (workflow v9)
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -2457,9 +2453,9 @@ def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = N
     recorded answer, which passes every check. No db, no agent.
 
     The fake answer has the shape the workflow's `returns` schema asks of a
-    real agent (§5, prompt_version 4): the discarded values put back, and a
-    preview or kicker group the record never had (an answer from before v4)
-    returned as null with a reason, which validate then discards."""
+    real agent (§5): the discarded values put back, and a preview or kicker
+    group the record never had returned as null with a reason, which validate
+    then discards."""
     made = []
     pool = src.input_ids() if ids is None else ids
     for tid in pool:

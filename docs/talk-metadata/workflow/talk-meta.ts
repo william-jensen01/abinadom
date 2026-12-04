@@ -3,22 +3,20 @@
 //   Each child runs one Haiku agent per talk in the work folder, POOL at a time as a rolling pool (a new talk
 //   starts as soon as any talk ends; v8), writes raw/<id>.json from the typed result, and runs
 //   `talk_metadata.py validate` on that talk. Files in the work folder are the truth.
-//   v9 (the full run's version; prompt_version stays 5): an interrupted save keeps its retry; usage waits sleep
-//   until the blocked window resets (`usage-reset`), probe with one talk, and stop only after 9 days blocked; only
-//   talk-specific agent failures count against a talk, once per run and attempt; a final pass runs whatever the
-//   batches left pending. A probe (one talk after a usage wait) is never counted against its talk, and only a probe
-//   that produced an answer lets the pool go; any outright failure is still blocked (v9 review fix 1).
-//   GENERATION_SPEC.md §7 and §8 step 11.
-//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv5
-//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key pilot-pv5-1
+//   An interrupted save keeps its retry; usage waits sleep until the blocked window resets (`usage-reset`), probe
+//   with one talk, and stop only after 9 days blocked; only talk-specific agent failures count against a talk, once
+//   per run and attempt; a final pass runs whatever the batches left pending. A probe (one talk after a usage wait)
+//   is never counted against its talk, and only a probe that produced an answer lets the pool go.
+//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv1
+//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key <fresh>
 //   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
 //     (§6: its own work folder, so its answers never reach the real final/ the loader copies; only the two
 //     folders in WORKS are accepted)
 //   Progress: talk_metadata.py report (not `t3 workflow show --json` in a loop).
 //   Plumbing tests, no agents and no usage: `talk-meta-test` / `talk-batch-test` below run the same bodies
-//   with a fake agent in a throwaway work folder made by `talk_metadata.py testwork` (SMOKE_TEST.md).
+//   with a fake agent in a throwaway work folder made by `talk_metadata.py testwork`.
 // PYTHON and SCRIPT point at the stable worktree /srv/projects/lds-sci-mcp-talk-metadata (branch
-// talk-metadata/build) and the main checkout's venv. They stay there for the pilot and the full run;
+// talk-metadata/build) and the main checkout's venv;
 // pull that worktree to update the script. The script must report api >= SCRIPT_API (`version`).
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -37,10 +35,10 @@ const SCRIPT_API = 8; // talk_metadata.py `version` api: claim's jobs carry `gen
 // validate's `already` verdicts carry the stored record's `run_id`, `attempt` and `thread_id` (7); `usage-reset`,
 // release with several --run and with --attempt, `version` reporting surname_words (8)
 const T3_BIN = "/home/wbjen/.local/bin/t3";
-const PV = 5; // prompt_version, matches talk_metadata.py
+const PV = 1; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
 // Agents at once, as a rolling pool (v8; v7 ran fixed groups of 5, each waiting for its slowest agent). Every
-// agent that ends wakes the child, and a wake costs ~3–3.6 s (pv4 pilot); with ~57 s agents a pool of 10 wakes
+// agent that ends wakes the child, and a wake costs ~3–3.6 s (measured); with ~57 s agents a pool of 10 wakes
 // about every 6 s, so the child is replaying roughly half the time. Much past 10 the wakes would queue. Total
 // usage per talk doesn't depend on it; at 10 a five-hour window fills in ~2–2.5 h, and the usage wait takes over.
 const POOL = 10;
@@ -83,12 +81,11 @@ const HAIKU = { instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [
 // §5 output schema (validate in talk_metadata.py checks the same shape plus every §4 check)
 // ---------------------------------------------------------------------------------------------------------
 
-// prompt_version 4 (William, 2026-12-02: one fixed shape, code decides what to keep). Every talk returns the
-// preview and kicker groups, so they're required here: T3's submit tool checks the result against this schema
-// as a closed JSON Schema (missing keys and keys not listed are both rejected) and has the agent fix it in the
-// same session. v1–v3 had them optional, and four v3 answers that dropped a label-driven preview got through
-// to fail validate. `title` and `topics` are listed only for the talks whose input `generate` asks for them,
-// so an unasked `"title": null` (3130 v3 run 1, 2009 v3 run 2) is bounced too. validate keeps or discards.
+// One fixed shape; code decides what to keep. Every talk returns the preview and kicker groups, so they're
+// required here: T3's submit tool checks the result against this schema as a closed JSON Schema (missing keys
+// and keys not listed are both rejected) and has the agent fix it in the same session. `title` and `topics` are
+// listed only for the talks whose input `generate` asks for them, so an unasked `"title": null` is bounced too.
+// validate keeps or discards.
 const STORY = Schema.Struct({
   label: Schema.String,
   kind: Schema.Literals(["personal", "family", "historical", "scriptural", "analogy", "other"]),
@@ -181,8 +178,8 @@ const threadModel = (threadId: string) =>
       ),
   );
 
-// A retry carries the previous answer and asks for only the named fixes: without it, 6160's retry dropped a
-// preview it had on try 1, and 525's retry broke a search term that had passed (pilot, prompt_version 0).
+// A retry carries the previous answer and asks for only the named fixes, so it doesn't redo (and break) the
+// fields that passed.
 const brief = (prompt: string, work: string, id: number, errors: readonly string[], previous?: unknown) =>
   [
     prompt.trimEnd(),
@@ -288,7 +285,7 @@ const Fake = Schema.Struct({
   answers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), // id -> this answer instead of fake/<id>.json
   delays: Schema.optional(Schema.Record(Schema.String, Schema.String)), // id -> a durable sleep ("20 seconds") before it answers (v8: overlapping agents)
   // v9: these talks' save steps run validate twice and keep the second result, as the engine does when it runs
-  // an interrupted step again after its command finished (PILOT_V5, 1386: the retry was lost).
+  // an interrupted step again after its command finished.
   save_twice_ids: Schema.optional(Schema.Array(Schema.Number)),
   // v9 review: these agents fail with an outage reason (API connection error), while batch attempt < N (default
   // always); never counted against the talk.
@@ -543,7 +540,7 @@ const batchBody = (test: boolean) =>
           );
           if (saved.outcome === "done") {
             verdict = saved.value.find((v) => v.talk_id === id) ?? null;
-            // v9 (PILOT_V5, 1386): the engine runs a step again when the run was interrupted after the step's
+            // v9: the engine runs a step again when the run was interrupted after the step's
             // command finished but before its result was journaled (pool fibers are cut off when the run suspends).
             // A second `validate` then finds raw/ gone and returns the stored record as `already`. When that record
             // was written by this run's own attempt (its provenance names this run and this attempt), it's this
@@ -682,8 +679,8 @@ const batchBody = (test: boolean) =>
     return { run_id: run.id, outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 9, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 9, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 11, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 11, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -916,7 +913,7 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 9, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
+  { version: 11, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
@@ -926,6 +923,6 @@ workflow(
 //   "provider_logs":"<dir>" points the usage wait's `usage-reset` at a folder holding a fake rate_limit_info.'
 workflow(
   "talk-meta-test",
-  { version: 9, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 11, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );

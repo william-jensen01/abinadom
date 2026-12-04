@@ -3,8 +3,7 @@
 Usage: pipenv run python docs/talk-metadata/measurements/kicker_test.py OUT.json [--since YYYY]
 
 Prints counts of exact / partial (>=50% of 6-word runs found) / none, by year,
-and writes the non-exact cases to OUT.json. Results from 2026-11-29 are in
-GENERATION_SPEC.md §2.
+and writes the non-exact cases to OUT.json.
 """
 import json
 import re
