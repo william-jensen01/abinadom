@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Talk metadata generation driver (docs/talk-metadata/GENERATION_SPEC.md §3–§5).
 
-Haiku agents, started by the T3 workflow `~/.t3/workflows/talk-meta.ts`, fill in
+Haiku agents, started by the T3 workflow `workflows/talk-meta.ts`
+(deployed to `~/.t3/workflows/`), fill in
 talk metadata that is missing. This script is the file side of that loop. It
 never writes a database and never talks to an agent.
 
@@ -77,7 +78,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
 
 # Production v1. Any change to what Haiku is told is a new prompt version (the skip rule compares it).
@@ -133,7 +134,7 @@ JUNK_PARAGRAPH = re.compile(r"^\s*end #(primary|secondary)\s*$", re.I)
 
 # ---------------------------------------------------------------------------
 # Kicker overlap (§4.2). Copied verbatim from
-# docs/talk-metadata/measurements/kicker_test.py (norm) and kicker_overlap.py
+# kicker_test.py (norm) and kicker_overlap.py beside this file
 # (STOPWORDS, content, named, score); tests/test_talk_metadata_gen.py fails if
 # the copies drift apart.
 # ---------------------------------------------------------------------------
@@ -1201,7 +1202,7 @@ def strip_citations(s: str) -> str:
 
 def sixgram_hit(text: str, body: str) -> float:
     """Share of the text's 6-word runs found in body, both normalized: the
-    kicker_test.py measure (docs/talk-metadata/measurements/kicker_test.py)."""
+    kicker_test.py measure (kicker_test.py beside this file)."""
     w = text.split()
     grams = [" ".join(w[i:i + 6]) for i in range(max(1, len(w) - 5))]
     return sum(g in body for g in grams) / len(grams) if grams else 0.0

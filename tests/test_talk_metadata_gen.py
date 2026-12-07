@@ -1,4 +1,4 @@
-"""scripts/talk_metadata.py: the file side of talk metadata generation
+"""scripts/talk_metadata/driver.py: the file side of talk metadata generation
 (docs/talk-metadata/GENERATION_SPEC.md §3–§5)."""
 
 import ast
@@ -16,10 +16,11 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import talk_metadata as tm  # noqa: E402
+from talk_metadata import driver as tm  # noqa: E402
 from tests.scripture_world import need_content_db, need_core_db  # noqa: E402
 
-MEASUREMENTS = ROOT / "docs" / "talk-metadata" / "measurements"
+PACKAGE = ROOT / "scripts" / "talk_metadata"
+WORKFLOW_TS = ROOT / "workflows" / "talk-meta.ts"
 
 
 # ---------------------------------------------------------------------------
@@ -39,9 +40,9 @@ def _defs(path: Path) -> dict:
 
 
 def test_overlap_copy_matches_measurement_scripts():
-    mine = _defs(ROOT / "scripts" / "talk_metadata.py")
-    overlap = _defs(MEASUREMENTS / "kicker_overlap.py")
-    measured = _defs(MEASUREMENTS / "kicker_test.py")
+    mine = _defs(PACKAGE / "driver.py")
+    overlap = _defs(PACKAGE / "kicker_overlap.py")
+    measured = _defs(PACKAGE / "kicker_test.py")
     for name in ("STOPWORDS", "content", "named", "score"):
         assert mine[name] == overlap[name], f"{name} differs from kicker_overlap.py"
     assert mine["norm"] == measured["norm"], "norm differs from kicker_test.py"
@@ -783,7 +784,7 @@ def test_testwork_makes_a_folder_whose_fake_answers_validate(work, tmp_path):
 
 def test_version_reports_the_api_the_workflow_needs():
     assert tm.cmd_version()["api"] == tm.SCRIPT_API
-    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    ts = WORKFLOW_TS.read_text()
     assert f"const SCRIPT_API = {tm.SCRIPT_API};" in ts
 
 
@@ -791,14 +792,15 @@ def test_prompt_version_matches_the_workflow_and_prompt_file():
     v = tm.cmd_version()
     assert v["prompt_version"] == tm.PROMPT_VERSION == 1
     assert v["schema_version"] == tm.SCHEMA_VERSION == 1
-    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    ts = WORKFLOW_TS.read_text()
     assert f"const PV = {tm.PROMPT_VERSION};" in ts
     assert tm.PROMPT_SRC.name == "prompt_v1.md" == tm.PROMPT_NAME
     # only the production prompt is kept; earlier versions are in git history
     assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").glob("prompt_v*.md")) == ["prompt_v1.md"]
-    # a prompt change raises every workflow version (11: v10 was the unmerged minimal-agent pilot)
-    assert 'workflow("talk-batch", { version: 11,' in ts and 'workflow("talk-batch-test", { version: 11,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 11,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 11,', ts)
+    # any body change raises every workflow version (11: prompt v1; 12: the cleanup dropped the surname_words pick
+    # check and the topics-control folder, and moved the script to scripts/talk_metadata/driver.py)
+    assert 'workflow("talk-batch", { version: 12,' in ts and 'workflow("talk-batch-test", { version: 12,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 12,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 12,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -1248,7 +1250,7 @@ def test_report_audits_each_sessions_tools_and_the_agents_in_flight(work, tmp_pa
 
 def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
     # PILOT_V5 1386: the engine ran save- again, the second validate returned `already`, the retry was skipped.
-    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    ts = WORKFLOW_TS.read_text()
     assert "thread_id: Schema.optional(Schema.NullOr(Schema.String))" in ts
     assert "if (verdict?.already && verdict.run_id === run.id && verdict.attempt === attempt) {" in ts
     # the fix sits inside the "done" branch: the `else` (a failed save) still belongs to `saved.outcome`
@@ -1260,7 +1262,7 @@ def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
 
 
 def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
-    ts = (ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts").read_text()
+    ts = WORKFLOW_TS.read_text()
     assert "const POOL = 10;" in ts and "GROUP" not in ts
     # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
     for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",
@@ -1275,7 +1277,6 @@ def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
 # v9 hardening
 # ---------------------------------------------------------------------------
 
-WORKFLOW_TS = ROOT / "docs" / "talk-metadata" / "workflow" / "talk-meta.ts"
 REAL_WORK = Path("/srv/projects/talk-metadata-work")
 
 
@@ -1551,9 +1552,16 @@ def test_invisible_format_characters_dont_break_exact_copy_checks():
     assert tm.kicker_overlap("He an­swers us", "He answers us", "") == 1.0
 
 
+def test_the_layout_keeps_code_in_scripts_and_the_workflow_in_workflows():
+    assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").iterdir()) == ["GENERATION_SPEC.md", "prompt_v1.md"]
+    assert tm.sha256_bytes(tm.PROMPT_SRC.read_bytes()) == "c9f068d2e8b9a52c311c272cc08963aca57765133f0aabdd7dad5b38940c3f8d"
+    assert tm.REPO == ROOT and Path(tm.__file__).resolve() == PACKAGE / "driver.py"
+    assert f'const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata/driver.py";' in WORKFLOW_TS.read_text()
+
+
 def test_version_and_the_workflow_no_longer_need_surname_words():
     assert "surname_words" not in tm.cmd_version()
-    assert not hasattr(tm, "SURNAME_WORDS") and not (ROOT / "docs" / "talk-metadata" / "measurements" / "surname_words.json").exists()
+    assert not hasattr(tm, "SURNAME_WORDS") and not (PACKAGE / "surname_words.json").exists()
     assert "surname_words" not in WORKFLOW_TS.read_text()
 
 
