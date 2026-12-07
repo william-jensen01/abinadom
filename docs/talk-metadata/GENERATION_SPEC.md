@@ -8,8 +8,8 @@
 | Effort | `high` |
 | Prompt | [prompt_v1.md](prompt_v1.md) (`prompt_version` 1) |
 | Output schema | §5 (`schema_version` 1) |
-| Runner | the T3 workflow `talk-meta` / `talk-batch` ([workflow/talk-meta.ts](workflow/talk-meta.ts), deployed to `~/.t3/workflows/`), a rolling pool of 10 agents |
-| Driver | [scripts/talk_metadata.py](../../scripts/talk_metadata.py) |
+| Runner | the T3 workflow `talk-meta` / `talk-batch` ([workflows/talk-meta.ts](../../workflows/talk-meta.ts), deployed to `~/.t3/workflows/`), a rolling pool of 10 agents |
+| Driver | [scripts/talk_metadata/driver.py](../../scripts/talk_metadata/driver.py) |
 
 Haiku fills in General Conference talk metadata that is missing, one agent
 session per talk. Files on disk are the source of truth: the workflow reads
@@ -64,8 +64,8 @@ words, an exact span of one paragraph (79%) or adapted from one passage
 joined), no ellipses or brackets, almost never from the first paragraph.
 Generated kickers follow it (§4.2); the agent also returns the exact source
 text, so the kicker is checkable.
-[measurements/kicker_test.py](measurements/kicker_test.py) (`--since 2023`)
-measures it against live Weaviate.
+[scripts/talk_metadata/kicker_test.py](../../scripts/talk_metadata/kicker_test.py)
+(`--since 2023`) measures it against live Weaviate.
 
 ---
 
@@ -83,7 +83,9 @@ measures it against live Weaviate.
 
 The data stays out of the repo, so agents never work in the code checkout.
 
-### `scripts/talk_metadata.py`
+### `scripts/talk_metadata/driver.py`
+
+Run as `python scripts/talk_metadata/driver.py [--work DIR] <command>`.
 
 Run by hand:
 - `prepare --ids …`: reads the dbs and saved Church data with the pipeline's
@@ -92,15 +94,15 @@ Run by hand:
 - `revalidate <ids>`: validates a `failed/` record's stored answer again
   under today's checks, keeping its provenance. A pass goes to `final/`; a
   fail rewrites `failed/` with the same retry.
-- `cf-scan`: counts Unicode format characters in the inputs (run after
-  `prepare`).
+- `restore-earlier <ids>`: puts back a final's earlier answer that failed
+  only the speaker check and passes today, when it differs from the final
+  only in `search_terms` (the replaced final is kept under provenance
+  `superseded`).
 - `report`: progress, failures by reason, parked talks, discards, agents in
   flight, and each session's tool calls from T3's provider logs.
-- `surname-words`: rebuilds `measurements/surname_words.json` (§4.7).
 - `testwork --out DIR`: a throwaway work folder for the fake-agent workflow
   tests (§7).
-- Measurement tools (§6): `labels`, `sample`, `score-labels`,
-  `sample-topics-control`, `score-topics`.
+- `labels`: the measured official kinds (§6).
 
 Run by the workflow: `version`, `next`, `claim`, `validate`, `release`,
 `hash`, `usage-reset`. None opens a database.
@@ -111,13 +113,11 @@ Run by the workflow: `version`, `next`, `claim`, `validate`, `release`,
   input's `generate`, and a retry its errors and previous answer.
 - `validate <ids>`: moves each `raw/` file to `final/` or `failed/`. A check
   that crashes is a `failed/` verdict ("check crashed: …"), never a crashed
-  command. A missing `surname_words.json` is the one exception: the command
-  fails and the answer waits in `raw/`.
+  command.
 - `release --run R [--run R2 …] <ids> [--count-failure … --reason … --attempt N] [--with-raw]`:
   drops claims; counts an outright agent failure against a talk.
 - `usage-reset`: when the current usage block ends (§7).
-- `version`: the script api (8), `prompt_version`, `schema_version`, and
-  whether `surname_words.json` is there.
+- `version`: the script api (8), `prompt_version` and `schema_version`.
 
 ### The input
 
@@ -265,8 +265,9 @@ central message and stands on its own, lightly adapted at most.
 - **A sustaining or a prayer has no kicker:** null, with the reason in
   `skipped` (`validate` writes it if missing).
 - The prompt's examples are six real 2023+ Church kickers (8639, 8881, 8744,
-  8789, 8752, 8835), pinned by a test to
-  [kicker_sources_2023plus.json](measurements/kicker_sources_2023plus.json).
+  8789, 8752, 8835). A test reads each from the core and content dbs and
+  checks the official kicker, the date, that the shown source is in the talk
+  and that the kicker passes the overlap check against it.
 - **Checks:**
   - `kicker_source` is an exact substring of the `kicker_paragraphs` text
     (two joined by a space) after normalizing whitespace and quote marks;
@@ -274,8 +275,8 @@ central message and stands on its own, lightly adapted at most.
   - `kicker` has no `…` and no `[`; words as in §4.
   - At least **85%** of the kicker's content words come from the source
     paragraph(s), or are names found elsewhere in the talk. Definition
-    ([measurements/kicker_overlap.py](measurements/kicker_overlap.py), copied
-    verbatim into the driver; a test fails if they drift): content words are
+    ([kicker_overlap.py](../../scripts/talk_metadata/kicker_overlap.py),
+    copied verbatim into the driver; a test fails if they drift): content words are
     normalized tokens of 2+ characters not on the stopword list, as a set.
     Score = |K ∩ (P ∪ (N ∩ T))| / |K|: K the kicker's content words, P the
     source paragraph(s)', T the whole talk's, N the kicker's capitalized
@@ -359,14 +360,14 @@ Stored as the generated preview beside `talk_preview`, never replacing it.
   "faith") unless the term is the talk's subject, speaker names, and dates.
 - **Check:** no term on the generic stop list, no term naming the speaker,
   no year (1800–2099).
-  - Naming the speaker: the term holds the surname with a given name or a
-    title, or the surname alone when the talk never uses it as an ordinary
-    lowercase word.
-  - The bare surname doesn't name the speaker after another given name the
-    talk itself puts before it ("john tanner" in N. Eldon Tanner's talk), or
-    when the surname is an ordinary lowercase word in this talk or in ≥3 GC
-    talks ([measurements/surname_words.json](measurements/surname_words.json),
-    built by `surname-words`; required).
+  - Naming the speaker: the term holds the surname with one of the
+    speaker's given names or a title (so the full name and the short name
+    count), or right after an initial of the short name with its dot
+    ("b. eyring").
+  - The bare surname alone never names the speaker: in the pilot and the
+    full run that rule fired 7 times, all false positives ("temptation for
+    young people" in Elder Young's talk), and Haiku never wrote a bare
+    speaker surname.
   - A "<word> <surname>" pair the talk itself writes is taken out of the
     term before the given-name and title checks, even when its first word
     is one of the speaker's given names, unless it is the speaker's own
@@ -431,8 +432,7 @@ written twice: as an Effect `Schema` in the workflow (T3 checks it) and in
   A discarded group is taken out of the kept answer and stored in `final/` as
   `"discarded": {"<field>": {"value": {…}, "reason": "<why>"}}`, with a line
   in `fixes`. It is never content-checked and never loaded as data.
-  `answer_of()` puts discarded values back (for `score-labels`, `report`,
-  `testwork`); `report` tallies discards by field and reason.
+  `answer_of()` puts discarded values back (for `report` and `testwork`); `report` tallies discards by field and reason.
 - **Labels:** the two `official_*_kind` values must agree with the input: a
   field the input marks missing is labelled `missing`, and a present one
   isn't.
@@ -440,34 +440,22 @@ written twice: as an Effect `Schema` in the workflow (T3 checks it) and in
 
 ---
 
-## 6. Measurement tools
+## 6. Measured labels
 
-Read-only checks on Haiku's labelling and topics, kept outside the work folder
-(`--measured`, default `/srv/projects/talk-metadata-measured`; they refuse a
-path inside the work folder, because agents there could read them).
-
-- `labels`: the measured official preview and kicker kinds of every GC talk
-  with an official value (heuristic version 2), read through the same
-  `build_inputs` as `prepare`. Rerun with `prepare` after a db rebuild.
-- `sample`: draws a stratified sample of talks (pre-1971, 1971–89 opening
-  lines, 1990s, 2010+, non-sermons; seeded) into `sample/`.
-- `score-labels`: compares Haiku's labels with the measured ones, every
-  attempt included, and lists each disagreement.
-- Topics control: `sample-topics-control` draws 20 talks from 2010 on that
-  have official topics; `prepare --topics-control` writes their inputs with
-  the topics hidden into `/srv/projects/talk-metadata-control` (it refuses
-  the real folder); the workflow runs there with `work` set; `score-topics`
-  gives the share of generated topics on the official list (target ≥ 60%)
-  and of official topics recovered (≥ 50%).
+`labels` writes the measured official preview and kicker kinds of every GC
+talk with an official value (heuristic version 2) to `labels.json` under
+`--measured` (default `/srv/projects/talk-metadata-measured`). It reads talks
+through the same `build_inputs` as `prepare`; rerun both after a db rebuild.
+It refuses a path inside the work folder, because agents there could read it.
 
 ---
 
 ## 7. Running it in T3
 
 Workflows are `.ts` files in `~/.t3/workflows/`, loaded by the T3 server.
-The repo copy is [workflow/talk-meta.ts](workflow/talk-meta.ts); deploy by
-copying it there. Paths: `SCRIPT` is the stable worktree
-`/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py`
+The repo copy is [workflows/talk-meta.ts](../../workflows/talk-meta.ts);
+deploy by copying it there. Paths: `SCRIPT` is the stable worktree
+`/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata/driver.py`
 (`talk-metadata/build` checked out; pull it to update, don't commit in it),
 `PYTHON` the main checkout's venv by full path.
 
@@ -475,20 +463,19 @@ copying it there. Paths: `SCRIPT` is the stable worktree
 # prepare (all GC talks, or --ids …), then:
 t3 workflow start talk-meta --input '{}' --key run-pv1                 # every pending talk
 t3 workflow start talk-meta --input '{"ids":[1158,2459]}' --key <fresh> # some talks
-talk_metadata.py report                                                 # progress
+python scripts/talk_metadata/driver.py report                          # progress
 ```
 
 `--key` is required, and a used key returns the existing run without
 re-running it. The script must report `api` ≥ the workflow's `SCRIPT_API`
-(8) and have `surname_words.json`, or `pick` refuses to start. Watch the run
+(8), or `pick` refuses to start. Watch the run
 in Open workflows (agent threads are hidden from the sidebar); don't poll
 `t3 workflow show --json` in a loop.
 
 ### Parent, `talk-meta`
 
-`concurrency: 1`; payload `{ ids?, usage_wait?, work? }` (`work`: the real
-work folder, or `/srv/projects/talk-metadata-control` for the topics
-control; anything else is refused). An empty `ids` means no talks.
+`concurrency: 1`; payload `{ ids?, usage_wait?, work? }` (`work`: only the
+real work folder is accepted). An empty `ids` means no talks.
 
 1. **`pick`:** checks `version`, gets the pending ids once, splits them into
    batches of 100.
@@ -571,15 +558,15 @@ timeout) is stale and taken over. What's done is decided only by `final/`.
 ### Plumbing tests
 
 `talk-meta-test` / `talk-batch-test` run the same bodies with a fake agent
-in a throwaway folder from `talk_metadata.py testwork`, spending no usage.
+in a throwaway folder from `driver.py testwork`, spending no usage.
 The fake answers with a recorded passing answer or fails as an agent would,
 with T3's own reason texts (options in the `Fake` schema: usage, timeouts,
 outages, bad answers, failed retries, delays, re-run save/release/claim
 steps, a fake `rate_limit_info` via `provider_logs`). `talk-meta-test`
-refuses the real and control folders.
+refuses the real folder.
 
 ```bash
-t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","script":"<talk_metadata.py>","usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
+t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","script":"<scripts/talk_metadata/driver.py>","usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 ```
 
 ### Rules for code in the workflow
@@ -599,5 +586,5 @@ t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testw
 - Normalization for matching: NFKC, lowercase, curly to straight quotes,
   non-alphanumerics to spaces, whitespace collapsed.
 - The kicker overlap's `norm` is a verbatim copy of
-  [measurements/kicker_test.py](measurements/kicker_test.py), and its
-  stopwords and score of [measurements/kicker_overlap.py](measurements/kicker_overlap.py).
+  [kicker_test.py](../../scripts/talk_metadata/kicker_test.py), and its
+  stopwords and score of [kicker_overlap.py](../../scripts/talk_metadata/kicker_overlap.py).
