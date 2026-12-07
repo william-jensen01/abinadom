@@ -2,19 +2,16 @@
 //   Parent `talk-meta` (concurrency 1) picks the pending talks and invokes one `talk-batch` child per 100.
 //   Each child runs one Haiku agent per talk in the work folder, POOL at a time as a rolling pool (a new talk
 //   starts as soon as any talk ends; v8), writes raw/<id>.json from the typed result, and runs
-//   `talk_metadata.py validate` on that talk. Files in the work folder are the truth.
+//   `talk_metadata/driver.py validate` on that talk. Files in the work folder are the truth.
 //   An interrupted save keeps its retry; usage waits sleep until the blocked window resets (`usage-reset`), probe
 //   with one talk, and stop only after 9 days blocked; only talk-specific agent failures count against a talk, once
 //   per run and attempt; a final pass runs whatever the batches left pending. A probe (one talk after a usage wait)
 //   is never counted against its talk, and only a probe that produced an answer lets the pool go.
 //   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv1
 //   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key <fresh>
-//   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
-//     (§6: its own work folder, so its answers never reach the real final/ the loader copies; only the two
-//     folders in WORKS are accepted)
-//   Progress: talk_metadata.py report (not `t3 workflow show --json` in a loop).
+//   Progress: talk_metadata/driver.py report (not `t3 workflow show --json` in a loop).
 //   Plumbing tests, no agents and no usage: `talk-meta-test` / `talk-batch-test` below run the same bodies
-//   with a fake agent in a throwaway work folder made by `talk_metadata.py testwork`.
+//   with a fake agent in a throwaway work folder made by `talk_metadata/driver.py testwork`.
 // PYTHON and SCRIPT point at the stable worktree /srv/projects/lds-sci-mcp-talk-metadata (branch
 // talk-metadata/build) and the main checkout's venv;
 // pull that worktree to update the script. The script must report api >= SCRIPT_API (`version`).
@@ -26,16 +23,15 @@ import { createHash } from "node:crypto";
 const { workflow, step, agent, invoke, sleep, ask, title } = T3;
 
 const WORK = "/srv/projects/talk-metadata-work";
-const CONTROL_WORK = "/srv/projects/talk-metadata-control"; // §6 topics control: inputs with the official topics hidden
-const WORKS = [WORK, CONTROL_WORK]; // the folders talk-meta / talk-batch accept as `work`
+const WORKS = [WORK]; // the folders talk-meta / talk-batch accept as `work`
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
-const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
-const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
-const SCRIPT_API = 8; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
+const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata/driver.py";
+const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels` open the dbs; neither runs here
+const SCRIPT_API = 8; // talk_metadata/driver.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
 // validate's `already` verdicts carry the stored record's `run_id`, `attempt` and `thread_id` (7); `usage-reset`,
-// release with several --run and with --attempt, `version` reporting surname_words (8)
+// release with several --run and with --attempt (8)
 const T3_BIN = "/home/wbjen/.local/bin/t3";
-const PV = 1; // prompt_version, matches talk_metadata.py
+const PV = 1; // prompt_version, matches talk_metadata/driver.py
 const BATCH = 100;
 // Agents at once, as a rolling pool (v8; v7 ran fixed groups of 5, each waiting for its slowest agent). Every
 // agent that ends wakes the child, and a wake costs ~3–3.6 s (measured); with ~57 s agents a pool of 10 wakes
@@ -78,7 +74,7 @@ const talkSpecific = (reason: string | null | undefined) => !looksLikeUsage(reas
 const HAIKU = { instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [{ id: "effort", value: "high" }] };
 
 // ---------------------------------------------------------------------------------------------------------
-// §5 output schema (validate in talk_metadata.py checks the same shape plus every §4 check)
+// §5 output schema (validate in talk_metadata/driver.py checks the same shape plus every §4 check)
 // ---------------------------------------------------------------------------------------------------------
 
 // One fixed shape; code decides what to keep. Every talk returns the preview and kicker groups, so they're
@@ -151,7 +147,7 @@ const execJson = (file: string, args: string[]) =>
     catch: (e) => (e instanceof Error ? e : new Error(String(e))),
   });
 
-// talk_metadata.py against one work folder: [SCRIPT, --work, WORK, command, ...]
+// talk_metadata/driver.py against one work folder: [SCRIPT, --work, WORK, command, ...]
 const tmIn = (script: string, work: string) => (...args: string[]) => execJson(PYTHON, [script, "--work", work, ...args]);
 
 let tmpSeq = 0; // overlapping talks can write in the same millisecond (v8)
@@ -338,7 +334,7 @@ const batchBody = (test: boolean) =>
     const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
     const probe = payload.probe === true;
     yield* title(
-      `${probe ? "probe " : ""}${test ? "talk-batch-test" : "talk-batch"}${path.resolve(work) === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
+      `${probe ? "probe " : ""}${test ? "talk-batch-test" : "talk-batch"} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
     );
 
     const setup = yield* step(
@@ -380,7 +376,7 @@ const batchBody = (test: boolean) =>
       const returns = talkResult(job.generate);
       if (!test) {
         // The agents always run in the WORK project (the registered T3 project); the brief names the input by
-        // its absolute path, so a control run's agents read the control folder's input.
+        // its absolute path.
         return agent.try(`talk-${id}-a${attempt}`, {
           project: WORK,
           brief: brief(setup.prompt, work, id, errors, previous),
@@ -475,7 +471,7 @@ const batchBody = (test: boolean) =>
         };
       });
 
-    // The run's log on disk, for `talk_metadata.py report` (agent failures, wall time, agents in flight).
+    // The run's log on disk, for `talk_metadata/driver.py report` (agent failures, wall time, agents in flight).
     // Writes are chained so overlapping talks never rename an older snapshot over a newer one.
     let logChain: Promise<void> = Promise.resolve();
     const writeLog = () => {
@@ -679,8 +675,8 @@ const batchBody = (test: boolean) =>
     return { run_id: run.id, outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 11, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 11, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 12, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 12, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 // ---------------------------------------------------------------------------------------------------------
 // Parent: pick pending talks, one child per 100
@@ -705,7 +701,7 @@ const parentBody = (test: boolean, child: any) =>
     const tm = tmIn(script, work);
     const usageWait: string = payload.usage_wait ?? USAGE_WAIT;
     yield* title(
-      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}${path.resolve(work) === CONTROL_WORK ? " topics control" : ""}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
+      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
     );
     const nextArgs = (): string[] => (payload.ids ? ["next", "--ids", ...payload.ids.map(String)] : ["next"]);
     const pending = yield* step.try(
@@ -714,8 +710,6 @@ const parentBody = (test: boolean, child: any) =>
       Effect.gen(function* () {
         const v: any = yield* tm("version");
         if (!(v.api >= SCRIPT_API)) return yield* Effect.fail(new Error(`${script} reports api ${v.api}; this workflow needs ${SCRIPT_API}. Pull the worktree.`));
-        // v9 (review S5): without surname_words.json the speaker check would quietly get stricter.
-        if (!v.surname_words) return yield* Effect.fail(new Error(`${script} has no surname_words.json (docs/talk-metadata/measurements); run \`talk_metadata.py surname-words\``));
         const next: any = yield* tm(...nextArgs());
         return next as number[];
       }),
@@ -899,7 +893,7 @@ const parentBody = (test: boolean, child: any) =>
 const ParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
   usage_wait: Schema.optional(Schema.String),
-  work: Schema.optional(Schema.String), // WORK (default) or CONTROL_WORK (§6 topics control)
+  work: Schema.optional(Schema.String), // WORK (the default and the only folder accepted)
 });
 const TestParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
@@ -913,16 +907,16 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 11, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
+  { version: 12, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
 // Plumbing tests only: the parent and child bodies above with a fake agent, in a throwaway work folder.
-//   t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","script":"<talk_metadata.py>",
+//   t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","script":"<talk_metadata/driver.py>",
 //     "usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 //   "provider_logs":"<dir>" points the usage wait's `usage-reset` at a folder holding a fake rate_limit_info.'
 workflow(
   "talk-meta-test",
-  { version: 11, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 12, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );

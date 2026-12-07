@@ -30,6 +30,7 @@ data/
 output/
 tasks/
 docs/
+workflows/
 tests/
 benchmark/
 # chromadb is a dev package, not in the image, so its script would not start there

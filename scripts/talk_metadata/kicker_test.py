@@ -1,6 +1,6 @@
 """Test whether official kickers are quotes from their own talk (read-only, live Weaviate).
 
-Usage: pipenv run python docs/talk-metadata/measurements/kicker_test.py OUT.json [--since YYYY]
+Usage: pipenv run python scripts/talk_metadata/kicker_test.py OUT.json [--since YYYY]
 
 Prints counts of exact / partial (>=50% of 6-word runs found) / none, by year,
 and writes the non-exact cases to OUT.json.

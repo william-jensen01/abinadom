@@ -1,6 +1,6 @@
 """Kicker word-overlap check, measured on official kickers (read-only, live Weaviate).
 
-Usage: pipenv run python docs/talk-metadata/measurements/kicker_overlap.py OUT.json [--since YYYY]
+Usage: pipenv run python scripts/talk_metadata/kicker_overlap.py OUT.json [--since YYYY]
 
 Sets X for the GENERATION_SPEC.md §4.2 check "At least X% of the kicker's
 content words come from the source paragraph". The check, exactly as
