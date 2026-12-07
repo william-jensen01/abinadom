@@ -846,8 +846,9 @@ def test_prompt_kicker_rules():
     assert "**An introduction or closing remarks:**" in kicker
 
 
-# The prompt's kicker examples: real 2023+ Church kickers (measurements/kicker_sources_2023plus.json),
-# none from the pilot 50. talk id -> (kicker_source as the prompt shows it, kicker or "the same").
+# The prompt's kicker examples: real 2023+ Church kickers, read from the core db (the talk's official kicker)
+# and the content db (its paragraphs), none from the pilot 50.
+# talk id -> kicker_source as the prompt shows it.
 KICKER_EXAMPLES = {
     8639: "True joy rests on our willingness to come closer to Christ and witness for\n  ourselves",
     8881: "I testify that the law of tithing is a law of faith. As we obey it, we\n  demonstrate our trust in the Lord",
@@ -859,25 +860,32 @@ KICKER_EXAMPLES = {
 
 
 def test_prompt_kicker_examples_are_real_church_kickers_outside_the_pilot():
+    need_core_db()
+    need_content_db()
     kicker = _section(tm.PROMPT_SRC.read_text(), "kicker")
     examples = kicker.split("as `kicker_source` → `kicker`:", 1)[1].split("\nChecks:", 1)[0]
     items = [" ".join(x.split()) for x in re.split(r"\n- ", "\n" + examples.strip()) if x.strip()]
     assert len(items) == len(KICKER_EXAMPLES)
-    church = {int(k["talk_id"]): k for k in json.loads(
-        (ROOT / "docs" / "talk-metadata" / "measurements" / "kicker_sources_2023plus.json").read_text())}
+    church = {tid: (inp, err) for tid, inp, err in tm.build_inputs(sorted(KICKER_EXAMPLES), topic_list=[])}
     for item, (tid, src) in zip(items, KICKER_EXAMPLES.items()):
         src = " ".join(src.split())
         assert item.startswith(src + " → "), (tid, item)
-        k = church[tid]
-        assert k["date"] >= "2023" and k["category"] in (1, 6)
+        inp, err = church[tid]
+        assert err is None, (tid, err)
+        official = inp["official"]["kicker"]
+        assert inp["date"] >= "2023" and official, tid
         shown = item.split(" → ", 1)[1]
-        official = k["kicker"]
         if shown.startswith("the same"):
             assert tm.norm(src) == tm.norm(official), tid
         else:
             assert shown.startswith(official), tid
-        # the shown source holds the Church's located span (case and punctuation aside)
-        assert tm.norm(k["source_span"]) in tm.norm(src), tid
+        # The shown source is in the talk (case and punctuation aside), and the Church's kicker passes the
+        # kicker word-overlap check against it, as a generated kicker must.
+        paras = [p["text"] for p in inp["paragraphs"]]
+        at = [i for i in range(len(paras)) if tm.norm(src) in tm.norm(" ".join(paras[i:i + 2]))]
+        assert at, tid
+        source_text = " ".join(paras[at[0]:at[0] + 2])
+        assert tm.kicker_overlap(official, source_text, " ".join(paras)) >= tm.KICKER_OVERLAP_MIN, tid
     pilot = Path("/srv/projects/talk-metadata-measured/sample/pilot50.json")
     if pilot.exists():
         assert not set(KICKER_EXAMPLES) & set(json.loads(pilot.read_text())["ids"])
