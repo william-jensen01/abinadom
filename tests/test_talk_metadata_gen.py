@@ -772,89 +772,6 @@ def test_kicker_kinds_and_citations():
     assert tm.found_in("Prayer brings peace (see 3 Nephi 27:21; Mosiah 26:22; 27:13) to the weary soul.", tm.norm(PARAS[2]))["how"] == "exact"
 
 
-def test_nonsermon_kinds():
-    def kind(**over):
-        inp = make_input(**over)
-        return tm.nonsermon_kind(inp, tm.measure_labels(inp))
-    vote = [{"p": 1, "text": "It is proposed that John Doe be sustained as President. All in favor, please manifest it. "
-                             "Those opposed, if any, may manifest it."}]
-    assert kind(paragraphs=vote) == "sustaining"  # 3130's "All in favor, please manifest it": the comma is allowed
-    one = [{"p": 1, "text": "Those in favor may manifest it by the uplifted hand. " + "Then we taught the gospel. " * 400}]
-    assert kind(paragraphs=one) is None  # one embedded vote in a sermon (7025), at any length
-    assert kind(title="Hosanna Shout") == "sustaining"
-    assert kind(title="Report from the Correlation Committee") == "report"
-    assert kind(official={"preview": "(Read by President Thomas S. Monson)", "kicker": None, "topics": []}) == "read_for_speaker"
-    assert kind(title="Closing Remarks") == "brief_remarks"
-    for title in ("Remarks", "Invocation", "Till We Meet Again"):  # 24/3385, 525, 7995
-        assert kind(title=title) == "brief_remarks"
-    long = [{"p": i, "text": "word " * 100} for i in range(1, 12)]
-    assert kind(title="Closing Address", paragraphs=long) is None  # 1,100 words: a sermon
-    assert kind() is None
-
-
-def _pool():
-    talks = {}
-    for i in range(1, 401):
-        g = ["pre1971", "opening_lines", "1990s", "2010plus", None][i % 5]
-        talks[i] = {"group": g, "subkind": None, "words": 1000 + i, "editorial": False}
-    for i, sub in enumerate(["sustaining", "report", "read_for_speaker", "brief_remarks", "editorial_note"] * 4):
-        talks[500 + i] = {"group": "nonsermon", "subkind": sub, "words": 500, "editorial": sub == "editorial_note"}
-    for i in range(9990, 10000):  # the 10 longest talks, all in no group
-        talks[i] = {"group": None, "subkind": None, "words": i, "editorial": False}
-    return talks
-
-
-def test_draw_sample_is_reproducible_disjoint_and_records_what_it_forced():
-    talks = _pool()
-    a, b = tm.draw_sample(talks, seed=7, exclude=[5]), tm.draw_sample(talks, seed=7, exclude=[5])
-    assert a == b and tm.draw_sample(talks, seed=8) != a
-    ids = [t for ts in a["chosen"].values() for t in ts]
-    assert len(ids) == 50 == len(set(ids)) and 5 not in ids
-    for g, ts in a["chosen"].items():
-        assert len(ts) == 10 and all(talks[t]["group"] == g for t in ts)
-    subs = [talks[t]["subkind"] for t in a["chosen"]["nonsermon"]]
-    assert sorted(set(subs)) == sorted(tm.NONSERMON_SUBKINDS) and all(subs.count(s) == 2 for s in set(subs))
-    # The 10 longest are in no group, so the longest grouped talk (400) is forced in, and that's recorded.
-    assert 400 in ids and [f["talk_id"] for f in a["forced"]] == [400]
-    assert a["forced"][0]["group"] == "pre1971" and "longest talk in any group" in a["forced"][0]["why"]
-
-
-def test_draw_sample_forces_an_editorial_note_only_when_missed():
-    talks = _pool()
-    for t in talks.values():
-        if t["subkind"] == "editorial_note":
-            t["subkind"] = "report"
-    talks[777] = {"group": "1990s", "subkind": None, "words": 900, "editorial": True}  # e.g. "delivers a message titled"
-    out = tm.draw_sample(talks, seed=3)
-    ids = [t for ts in out["chosen"].values() for t in ts]
-    assert any(talks[t]["editorial"] for t in ids)
-    if 777 in [f["talk_id"] for f in out["forced"]]:
-        assert out["forced"][-1]["why"] == "an editorial-note preview or kicker"
-
-
-def test_score_labels_lists_every_disagreement_including_earlier_attempts(work, tmp_path):
-    put_raw(work, make_result(official_preview_kind="missing", search_terms=["faith"]))
-    tm.cmd_validate(work, [1234])
-    put_raw(work, good_raw(), attempt=2)
-    tm.cmd_validate(work, [1234])
-    # Pretend the official preview and kicker exist, and the measurement says otherwise.
-    labels = {"heuristic_version": 1, "labels": {"1234": {
-        "preview_kind": "opening_lines", "preview_basis": "exact in P1–P2", "kicker_kind": None,
-        "official_preview": "Brothers and sisters…", "input_sha256": work.input_sha(1234), "date": "1961-09-30"}}}
-    path = tmp_path / "labels.json"
-    path.write_text(json.dumps(labels))
-    out = tm.cmd_score_labels(work, labels_path=path)
-    assert out["tally"]["preview"]["final"] == {"agree": 0, "disagree": 1}
-    assert out["tally"]["preview"]["all_attempts"] == {"agree": 0, "disagree": 2}
-    assert [(d["attempt"], d["haiku"], d["measured"]) for d in out["disagreements"]] == \
-        [(1, "missing", "opening_lines"), (2, "missing", "opening_lines")]
-    assert out["confusion_final"]["preview"] == {"measured opening_lines / haiku missing": 1}
-    assert [d["same_generate"] for d in out["disagreements"]] == [True, True]  # both generate a preview
-    assert out["input_changed_since_measured"] == []
-    tm.write_atomic(work.input(1234), tm.dump(make_input(title="Changed")))
-    assert tm.cmd_score_labels(work, labels_path=path)["disagreements"] == []  # the final record is stale now: not compared
-
-
 def test_testwork_makes_a_folder_whose_fake_answers_validate(work, tmp_path):
     put_raw(work, good_raw())
     tm.cmd_validate(work, [1234])
@@ -967,7 +884,7 @@ def test_prompt_kicker_examples_are_real_church_kickers_outside_the_pilot():
 
 
 # ---------------------------------------------------------------------------
-# Measured labels and non-sermons on real talks (read-only)
+# Measured labels on real talks (read-only)
 # ---------------------------------------------------------------------------
 
 REAL_LABELS = {
@@ -996,10 +913,6 @@ def test_measured_labels_on_real_talks():
     # 8738's kicker is a paraphrase ("This is the Savior's gospel, and this is His Church"): with the citation
     # dropped it's still not in the talk, so it's a quote in the speaker's voice, not an editorial note.
     assert "paraphrase" in got[8738]["labels"]["kicker_basis"]
-    assert got[3130]["nonsermon"] == "sustaining" and got[7025]["nonsermon"] is None
-    assert got[3650]["nonsermon"] == "read_for_speaker" and got[3650]["group"] == "nonsermon"
-    assert got[5461]["group"] == "1990s"  # "delivers a message titled" stays in its year group
-    assert got[2459]["group"] == "opening_lines" and got[8844]["group"] == "2010plus"
     # The label's input hash is the hash of exactly what prepare would write.
     assert got[2459]["input_sha256"] == tm.sha256_bytes(tm.dump(got[2459]["inp"]))
 
@@ -1037,28 +950,10 @@ def test_measured_files_must_stay_outside_the_work_folder(work, tmp_path):
     with pytest.raises(SystemExit):
         tm.outside_work(work, work.root / "measured" / "labels.json")
     with pytest.raises(SystemExit):
-        tm.cmd_sample(work, measured=work.root)
+        tm.cmd_labels(work, measured=work.root)
     assert tm.outside_work(work, tmp_path / "measured" / "labels.json")
     assert work.root.resolve() not in tm.DEFAULT_MEASURED.resolve().parents
     assert tm.DEFAULT_MEASURED.resolve() != tm.DEFAULT_WORK.resolve()
-
-
-def test_force_keeps_the_nonsermon_spread_and_never_undoes_an_earlier_force():
-    import random
-    talks = _pool()
-    chosen = {"nonsermon": sorted(t for t, v in talks.items() if v["group"] == "nonsermon")[:10]}
-    pick = next(t for t, v in talks.items() if v["subkind"] == "report" and t not in chosen["nonsermon"])
-    f = tm._force(chosen, talks, pick, random.Random(1), "test", [])
-    assert talks[f["replaced"]]["subkind"] == "report"
-    subs = sorted(talks[t]["subkind"] for t in chosen["nonsermon"])
-    assert all(subs.count(k) == 2 for k in tm.NONSERMON_SUBKINDS)
-    # Every other talk is protected: the one left to replace is chosen.
-    others = [t for t in chosen["nonsermon"] if t != pick]
-    pick2 = next(t for t, v in talks.items() if v["subkind"] == "sustaining" and t not in chosen["nonsermon"])
-    for _ in range(20):
-        c = {"nonsermon": list(chosen["nonsermon"])}
-        g = tm._force(c, talks, pick2, random.Random(_), "test", [f] + [{"talk_id": t} for t in others[1:]])
-        assert g["replaced"] == others[0] and pick in c["nonsermon"]
 
 
 # ---------------------------------------------------------------------------
@@ -1204,15 +1099,6 @@ def test_build_input_asks_for_a_title_only_when_untitled_and_drops_markup_paragr
     assert not tm.is_junk_paragraph("The end #primary goal of life")
 
 
-def test_build_input_for_the_topics_control_hides_the_official_topics():
-    row = {"title": "Faith", "speaker_given_names": "A", "speaker_last_names": "B", "session_date": "2015-04-04",
-           "talk_preview": "x", "kicker": "y", "topics_str": "faith|prayer"}
-    inp = tm.build_input(1, row, None, ["One."], ["faith", "prayer"], topics_control=True)
-    assert inp["official"]["topics"] == [] and inp["official_missing"] == ["topics"]
-    assert "topics" in inp["generate"] and inp["topic_list"] == ["faith", "prayer"]
-    assert "prayer" not in json.dumps(inp["official"])
-
-
 def test_validate_records_fixes_and_advisories_and_testwork_strips_them(work, tmp_path):
     put_raw(work, dict(good_raw(), topics=["prayer", "faith"],
                        search_terms=["Answered Prayer", "waiting on the lord", "mission language", "peace",
@@ -1261,43 +1147,6 @@ def test_claim_validates_a_waiting_raw_first_and_gives_a_retry_its_previous_answ
     assert out["validated"] == [] and "claimed by r-2" in out["skipped"][1234]
     out = tm.cmd_claim(work, "r-2", [1234])
     assert [v["status"] for v in out["validated"]] == ["final"] and out["skipped"] == {1234: "final"}
-
-
-def test_prepare_refuses_topics_control_in_the_real_folder_and_mixing(tmp_path, monkeypatch):
-    with pytest.raises(SystemExit, match="refuses the real work folder"):
-        tm.cmd_prepare(tm.Work(tm.DEFAULT_WORK), [1], topics_control=True)
-    w = tm.Work(tmp_path / "c")
-    tm.write_atomic(w.manifest, tm.dump({"topics_control": True}))
-    with pytest.raises(SystemExit, match="is a topics-control folder"):
-        tm.cmd_prepare(w, [1])
-
-
-def test_draw_topics_control_is_reproducible_and_keeps_to_its_pool():
-    talks = {i: {"year": 2005 + i % 20, "topics": ["faith"] if i % 3 else []} for i in range(400)}
-    a = tm.draw_topics_control(talks, seed=20261201, n=20, exclude={11, 13})
-    assert a == tm.draw_topics_control(talks, seed=20261201, n=20, exclude={11, 13})
-    assert len(a["ids"]) == 20 and a["ids"] == sorted(a["ids"])
-    assert all(talks[t]["year"] >= 2010 and talks[t]["topics"] and t not in (11, 13) for t in a["ids"])
-
-
-def test_score_topics(tmp_path):
-    w = tm.Work(tmp_path / "c")
-    control = {"talks": [{"talk_id": 1234, "official_topics": ["Prayer", "Faith", "Revelation", "Fathers"]},
-                         {"talk_id": 5, "official_topics": ["Prayer"]}]}
-    path = tmp_path / "topics_control.json"
-    path.write_text(json.dumps(control))
-    tm.write_atomic(w.input(1234), tm.dump(make_input()))
-    tm.write_atomic(w.manifest, tm.dump({}))
-    with pytest.raises(SystemExit, match="not a topics-control folder"):
-        tm.cmd_score_topics(w, control_path=path)
-    tm.write_atomic(w.manifest, tm.dump({"topics_control": True}))
-    tm.write_atomic(w.raw(1234), tm.dump(dict(good_raw(), topics=["Prayer", "Faith", "Missionary Work"])))
-    tm.cmd_validate(w, [1234])
-    out = tm.cmd_score_topics(w, control_path=path)
-    t = out["talks"][0]
-    assert (t["matched"], t["in_official"], t["recovered"]) == (["Prayer", "Faith"], 0.667, 0.5)
-    assert out["overall"]["in_official"] == 0.667 and out["overall"]["recovered"] == 0.5 and out["overall"]["pass"]
-    assert out["not_scored"] == {5: "no input"}
 
 
 def test_release_with_raw_drops_this_runs_claim_so_the_next_attempt_validates_it(work):
@@ -1390,57 +1239,6 @@ def test_report_audits_each_sessions_tools_and_the_agents_in_flight(work, tmp_pa
     ]}))
     fl = tm.cmd_report(work, provider_logs=logs)["time"]["in_flight"]
     assert fl["max"] == 2 and fl["span_s"] == 180.0 and fl["mean"] == round(180 / 150, 2)
-
-
-def test_sample_with_a_base_draws_new_talks_the_same_way_and_marks_both_sets(tmp_path, monkeypatch):
-    talks = _pool()
-
-    def fake_survey(ids=None):
-        for tid, t in sorted(talks.items()):
-            inp = {"date": "1960-04-06", "title": "Untitled" if tid in (1, 2) else f"T{tid}", "speaker_name": "S",
-                   "official_missing": ["preview", "kicker", "topics"]}
-            yield {"talk_id": tid, "inp": inp, "labels": {"preview_kind": None, "kicker_kind": None},
-                   "words": t["words"], "nonsermon": None, **t}
-
-    monkeypatch.setattr(tm, "survey", fake_survey)
-    work, m = tm.Work(tmp_path / "work"), tmp_path / "measured"
-    base = tm.cmd_sample(work, measured=m, seed=7)
-    control = m / "sample" / "control.json"
-    tm.write_atomic(control, tm.dump({"ids": [3, 4, 6]}))
-    ns_before = (m / "sample" / "nonsermons.json").read_bytes()
-    with pytest.raises(SystemExit):
-        tm.cmd_sample(work, measured=m, seed=8, base=m / "sample" / "pilot50.json")  # never overwrites the base
-    out = m / "sample" / "pilot200.json"
-    got = tm.cmd_sample(work, measured=m, seed=8, out_path=out, per_group=3,
-                        base=m / "sample" / "pilot50.json", exclude_from=[control])
-    doc = json.loads(out.read_text())
-    assert doc["sets"]["pilot50"] == base["ids"] and doc["sets"]["new"] == got["ids"]
-    assert doc["ids"] == base["ids"] + got["ids"] and len(got["ids"]) == 15 == len(set(got["ids"]))
-    assert not set(got["ids"]) & (set(base["ids"]) | {3, 4, 6, *tm.SMOKE_TEST_IDS})
-    assert [r["set"] for r in doc["talks"]] == ["pilot50"] * 50 + ["new"] * 15
-    # The same draw as draw_sample with those exclusions: reproducible from the seed.
-    excluded = set(tm.SMOKE_TEST_IDS) | set(base["ids"]) | {3, 4, 6}
-    again = tm.draw_sample(talks, 8, 3, exclude=sorted(excluded))
-    assert got["groups"] == again["chosen"]
-    assert (m / "sample" / "nonsermons.json").read_bytes() == ns_before
-    assert set(doc["untitled"]["pilot50"]) | set(doc["untitled"]["new"]) <= {1, 2}
-
-
-def test_draw_sample_forces_untitled_talks_up_to_the_minimum_and_keeps_pilot50s_draw():
-    talks = _pool()
-    plain = tm.draw_sample(talks, seed=7)
-    for t in (11, 12, 13, 16, 17):  # Untitled, all pre1971 (i % 5 == 1)
-        talks[t]["untitled"] = True
-    assert tm.draw_sample(talks, seed=7) == plain  # min_untitled 0: the same random sequence as before
-    out = tm.draw_sample(talks, seed=7, min_untitled=4)
-    ids = [t for ts in out["chosen"].values() for t in ts]
-    assert len(ids) == 50 == len(set(ids)) and sum(1 for t in ids if talks[t].get("untitled")) == 4
-    assert all(len(ts) == 10 for ts in out["chosen"].values())
-    assert all(f["why"] == "at least 4 Untitled talks" for f in out["forced"][1:])
-    assert out == tm.draw_sample(talks, seed=7, min_untitled=4)
-    # never more forcing than there are Untitled talks to find
-    assert sum(1 for t in [x for ts in tm.draw_sample(talks, seed=7, min_untitled=9)["chosen"].values() for x in ts]
-               if talks[t].get("untitled")) == 5
 
 
 def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
@@ -1746,17 +1544,6 @@ def test_invisible_format_characters_dont_break_exact_copy_checks():
                     stories=[{"label": "the first vision grove", "kind": "historical", "paragraph": 2, "quote": quote}])
     assert tm.check_result(r, inp) == []
     assert tm.kicker_overlap("He an­swers us", "He answers us", "") == 1.0
-
-
-def test_cf_scan_counts_format_characters_in_the_inputs(work):
-    tm.write_atomic(work.input(8452), tm.dump(make_input(talk_id=8452, paragraphs=[{"p": 1, "text": P8452}],
-                                                         speaker_name="Soft­Hyphen")))
-    out = tm.cmd_cf_scan(work)
-    assert out["inputs"] == 2 and out["talks_with_cf"] == 1
-    assert out["by_char"] == {"U+FEFF ZERO WIDTH NO-BREAK SPACE": 2, "U+00AD SOFT HYPHEN": 1}
-    assert out["talks"] == {8452: {"U+FEFF ZERO WIDTH NO-BREAK SPACE": 2, "U+00AD SOFT HYPHEN": 1}}
-    assert tm.cmd_cf_scan(work, [1234])["talks_with_cf"] == 0
-    assert tm.main(["--work", str(work.root), "cf-scan"]) == 0
 
 
 def test_a_missing_surname_words_file_is_loud(work, monkeypatch, tmp_path):

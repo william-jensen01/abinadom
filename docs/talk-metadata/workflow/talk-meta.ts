@@ -9,9 +9,6 @@
 //   is never counted against its talk, and only a probe that produced an answer lets the pool go.
 //   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv1
 //   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key <fresh>
-//   topics control:    t3 workflow start talk-meta --input '{"work":"/srv/projects/talk-metadata-control","ids":[…]}' --key …
-//     (§6: its own work folder, so its answers never reach the real final/ the loader copies; only the two
-//     folders in WORKS are accepted)
 //   Progress: talk_metadata.py report (not `t3 workflow show --json` in a loop).
 //   Plumbing tests, no agents and no usage: `talk-meta-test` / `talk-batch-test` below run the same bodies
 //   with a fake agent in a throwaway work folder made by `talk_metadata.py testwork`.
@@ -26,11 +23,10 @@ import { createHash } from "node:crypto";
 const { workflow, step, agent, invoke, sleep, ask, title } = T3;
 
 const WORK = "/srv/projects/talk-metadata-work";
-const CONTROL_WORK = "/srv/projects/talk-metadata-control"; // §6 topics control: inputs with the official topics hidden
-const WORKS = [WORK, CONTROL_WORK]; // the folders talk-meta / talk-batch accept as `work`
+const WORKS = [WORK]; // the folders talk-meta / talk-batch accept as `work`
 const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
 const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py";
-const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels`/`sample` open the dbs; none run here
+const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels` open the dbs; neither runs here
 const SCRIPT_API = 8; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
 // validate's `already` verdicts carry the stored record's `run_id`, `attempt` and `thread_id` (7); `usage-reset`,
 // release with several --run and with --attempt, `version` reporting surname_words (8)
@@ -338,7 +334,7 @@ const batchBody = (test: boolean) =>
     const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
     const probe = payload.probe === true;
     yield* title(
-      `${probe ? "probe " : ""}${test ? "talk-batch-test" : "talk-batch"}${path.resolve(work) === CONTROL_WORK ? " (topics control)" : ""} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
+      `${probe ? "probe " : ""}${test ? "talk-batch-test" : "talk-batch"} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
     );
 
     const setup = yield* step(
@@ -380,7 +376,7 @@ const batchBody = (test: boolean) =>
       const returns = talkResult(job.generate);
       if (!test) {
         // The agents always run in the WORK project (the registered T3 project); the brief names the input by
-        // its absolute path, so a control run's agents read the control folder's input.
+        // its absolute path.
         return agent.try(`talk-${id}-a${attempt}`, {
           project: WORK,
           brief: brief(setup.prompt, work, id, errors, previous),
@@ -705,7 +701,7 @@ const parentBody = (test: boolean, child: any) =>
     const tm = tmIn(script, work);
     const usageWait: string = payload.usage_wait ?? USAGE_WAIT;
     yield* title(
-      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}${path.resolve(work) === CONTROL_WORK ? " topics control" : ""}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
+      `${test ? "talk-meta-test" : "talk-meta"} pv${PV}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
     );
     const nextArgs = (): string[] => (payload.ids ? ["next", "--ids", ...payload.ids.map(String)] : ["next"]);
     const pending = yield* step.try(
@@ -899,7 +895,7 @@ const parentBody = (test: boolean, child: any) =>
 const ParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
   usage_wait: Schema.optional(Schema.String),
-  work: Schema.optional(Schema.String), // WORK (default) or CONTROL_WORK (§6 topics control)
+  work: Schema.optional(Schema.String), // WORK (the default and the only folder accepted)
 });
 const TestParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),

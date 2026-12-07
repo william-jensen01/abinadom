@@ -11,8 +11,6 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 write inputs/<id>.json, the prompt copy and
                                 manifest.json. Run by hand, from the shell. In a
                                 git worktree point SCI_DB_DIR at the real dbs.
-                                --topics-control hides the official topics (§6),
-                                for the control's own --work folder
   next [--ids ...]              print the pending talk ids (JSON list); an
                                 empty --ids means none, not all
   claim --run R <ids>           validate any raw/ left waiting, then write
@@ -39,20 +37,9 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 runs, agent_failures)
   labels                        measure the official preview/kicker kinds of
                                 every GC talk (§1) into <measured>/labels.json
-  sample [--seed N]             draw the §6 pilot sample into
-                                <measured>/sample/pilot50.json
-  sample --base pilot50.json --per-group 30 --seed N --out pilot200.json
-                                draw more talks the same way, leaving out the
-                                base sample and --exclude-from files, and write
-                                both sets, marked
-  score-labels                  compare Haiku's labels with <measured>/labels.json
-  sample-topics-control         draw the §6 topics control (20 talks, 2010+, seed
-                                20261201) into <measured>/sample/topics_control.json
-  score-topics                  the control's generated topics against the official
-                                ones (run with --work /srv/projects/talk-metadata-control)
-
---measured (default /srv/projects/talk-metadata-measured) must be outside the
-work folder: the agents run in the work folder with full access.
+                                (--measured, default /srv/projects/talk-metadata-measured,
+                                must be outside the work folder: the agents run
+                                in the work folder with full access)
   testwork --out DIR            a throwaway work folder for the fake-agent
                                 workflow tests (talk-meta-test)
   version                       the api the workflow checks before it starts
@@ -67,10 +54,8 @@ work folder: the agents run in the work folder with full access.
                                 the speaker check and passes today, when it differs
                                 from the final only in search_terms (keeps the
                                 replaced final under provenance `superseded`)
-  cf-scan [--ids ...]           count invisible format characters (Unicode Cf)
-                                in the inputs; the checks drop them
 
-labels, sample and prepare read the dbs (set SCI_DB_DIR in a worktree); the
+labels and prepare read the dbs (set SCI_DB_DIR in a worktree); the
 other commands touch only the work folder.
 
 Every write goes to a temp file that is then renamed into place, and running
@@ -108,9 +93,7 @@ MAX_ATTEMPTS = 2  # one try plus one retry with the errors in the brief (§3)
 # Outright agent failures (timeout, session error; not usage limits) before a talk
 # is parked: `next` and `claim` leave it out until agent_failures/<id>.json is removed.
 MAX_AGENT_FAILURES = 2
-DEFAULT_MEASURED = Path("/srv/projects/talk-metadata-measured")  # labels and sample: outside the agents' folder
-# §6 topics control: its own work folder, so its answers never sit in the real final/ that the loader copies.
-DEFAULT_CONTROL_WORK = Path("/srv/projects/talk-metadata-control")
+DEFAULT_MEASURED = Path("/srv/projects/talk-metadata-measured")  # labels: outside the agents' folder
 
 ALWAYS = ["content_type", "likely_questions", "stories", "search_terms"]
 OFFICIAL = ["preview", "kicker", "topics"]
@@ -221,7 +204,7 @@ def drop_cf(s: str) -> str:
     """s without Unicode format characters (category Cf: U+FEFF, U+00AD soft hyphen,
     zero-width and bidi marks). They're invisible, so a quote copied from the talk
     as it reads can't hold them, while some inputs do: 8452 P2 has "Sacred
-    Grove\ufeff\ufeff—namely" (v9 review S3; `cf-scan` counts them)."""
+    Grove\ufeff\ufeff—namely" (v9 review S3)."""
     if s.isascii():
         return s
     return "".join(c for c in s if c < "\x80" or unicodedata.category(c) != "Cf")
@@ -424,13 +407,11 @@ def is_junk_paragraph(text: str) -> bool:
 
 
 def build_input(tid: int, row: Dict[str, Any], role: Optional[str], paragraphs: List[str],
-                topic_list: List[str], topics_control: bool = False) -> Dict[str, Any]:
-    """The input for one talk. topics_control (§6): the official topics are
-    hidden (official.topics [] and "topics" in official_missing, exactly as for
-    a talk that has none), so the generated ones can be scored against them."""
+                topic_list: List[str]) -> Dict[str, Any]:
+    """The input for one talk."""
     preview = unescape(row.get("talk_preview"))
     kicker = unescape(row.get("kicker"))
-    topics = [] if topics_control else [unescape(t) for t in (row.get("topics_str") or "").split("|") if t.strip()]
+    topics = [unescape(t) for t in (row.get("topics_str") or "").split("|") if t.strip()]
     official = {"preview": preview, "kicker": kicker, "topics": topics}
     missing = [f for f in OFFICIAL if not official[f]]
     given = unescape(row.get("speaker_given_names")) or ""
@@ -471,9 +452,9 @@ def topic_names() -> List[str]:
     return sorted(unescape(r["name"]) for r in core_db.select("SELECT name FROM conference_topic"))
 
 
-def build_inputs(ids: Iterable[int], topic_list: Optional[List[str]] = None, topics_control: bool = False):
+def build_inputs(ids: Iterable[int], topic_list: Optional[List[str]] = None):
     """Yield (talk_id, input dict or None, error or None): exactly what `prepare`
-    writes to inputs/<id>.json. `labels` and `sample` read talks through this
+    writes to inputs/<id>.json. `labels` reads talks through this
     too, so the measurement sees the same text Haiku does."""
     # The dbs are read only here, through the pipeline's own read-only Database
     # instances and extractors (fetch_talk_by_id, process_talk_paragraphs).
@@ -499,22 +480,14 @@ def build_inputs(ids: Iterable[int], topic_list: Optional[List[str]] = None, top
             yield tid, None, "no paragraphs: " + "; ".join(warnings)
             continue
         yield tid, build_input(tid, row, unescape(role_row["role"]) if role_row else None,
-                               [p.text for p in tp.paragraphs], topic_list, topics_control), None
+                               [p.text for p in tp.paragraphs], topic_list), None
 
 
-def cmd_prepare(work: Work, ids: List[int], topics_control: bool = False) -> Dict[str, Any]:
-    """topics_control (§6): inputs with the official topics hidden, for the
-    control's own work folder. Refused for the real work folder, and a folder
-    is either a control folder or not (manifest `topics_control`)."""
-    if topics_control and work.root.resolve() == DEFAULT_WORK.resolve():
-        raise SystemExit(f"--topics-control refuses the real work folder {DEFAULT_WORK}; use {DEFAULT_CONTROL_WORK}")
-    if work.manifest.exists() and bool(read_json(work.manifest).get("topics_control")) != topics_control:
-        raise SystemExit(f"{work.root} is {'not ' if topics_control else ''}a topics-control folder per its manifest; "
-                         f"{'drop' if topics_control else 'add'} --topics-control or use another --work")
+def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
     topic_list = topic_names()
     prompt = PROMPT_SRC.read_bytes()
     written, unchanged, errors = [], [], {}
-    for tid, data, err in build_inputs(ids, topic_list, topics_control):
+    for tid, data, err in build_inputs(ids, topic_list):
         if err:
             errors[tid] = err
             continue
@@ -529,7 +502,6 @@ def cmd_prepare(work: Work, ids: List[int], topics_control: bool = False) -> Dic
         "prompt_sha256": sha256_bytes(prompt),
         "topic_list_sha256": sha256_bytes("\n".join(topic_list).encode("utf-8")),
         "topic_count": len(topic_list),
-        "topics_control": topics_control,
     }
     write_atomic(work.manifest, dump(manifest))
     return {"written": written, "unchanged": unchanged, "errors": errors, "manifest": manifest}
@@ -1249,33 +1221,6 @@ def cmd_restore_earlier(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
     return out
 
 
-def cmd_cf_scan(work: Work, ids: Optional[List[int]] = None) -> Dict[str, Any]:
-    """Unicode format characters (category Cf) in the inputs, by character and by
-    talk (e.g. U+FEFF). The checks drop
-    them (drop_cf); run this after the full `prepare` to see what's there."""
-    by_char: Dict[str, int] = {}
-    talks: Dict[int, Dict[str, int]] = {}
-
-    def walk(v: Any, tid: int) -> None:
-        if isinstance(v, str):
-            for c in v:
-                if c >= "\x80" and unicodedata.category(c) == "Cf":
-                    k = f"U+{ord(c):04X} {unicodedata.name(c, '?')}"
-                    by_char[k] = by_char.get(k, 0) + 1
-                    talks.setdefault(tid, {})[k] = talks.setdefault(tid, {}).get(k, 0) + 1
-        elif isinstance(v, dict):
-            for x in v.values():
-                walk(x, tid)
-        elif isinstance(v, list):
-            for x in v:
-                walk(x, tid)
-
-    pool = work.input_ids() if ids is None else [t for t in ids if work.input(t).exists()]
-    for tid in pool:
-        walk(read_json(work.input(tid)), tid)
-    return {"inputs": len(pool), "talks_with_cf": len(talks), "by_char": by_char, "talks": talks}
-
-
 # ---------------------------------------------------------------------------
 # Measured labels (§1, §6 label check)
 # ---------------------------------------------------------------------------
@@ -1408,174 +1353,6 @@ def measure_labels(inp: Dict[str, Any]) -> Dict[str, Any]:
         out.update(kicker_kind=kind, kicker_basis=basis, kicker_hit=f["hit"],
                    kicker_pattern=pat if kind == "editorial_note" else None)
     return out
-
-
-# ---------------------------------------------------------------------------
-# The pilot sample (§6)
-# ---------------------------------------------------------------------------
-
-SAMPLE_SEED = 20261130
-SAMPLE_PER_GROUP = 10
-SMOKE_TEST_IDS = (1158, 2459, 8844)
-LONGEST_N = 10  # "the longest talks": the 10 longest GC talks by words
-
-# Non-sermons (§4.1 content types other than sermon), detected from the input.
-# Proven against all 5,911 GC talks: `sample` writes everything it finds to
-# sample/nonsermons.json.
-# Vote wording; a talk with 2 or more of these presents names for a vote (one
-# alone is a sermon that mentions or embeds a vote: 7025, 3125).
-SUSTAIN_VOTE = re.compile(
-    r"(?:signify|manifest(?: it)?)(?: your [a-z]+)? by (?:the )?uplifted hand|by raising (?:your|the) right hand"
-    r"|it is proposed that .{0,160}?be sustained|(?:all|those) (?:who are )?in favor,? (?:please |may |will )?"
-    r"(?:manifest|signify|indicate|show)|any (?:who (?:may )?be )?opposed,? (?:may|by the same sign|please)"
-    r"|those opposed,? (?:if any,? )?(?:may|by the same sign|please)|we propose that .{0,120}?(?:be sustained|sustain)", re.I)
-SUSTAIN_MIN_VOTES = 2
-PROCEDURE_TITLE = re.compile(r"^(solemn assembly|hosanna shout)$", re.I)
-REPORT_TITLE = re.compile(r"^(a )?report (from|of|on)\b|: a report$|auditing|statistical report", re.I)
-REPORT_TEXT = re.compile(r"auditing department|audit(ing)? committee|church auditing|following statistical report", re.I)
-READ_FOR_TEXT = re.compile(r"\b(his|her|this) (message|address|remarks) (was|were|is|will be) read by\b", re.I)
-REMARKS_TITLE = re.compile(
-    r"^(welcome( to conference| message)?|(opening|closing|concluding|introductory) (remarks|message|address)"
-    r"|introduction|(a word of )?benediction|invocation|remarks|(until|till) (we meet again|again we meet)"
-    r"|a word at closing)$", re.I)
-BRIEF_MAX_WORDS = 1000
-
-
-def talk_words(inp: Dict[str, Any]) -> int:
-    return sum(words(p["text"]) for p in inp["paragraphs"])
-
-
-def nonsermon_kind(inp: Dict[str, Any], labels: Dict[str, Any]) -> Optional[str]:
-    """sustaining | report | read_for_speaker | brief_remarks | None (§4.1), first match wins."""
-    title = inp.get("title") or ""
-    text = " ".join(p["text"] for p in inp["paragraphs"])
-    first2 = " ".join(p["text"] for p in inp["paragraphs"][:2])
-    n = talk_words(inp)
-    official = " ".join(x for x in (inp["official"].get("preview"), inp["official"].get("kicker")) if x)
-    if PROCEDURE_TITLE.match(title) or len(SUSTAIN_VOTE.findall(text)) >= SUSTAIN_MIN_VOTES:
-        return "sustaining"
-    if REPORT_TITLE.search(title) or REPORT_TEXT.search(first2):
-        return "report"
-    if re.search(r"^\(?read by\b", official, re.I) or READ_FOR_TEXT.search(first2):
-        return "read_for_speaker"
-    if REMARKS_TITLE.match(title.strip()) and n < BRIEF_MAX_WORDS:
-        return "brief_remarks"
-    return None
-
-
-SAMPLE_GROUPS = [
-    ("pre1971", "1942–1970, no Church data: session year 1970 or earlier and the official preview, kicker and topics all missing"),
-    ("opening_lines", "1970s–80s, opening-line previews: session year 1971–1989 and the measured official preview kind is opening_lines"),
-    ("1990s", "1990s: session year 1990–1999"),
-    ("2010plus", "2010+, the control: session year 2010 or later"),
-    ("nonsermon", "Non-sermons: a detected non-sermon kind (sustaining, report, read_for_speaker, brief_remarks) "
-                  "or a measured editorial_note preview or kicker (except the 1991–1997 \"delivers a message titled\" "
-                  "previews, which stay in their year group); any year. Drawn round-robin over the five "
-                  "sub-kinds (sustaining, report, read_for_speaker, brief_remarks, editorial_note), at random "
-                  "within each, so the 10 cover them all."),
-]
-NONSERMON_SUBKINDS = ["sustaining", "report", "read_for_speaker", "brief_remarks", "editorial_note"]
-
-
-def group_editorial(lab: Dict[str, Any]) -> bool:
-    """An editorial note that puts a talk in the non-sermon group: any measured
-    editorial_note preview or kicker except the 1991–1997 "X delivers a message
-    titled …" line. That line is the decade's normal preview (442 talks), so
-    those talks stay in their year group; taking them out would leave the
-    1990s group with 282 talks that don't represent the decade."""
-    return (lab.get("kicker_kind") == "editorial_note"
-            or (lab.get("preview_kind") == "editorial_note" and lab.get("preview_pattern") != "message_titled"))
-
-
-def sample_group(inp: Dict[str, Any], lab: Dict[str, Any], ns: Optional[str]) -> Optional[str]:
-    """The one group a talk belongs to, or None. The non-sermon group is tested
-    first, and the year ranges don't overlap, so the groups are disjoint."""
-    year = int((inp.get("date") or "0")[:4])
-    if ns or group_editorial(lab):
-        return "nonsermon"
-    if year <= 1970 and len(inp["official_missing"]) == len(OFFICIAL):
-        return "pre1971"
-    if 1971 <= year <= 1989 and lab.get("preview_kind") == "opening_lines":
-        return "opening_lines"
-    if 1990 <= year <= 1999:
-        return "1990s"
-    if year >= 2010:
-        return "2010plus"
-    return None
-
-
-def draw_sample(talks: Dict[int, Dict[str, Any]], seed: int = SAMPLE_SEED, per_group: int = SAMPLE_PER_GROUP,
-                exclude: Iterable[int] = SMOKE_TEST_IDS, min_untitled: int = 0) -> Dict[str, Any]:
-    """talks: {id: {group, subkind, words, editorial[, untitled]}}. Deterministic for a seed.
-    min_untitled: force in "Untitled" talks (§4.8, the generated title) until the draw holds that many;
-    0 (pilot50's draw) leaves the random sequence as it was."""
-    import random
-    rng = random.Random(seed)
-    excluded = set(exclude)
-    pools: Dict[str, List[int]] = {g: [] for g, _ in SAMPLE_GROUPS}
-    for tid in sorted(talks):
-        g = talks[tid]["group"]
-        if g and tid not in excluded:
-            pools[g].append(tid)
-    chosen: Dict[str, List[int]] = {}
-    for g, _ in SAMPLE_GROUPS:
-        if g != "nonsermon":
-            chosen[g] = sorted(rng.sample(pools[g], per_group))
-            continue
-        sub = {k: [t for t in pools[g] if talks[t]["subkind"] == k] for k in NONSERMON_SUBKINDS}
-        for k in sub:
-            rng.shuffle(sub[k])
-        picked: List[int] = []
-        while len(picked) < per_group and any(sub.values()):
-            for k in NONSERMON_SUBKINDS:
-                if sub[k] and len(picked) < per_group:
-                    picked.append(sub[k].pop())
-        chosen[g] = sorted(picked)
-
-    forced: List[Dict[str, Any]] = []
-    everyone = [t for ts in chosen.values() for t in ts]
-    # At least one of the longest talks (§2 max 6,859 words; the §6 100k-token gate).
-    by_len = sorted((t for t in talks if t not in excluded), key=lambda t: (-talks[t]["words"], t))
-    longest = by_len[:LONGEST_N]
-    if not set(longest) & set(everyone):
-        pick = next(t for t in by_len if talks[t]["group"])  # the longest talk that is in a group
-        forced.append(_force(chosen, talks, pick, rng, "one of the longest talks" if pick in longest
-                             else f"the longest talk in any group ({talks[pick]['words']} words)", forced))
-        everyone = [t for ts in chosen.values() for t in ts]
-    # At least one official preview or kicker that is an editorial note.
-    if not any(talks[t]["editorial"] for t in everyone):
-        pick = rng.choice(sorted(t for t in talks if talks[t]["editorial"] and talks[t]["group"] and t not in excluded))
-        forced.append(_force(chosen, talks, pick, rng, "an editorial-note preview or kicker", forced))
-    # At least min_untitled "Untitled" talks (pilot200, 2026-12-02): a drawn Untitled talk is never swapped out.
-    while min_untitled:
-        everyone = [t for ts in chosen.values() for t in ts]
-        have = [t for t in everyone if talks[t].get("untitled")]
-        if len(have) >= min_untitled:
-            break
-        cands = sorted(t for t in talks if talks[t].get("untitled") and talks[t]["group"] and t not in excluded
-                       and t not in everyone)
-        if not cands:
-            break
-        forced.append(_force(chosen, talks, rng.choice(cands), rng, f"at least {min_untitled} Untitled talks", forced,
-                             protect=set(have)))
-    return {"chosen": chosen, "forced": forced, "longest": longest,
-            "pool_sizes": {g: len(p) for g, p in pools.items()}}
-
-
-def _force(chosen: Dict[str, List[int]], talks: Dict[int, Dict[str, Any]], pick: int, rng, why: str,
-           already: List[Dict[str, Any]], protect: Iterable[int] = ()) -> Dict[str, Any]:
-    """Put pick in its group in place of a drawn talk. Never swaps out a talk
-    forced in earlier; in the non-sermon group it replaces a talk of the same
-    sub-kind when there is one, so the round-robin's spread stays as it was."""
-    g = talks[pick]["group"]
-    keep = {f["talk_id"] for f in already} | set(protect)
-    cands = [t for t in chosen[g] if t not in keep]
-    if g == "nonsermon":
-        same = [t for t in cands if talks[t]["subkind"] == talks[pick]["subkind"]]
-        cands = same or cands
-    out = rng.choice(cands)
-    chosen[g] = sorted([t for t in chosen[g] if t != out] + [pick])
-    return {"talk_id": pick, "group": g, "replaced": out, "why": why}
 
 
 # ---------------------------------------------------------------------------
@@ -2056,7 +1833,7 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 
 
 # ---------------------------------------------------------------------------
-# labels / sample / score-labels / testwork / version
+# labels / testwork / version
 # ---------------------------------------------------------------------------
 
 # Raised when the workflow needs a command or output this script didn't have
@@ -2073,8 +1850,7 @@ LABELS_TEXT_SOURCE = (
     "read the same thing. Official preview and kicker come from core db talk_metadata (html-unescaped), "
     "paragraphs from content db via process_talk_paragraphs. The stored kickers still have the glued-text "
     "extraction bug that PR #29 fixed in code (and #32's footnote fix is pending): they change only when the "
-    "build reruns. After that, rerun `labels` and `prepare`; score-labels flags a label whose input_sha256 "
-    "no longer matches the talk's input. Matching ignores parenthetical or glued scripture citations "
+    "build reruns. After that, rerun `labels` and `prepare`. Matching ignores parenthetical or glued scripture citations "
     "(strip_citations); nothing is stripped from stored data or inputs."
 )
 
@@ -2097,19 +1873,14 @@ def spec_method(inp: Dict[str, Any]) -> Dict[str, Optional[str]]:
 
 
 def survey(ids: Optional[Iterable[int]] = None):
-    """Every GC talk (or ids) through build_inputs, with its measured labels,
-    the input's sha256, words, non-sermon kind and sample group."""
+    """Every GC talk (or ids) through build_inputs, with its measured labels
+    and the input's sha256."""
     for tid, inp, err in build_inputs(gc_talk_ids() if ids is None else ids):
         if err:
             yield {"talk_id": tid, "error": err}
             continue
-        lab = measure_labels(inp)
-        ns = nonsermon_kind(inp, lab)
         yield {
-            "talk_id": tid, "inp": inp, "labels": lab, "input_sha256": sha256_bytes(dump(inp)),
-            "words": talk_words(inp), "nonsermon": ns, "group": sample_group(inp, lab, ns),
-            "subkind": ns or ("editorial_note" if group_editorial(lab) else None),
-            "editorial": "editorial_note" in (lab.get("preview_kind"), lab.get("kicker_kind")),
+            "talk_id": tid, "inp": inp, "labels": measure_labels(inp), "input_sha256": sha256_bytes(dump(inp)),
             "spec": spec_method(inp),
         }
 
@@ -2154,11 +1925,11 @@ def cmd_surname_words(out: Path = SURNAME_WORDS, ids: Optional[List[int]] = None
 
 
 def outside_work(work: Work, path: Path) -> Path:
-    """Measured labels and the sample stay out of the agents' project folder,
+    """Measured labels stay out of the agents' project folder,
     where a full-access agent could read them and bias the label check."""
     p, root = Path(path).resolve(), work.root.resolve()
     if p == root or root in p.parents:
-        raise SystemExit(f"{path} is inside the work folder {work.root}; measured labels and the sample go outside it "
+        raise SystemExit(f"{path} is inside the work folder {work.root}; measured labels go outside it "
                          f"(default {DEFAULT_MEASURED})")
     return Path(path)
 
@@ -2217,235 +1988,6 @@ def cmd_labels(work: Work, measured: Path = DEFAULT_MEASURED, out_path: Optional
     return {k: v for k, v in doc.items() if k not in ("labels", "text_source")} | {"path": str(out_path)}
 
 
-def cmd_sample(work: Work, measured: Path = DEFAULT_MEASURED, seed: int = SAMPLE_SEED,
-               out_path: Optional[Path] = None, per_group: int = SAMPLE_PER_GROUP,
-               base: Optional[Path] = None, exclude_from: Iterable[Path] = (), min_untitled: int = 0) -> Dict[str, Any]:
-    """Draw the §6 pilot sample (10 talks per group) and write <measured>/sample/pilot50.json,
-    plus nonsermons.json beside it with every talk the non-sermon heuristic found.
-
-    With `base` (an earlier sample, e.g. pilot50.json): draw `per_group` more per group the same way
-    (draw_sample, same groups, round-robin and forcing), leaving out the base's talks, the smoke-test
-    talks and every talk in the `exclude_from` files, and write both sets to out_path, each row marked
-    with its `set` (the base file's stem, or "new"). nonsermons.json is left as it is."""
-    if base is not None and out_path is None:
-        raise SystemExit("sample --base needs --out (the base sample is never overwritten)")
-    out_path = outside_work(work, out_path or Path(measured) / "sample" / "pilot50.json")
-    base_doc = read_json(Path(base)) if base is not None else None
-    if base_doc is not None and Path(base).resolve() == Path(out_path).resolve():
-        raise SystemExit("sample --out must differ from --base")
-    base_ids = list(base_doc["ids"]) if base_doc else []
-    other_ids: Dict[str, List[int]] = {str(f): list(read_json(Path(f))["ids"]) for f in exclude_from}
-    excluded = sorted(set(SMOKE_TEST_IDS) | set(base_ids) | {t for ids in other_ids.values() for t in ids})
-    talks, info = {}, {}
-    for t in survey():
-        if "error" in t:
-            continue
-        tid, inp = t["talk_id"], t["inp"]
-        talks[tid] = {k: t[k] for k in ("group", "subkind", "words", "editorial")}
-        if inp.get("title") == UNTITLED:
-            talks[tid]["untitled"] = True
-        info[tid] = {"date": inp.get("date"), "title": inp.get("title"), "speaker": inp.get("speaker_name"),
-                     "words": t["words"], "nonsermon": t["nonsermon"], "group": t["group"], "subkind": t["subkind"],
-                     "preview_kind": t["labels"]["preview_kind"], "kicker_kind": t["labels"]["kicker_kind"],
-                     "preview_pattern": t["labels"].get("preview_pattern"),
-                     "official_missing": inp["official_missing"]}
-    drawn = draw_sample(talks, seed, per_group, exclude=excluded, min_untitled=min_untitled)
-    rows = [{"talk_id": tid, **info[tid]} for g, _ in SAMPLE_GROUPS for tid in drawn["chosen"][g]]
-    from collections import Counter
-    doc = {
-        "seed": seed,
-        "generated_at": now_iso(),
-        "label_heuristic_version": LABEL_HEURISTIC_VERSION,
-        "per_group": per_group,
-        "excluded": list(SMOKE_TEST_IDS) if base_doc is None and not other_ids else excluded,
-        "groups": [{"group": g, "definition": d, "pool": drawn["pool_sizes"][g], "ids": drawn["chosen"][g]}
-                   for g, d in SAMPLE_GROUPS],
-        "no_group": sum(1 for t in talks.values() if not t["group"]),
-        "forced": drawn["forced"],
-        "longest_talks": [{"talk_id": t, "words": talks[t]["words"], "group": talks[t]["group"]} for t in drawn["longest"]],
-        "ids": [r["talk_id"] for r in rows],
-        "talks": rows,
-    }
-    if base_doc is not None:
-        name = Path(base).stem
-        new_ids = doc["ids"]
-        doc = {
-            "seed": seed,
-            "generated_at": doc["generated_at"],
-            "label_heuristic_version": LABEL_HEURISTIC_VERSION,
-            "method": f"the {name} talks, plus {per_group} new talks per group drawn by draw_sample (the §6 groups, "
-                      f"round-robin over the non-sermon sub-kinds, forcing; at least {min_untitled} Untitled talks) "
-                      f"with seed {seed}, leaving out "
-                      f"the {name} talks, the smoke-test talks and every talk in: {', '.join(other_ids) or 'nothing else'}",
-            "sets": {name: base_ids, "new": new_ids},
-            "base": {"path": str(base), "seed": base_doc.get("seed"), "per_group": base_doc.get("per_group"),
-                     "groups": base_doc.get("groups")},
-            "new": dict({k: doc[k] for k in ("per_group", "excluded", "groups", "no_group", "forced", "longest_talks")},
-                        min_untitled=min_untitled),
-            "untitled": {name: [r["talk_id"] for r in base_doc["talks"] if r.get("title") == UNTITLED],
-                         "new": [r["talk_id"] for r in rows if r.get("title") == UNTITLED]},
-            "ids": base_ids + new_ids,
-            "talks": [dict(r, set=name) for r in base_doc["talks"]] + [dict(r, set="new") for r in rows],
-        }
-        write_atomic(out_path, dump(doc))
-        return {"path": str(out_path), "seed": seed, "ids": new_ids, "forced": drawn["forced"],
-                "groups": {g["group"]: g["ids"] for g in doc["new"]["groups"]}, "untitled": doc["untitled"]}
-    write_atomic(out_path, dump(doc))
-    ns = [{"talk_id": tid, **i} for tid, i in sorted(info.items()) if i["nonsermon"]]
-    write_atomic(out_path.parent / "nonsermons.json", dump({
-        "definition": "nonsermon_kind() in scripts/talk_metadata.py; first match of sustaining, report, "
-                      "read_for_speaker, brief_remarks",
-        "counts": dict(Counter(i["nonsermon"] for i in ns)), "talks": ns}))
-    return {"path": str(out_path), "seed": seed, "ids": doc["ids"], "forced": drawn["forced"],
-            "groups": {g["group"]: g["ids"] for g in doc["groups"]}}
-
-
-def cmd_score_labels(work: Work, measured: Path = DEFAULT_MEASURED, labels_path: Optional[Path] = None,
-                     ids: Optional[List[int]] = None) -> Dict[str, Any]:
-    """Compare Haiku's official_*_kind labels in final/ and failed/ (every attempt,
-    provenance.earlier_attempts included) with the measured labels (§6 label
-    check) and list every disagreement for hand reading."""
-    labels_path = labels_path or Path(measured) / "labels.json"
-    doc = read_json(labels_path)
-    labels = doc["labels"]
-    pool = work.input_ids() if ids is None else ids
-    tally = {f: {"final": {"agree": 0, "disagree": 0}, "all_attempts": {"agree": 0, "disagree": 0}}
-             for f in ("preview", "kicker")}
-    confusion: Dict[str, Dict[str, int]] = {"preview": {}, "kicker": {}}
-    disagreements, unlabelled, stale = [], [], []
-    for tid in pool:
-        if not work.input(tid).exists():
-            continue
-        lab = labels.get(str(tid))
-        atts = [a for a in _attempts(work, tid) if isinstance(a["raw"], dict)]
-        if not atts:
-            continue
-        if lab is None:
-            unlabelled.append(tid)  # no official preview or kicker: nothing to compare
-            continue
-        changed = lab.get("input_sha256") != work.input_sha(tid)
-        if changed:
-            stale.append(tid)
-        last = max(a["attempt"] or 0 for a in atts)
-        for a in atts:
-            for f in ("preview", "kicker"):
-                want = lab.get(f"{f}_kind")
-                got = a["raw"].get(f"official_{f}_kind")
-                gen = PREVIEW_GENERATED_FOR if f == "preview" else KICKER_GENERATED_FOR
-                if want is None:
-                    continue
-                ok = got == want
-                tally[f]["all_attempts"]["agree" if ok else "disagree"] += 1
-                is_final = a["status"] == "final" or (a["attempt"] == last and a["status"] == "failed")
-                if is_final:
-                    tally[f]["final"]["agree" if ok else "disagree"] += 1
-                    key = f"measured {want} / haiku {got}"
-                    confusion[f][key] = confusion[f].get(key, 0) + 1
-                if not ok:
-                    disagreements.append({
-                        "talk_id": tid, "field": f, "attempt": a["attempt"], "status": a["status"],
-                        "haiku": got, "measured": want, "measured_basis": lab.get(f"{f}_basis"),
-                        # Whether the two labels call for the same thing: generate alongside, or not.
-                        "same_generate": (got in gen) == (want in gen),
-                        "measured_ambiguous": lab.get("ambiguous", []),
-                        "official": lab.get(f"official_{f}"), "date": lab.get("date"),
-                        "input_changed_since_measured": changed,
-                    })
-    return {"labels": str(labels_path), "heuristic_version": doc.get("heuristic_version"),
-            "tally": tally, "confusion_final": confusion, "disagreements": disagreements,
-            "no_official_value": unlabelled, "input_changed_since_measured": stale}
-
-
-# ---------------------------------------------------------------------------
-# §6 topics control
-# ---------------------------------------------------------------------------
-
-TOPICS_CONTROL_SEED = 20261201
-TOPICS_CONTROL_N = 20
-TOPICS_CONTROL_FROM_YEAR = 2010
-TOPICS_PRECISION_MIN = 0.60  # share of generated topics that are in the official list
-TOPICS_RECALL_MIN = 0.50  # share of official topics recovered
-
-
-def draw_topics_control(talks: Dict[int, Dict[str, Any]], seed: int = TOPICS_CONTROL_SEED,
-                        n: int = TOPICS_CONTROL_N, exclude: Iterable[int] = ()) -> Dict[str, Any]:
-    """talks: {id: {year, topics}}. The pool is every talk from 2010 on with at
-    least one official topic, minus `exclude`; drawn like `sample` (sorted pool,
-    random.Random(seed).sample), so the same seed gives the same talks."""
-    import random
-    excluded = set(exclude)
-    pool = sorted(t for t, v in talks.items()
-                  if v["year"] >= TOPICS_CONTROL_FROM_YEAR and v["topics"] and t not in excluded)
-    return {"pool": len(pool), "ids": sorted(random.Random(seed).sample(pool, n))}
-
-
-def cmd_sample_topics_control(work: Work, measured: Path = DEFAULT_MEASURED, seed: int = TOPICS_CONTROL_SEED,
-                              n: int = TOPICS_CONTROL_N, out_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Draw the §6 topics control into <measured>/sample/topics_control.json,
-    with each talk's official topics: outside both work folders, because the
-    control inputs hide them. The pilot sample and smoke-test talks are left out."""
-    out_path = outside_work(Work(DEFAULT_CONTROL_WORK), outside_work(work, out_path or Path(measured) / "sample" / "topics_control.json"))
-    pilot = Path(measured) / "sample" / "pilot50.json"
-    exclude = set(SMOKE_TEST_IDS) | (set(read_json(pilot)["ids"]) if pilot.exists() else set())
-    talks, info = {}, {}
-    for tid, inp, err in build_inputs(gc_talk_ids()):
-        if err:
-            continue
-        talks[tid] = {"year": int((inp.get("date") or "0")[:4]), "topics": inp["official"]["topics"]}
-        info[tid] = {"date": inp.get("date"), "title": inp.get("title"), "speaker": inp.get("speaker_name")}
-    drawn = draw_topics_control(talks, seed, n, exclude)
-    doc = {
-        "seed": seed, "generated_at": now_iso(), "n": n, "from_year": TOPICS_CONTROL_FROM_YEAR,
-        "definition": f"GC talks from {TOPICS_CONTROL_FROM_YEAR} on with at least one official topic, minus the "
-                      "pilot sample (pilot50.json) and the smoke-test talks; draw_topics_control() in talk_metadata.py",
-        "pool": drawn["pool"], "excluded": sorted(exclude), "ids": drawn["ids"],
-        "talks": [{"talk_id": t, **info[t], "official_topics": talks[t]["topics"]} for t in drawn["ids"]],
-    }
-    write_atomic(out_path, dump(doc))
-    return {"path": str(out_path), "seed": seed, "pool": drawn["pool"], "ids": drawn["ids"]}
-
-
-def cmd_score_topics(work: Work, measured: Path = DEFAULT_MEASURED, control_path: Optional[Path] = None) -> Dict[str, Any]:
-    """§6 topics control: per talk and overall, the share of generated topics
-    that are in the official list (target >= 60%) and the share of official
-    topics recovered (target >= 50%). Reads final/ of the control work folder;
-    talks without a final answer are listed, not scored."""
-    if not (work.manifest.exists() and read_json(work.manifest).get("topics_control")):
-        raise SystemExit(f"{work.root} is not a topics-control folder (manifest topics_control); "
-                         f"run with --work {DEFAULT_CONTROL_WORK}")
-    doc = read_json(control_path or Path(measured) / "sample" / "topics_control.json")
-    per, unscored = [], {}
-    for t in doc["talks"]:
-        tid, off = t["talk_id"], list(t["official_topics"])
-        if not work.input(tid).exists():
-            unscored[tid] = "no input"
-            continue
-        st = work.status(tid)
-        if st != "final":
-            unscored[tid] = st
-            continue
-        gen = read_json(work.final(tid)).get("topics") or []
-        hit = [x for x in gen if x in off]
-        per.append({"talk_id": tid, "generated": gen, "official": off, "matched": hit,
-                    "in_official": round(len(hit) / len(gen), 3) if gen else None,
-                    "recovered": round(len(set(hit)) / len(off), 3) if off else None})
-    g = sum(len(p["generated"]) for p in per)
-    o = sum(len(p["official"]) for p in per)
-    m = sum(len(p["matched"]) for p in per)
-    rec = sum(len(set(p["matched"])) for p in per)
-    overall = {
-        "talks_scored": len(per),
-        "generated": g, "official": o, "matched": m,
-        "in_official": round(m / g, 3) if g else None,
-        "recovered": round(rec / o, 3) if o else None,
-        "targets": {"in_official": TOPICS_PRECISION_MIN, "recovered": TOPICS_RECALL_MIN},
-    }
-    overall["pass"] = bool(g and o and overall["in_official"] >= TOPICS_PRECISION_MIN
-                           and overall["recovered"] >= TOPICS_RECALL_MIN)
-    return {"control": str(control_path or Path(measured) / "sample" / "topics_control.json"),
-            "overall": overall, "talks": per, "not_scored": unscored}
-
-
 def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = None) -> Dict[str, Any]:
     """A synthetic work folder for plumbing tests with a fake agent: for each
     current final/ record in src, `copies` new talks (id 900000 + 10000*k + id)
@@ -2498,12 +2040,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--work", type=Path, default=DEFAULT_WORK, help=f"work folder (default {DEFAULT_WORK})")
     ap.add_argument("--measured", type=Path, default=DEFAULT_MEASURED,
-                    help=f"measured labels and the sample, outside the work folder (default {DEFAULT_MEASURED})")
+                    help=f"measured labels, outside the work folder (default {DEFAULT_MEASURED})")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--ids", type=int, nargs="+", required=True)
-    p.add_argument("--topics-control", action="store_true",
-                   help=f"hide the official topics (§6 control); for its own --work, e.g. {DEFAULT_CONTROL_WORK}")
     p = sub.add_parser("next")
     p.add_argument("--ids", type=int, nargs="*")
     p = sub.add_parser("claim")
@@ -2527,24 +2067,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("labels")
     p.add_argument("--out", type=Path)
     p.add_argument("--ids", type=int, nargs="*")
-    p = sub.add_parser("sample")
-    p.add_argument("--seed", type=int, default=SAMPLE_SEED)
-    p.add_argument("--out", type=Path)
-    p.add_argument("--per-group", type=int, default=SAMPLE_PER_GROUP)
-    p.add_argument("--base", type=Path, help="an earlier sample (e.g. pilot50.json): its talks are left out of the "
-                                             "draw and written alongside, marked")
-    p.add_argument("--exclude-from", type=Path, nargs="*", default=[],
-                   help="sample files (with `ids`) whose talks are left out, e.g. topics_control.json")
-    p.add_argument("--min-untitled", type=int, default=0, help="force in Untitled talks until the draw holds this many")
-    p = sub.add_parser("score-labels")
-    p.add_argument("--labels", type=Path)
-    p.add_argument("--ids", type=int, nargs="*")
-    p = sub.add_parser("sample-topics-control")
-    p.add_argument("--seed", type=int, default=TOPICS_CONTROL_SEED)
-    p.add_argument("--n", type=int, default=TOPICS_CONTROL_N)
-    p.add_argument("--out", type=Path)
-    p = sub.add_parser("score-topics")
-    p.add_argument("--control", type=Path)
     p = sub.add_parser("testwork")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--copies", type=int, default=1)
@@ -2559,12 +2081,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("ids", type=int, nargs="+")
     p = sub.add_parser("restore-earlier")
     p.add_argument("ids", type=int, nargs="+")
-    p = sub.add_parser("cf-scan")
-    p.add_argument("--ids", type=int, nargs="*")
     a = ap.parse_args(argv)
     work = Work(a.work)
     if a.cmd == "prepare":
-        out: Any = cmd_prepare(work, a.ids, a.topics_control)
+        out: Any = cmd_prepare(work, a.ids)
     elif a.cmd == "next":
         out = cmd_next(work, a.ids)
     elif a.cmd == "claim":
@@ -2577,14 +2097,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_report(work, a.ids, a.provider_logs)
     elif a.cmd == "labels":
         out = cmd_labels(work, a.measured, a.out, a.ids)
-    elif a.cmd == "sample":
-        out = cmd_sample(work, a.measured, a.seed, a.out, a.per_group, a.base, a.exclude_from, a.min_untitled)
-    elif a.cmd == "score-labels":
-        out = cmd_score_labels(work, a.measured, a.labels, a.ids)
-    elif a.cmd == "sample-topics-control":
-        out = cmd_sample_topics_control(work, a.measured, a.seed, a.n, a.out)
-    elif a.cmd == "score-topics":
-        out = cmd_score_topics(work, a.measured, a.control)
     elif a.cmd == "testwork":
         out = cmd_testwork(work, Work(a.out), a.copies, a.ids)
     elif a.cmd == "surname-words":
@@ -2597,8 +2109,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_revalidate(work, a.ids)
     elif a.cmd == "restore-earlier":
         out = cmd_restore_earlier(work, a.ids)
-    elif a.cmd == "cf-scan":
-        out = cmd_cf_scan(work, a.ids)
     else:
         out = cmd_hash(work, a.skip_written, a.without_outputs)
     print(json.dumps(out, ensure_ascii=False))
