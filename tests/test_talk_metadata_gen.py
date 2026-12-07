@@ -16,6 +16,7 @@ from talk_metadata import driver as tm  # noqa: E402
 from tests.scripture_world import need_content_db, need_core_db  # noqa: E402
 
 PACKAGE = ROOT / "scripts" / "talk_metadata"
+REAL_WORK = tm.DEFAULT_WORK
 WORKFLOW_TS = ROOT / "workflows" / "talk-meta.ts"
 
 
@@ -483,7 +484,7 @@ def test_prepare_real_talks(tmp_path):
     m = json.loads(w.manifest.read_text())
     assert m["prompt_sha256"] == tm.sha256_bytes((w.root / tm.PROMPT_NAME).read_bytes())
     assert m["prompt_sha256"] == tm.sha256_bytes(tm.PROMPT_SRC.read_bytes())
-    assert (m["model"], m["effort"], m["topic_count"]) == ("claude-haiku-5-5", "high", 335)
+    assert (m["kind"], m["model"], m["effort"], m["topic_count"]) == ("real", "claude-haiku-5-5", "high", 335)
     again = tm.cmd_prepare(w, [1158, 8436])
     assert again["written"] == [] and again["unchanged"] == [1158, 8436]
 
@@ -682,6 +683,7 @@ def test_testwork_makes_a_folder_whose_fake_answers_validate(work, tmp_path):
     out = tm.cmd_testwork(work, tm.Work(tmp_path / "t"), copies=2)
     assert out["ids"] == [901234, 911234]
     t = tm.Work(tmp_path / "t")
+    assert tm.read_json(t.manifest) == dict(tm.read_json(work.manifest), kind="test")
     assert tm.cmd_next(t) == [901234, 911234]
     for tid in out["ids"]:
         tm.write_atomic(t.raw(tid), (t.root / "fake" / f"{tid}.json").read_bytes())
@@ -702,8 +704,8 @@ def test_prompt_version_matches_the_workflow_and_prompt_file():
     assert f"const PV = {tm.PROMPT_VERSION};" in ts
     assert tm.PROMPT_SRC.name == "prompt_v1.md" == tm.PROMPT_NAME
     assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").glob("prompt_v*.md")) == ["prompt_v1.md"]
-    assert 'workflow("talk-batch", { version: 12,' in ts and 'workflow("talk-batch-test", { version: 12,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 12,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 12,', ts)
+    assert 'workflow("talk-batch", { version: 13,' in ts and 'workflow("talk-batch-test", { version: 13,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 13,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 13,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -779,8 +781,8 @@ def test_prompt_kicker_examples_are_real_church_kickers_outside_the_pilot():
         assert at, tid
         source_text = " ".join(paras[at[0]:at[0] + 2])
         assert tm.kicker_overlap(official, source_text, " ".join(paras)) >= tm.KICKER_OVERLAP_MIN, tid
-    pilot = Path("/srv/projects/talk-metadata-measured/sample/pilot50.json")
-    if pilot.exists():
+    pilot = tm.DEFAULT_MEASURED and tm.DEFAULT_MEASURED / "sample" / "pilot50.json"
+    if pilot and pilot.exists():
         assert not set(KICKER_EXAMPLES) & set(json.loads(pilot.read_text())["ids"])
 
 
@@ -845,8 +847,20 @@ def test_measured_files_must_stay_outside_the_work_folder(work, tmp_path):
     with pytest.raises(SystemExit):
         tm.cmd_labels(work, measured=work.root)
     assert tm.outside_work(work, tmp_path / "measured" / "labels.json")
-    assert work.root.resolve() not in tm.DEFAULT_MEASURED.resolve().parents
-    assert tm.DEFAULT_MEASURED.resolve() != tm.DEFAULT_WORK.resolve()
+    with pytest.raises(SystemExit):
+        tm.cmd_labels(work, measured=None)
+
+
+def test_the_folders_come_from_the_flags_or_the_environment(monkeypatch, work, capsys):
+    monkeypatch.setattr(tm, "DEFAULT_WORK", None)
+    with pytest.raises(SystemExit):
+        tm.main(["next"])
+    assert "TALK_META_WORK" in capsys.readouterr().err
+    assert tm.main(["version"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(tm, "DEFAULT_WORK", work.root)
+    assert tm.main(["next"]) == 0
+    assert json.loads(capsys.readouterr().out) == [1234]
 
 
 def _ev(inp=None, **over):
@@ -1003,11 +1017,12 @@ def test_a_crashing_check_becomes_a_failed_verdict_with_its_retry(work, monkeypa
     assert work.failed(1234).exists() and not work.raw(1234).exists()
 
 
-PILOT_WORK = Path("/srv/projects/talk-metadata-work")
 
 
 def test_5266s_raw_answer_validates_without_crashing():
-    raw_path, inp_path = PILOT_WORK / "raw" / "5266.json", PILOT_WORK / "inputs" / "5266.json"
+    if REAL_WORK is None:
+        pytest.skip("TALK_META_WORK is not set")
+    raw_path, inp_path = REAL_WORK / "raw" / "5266.json", REAL_WORK / "inputs" / "5266.json"
     if not raw_path.exists() or not inp_path.exists():
         pytest.skip("the pilot's raw/5266.json is gone (the v1 re-pilot moved on)")
     raw, inp = json.loads(raw_path.read_text()), json.loads(inp_path.read_text())
@@ -1104,8 +1119,9 @@ def test_report_audits_each_sessions_tools_and_the_agents_in_flight(work, tmp_pa
     f.write_text(f.read_text() + tool("Read", own) + tool("ToolSearch") + tool("mcp__t3-code__t3_submit_output"))
     rep = tm.cmd_report(work, provider_logs=logs)
     assert rep["tools"] == {"patterns": {"Read + ToolSearch + mcp__t3-code__t3_submit_output": 1}, "unexpected": []}
-    f.write_text(f.read_text() + tool("Read", "/srv/projects/talk-metadata-measured/labels.json") + tool("Write", own))
-    [bad] = tm.cmd_report(work, provider_logs=logs)["tools"]["unexpected"]
+    measured = tmp_path / "measured"
+    f.write_text(f.read_text() + tool("Read", str(measured / "labels.json")) + tool("Write", own))
+    [bad] = tm.cmd_report(work, provider_logs=logs, measured=measured)["tools"]["unexpected"]
     assert bad["talk_id"] == 1234 and "Write" in bad["tools"] and bad["mentions_measured"]
     tm.write_atomic(work.root / "runs" / "r-1.json", tm.dump({"talks": [
         {"id": 1234, "agent": "done", "started_at": "2026-11-30T09:00:00Z", "ended_at": "2026-11-30T09:01:00Z"},
@@ -1137,7 +1153,6 @@ def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     assert '"hash", "--without-outputs"' in ts and "--skip-written" not in ts
 
 
-REAL_WORK = Path("/srv/projects/talk-metadata-work")
 
 
 def _rate_log(path, name, stamp, info):
@@ -1244,7 +1259,8 @@ def _1386():
     return rec, inp
 
 
-@pytest.mark.skipif(not (REAL_WORK / "failed" / "1386.json").exists(), reason="the pilot's work folder isn't here")
+@pytest.mark.skipif(REAL_WORK is None or not (REAL_WORK / "failed" / "1386.json").exists(),
+                    reason="the pilot's work folder isn't here (TALK_META_WORK)")
 def test_revalidate_passes_1386s_stored_first_answer_and_keeps_its_provenance(tmp_path):
     rec, inp = _1386()
     w = tm.Work(tmp_path / "w")
@@ -1364,7 +1380,7 @@ P8452 = ("This sacred shout was first given in this dispensation at the dedicati
 
 
 def test_invisible_format_characters_dont_break_exact_copy_checks():
-    if (REAL_WORK / "inputs" / "8452.json").exists():
+    if REAL_WORK is not None and (REAL_WORK / "inputs" / "8452.json").exists():
         real = json.loads((REAL_WORK / "inputs" / "8452.json").read_text())
         assert {p["p"]: p["text"] for p in real["paragraphs"]}[2] == P8452
     quote = "young Joseph experienced that day in the Sacred Grove—namely, that the Father and the Son"
@@ -1392,7 +1408,16 @@ def test_the_layout_keeps_code_in_scripts_and_the_workflow_in_workflows():
     assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").iterdir()) == ["GENERATION_SPEC.md", "prompt_v1.md"]
     assert tm.sha256_bytes(tm.PROMPT_SRC.read_bytes()) == "c9f068d2e8b9a52c311c272cc08963aca57765133f0aabdd7dad5b38940c3f8d"
     assert tm.REPO == ROOT and Path(tm.__file__).resolve() == PACKAGE / "driver.py"
-    assert f'const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata/driver.py";' in WORKFLOW_TS.read_text()
+
+
+def test_the_workflow_holds_no_machine_paths_and_checks_the_folder_kind():
+    ts = WORKFLOW_TS.read_text()
+    assert not re.search(r'"/(?:srv|home|Users)/', ts)
+    for field in ("work", "python", "script", "t3_bin"):
+        assert f"{field}: Schema.String" in ts, field
+    assert ts.count("...PathFields,") == 4
+    assert ts.count("yield* folderKind(work, test);") == 2
+    assert "{ ids, attempt, ...paths }" in ts and "{ ids, attempt, ...paths, fake:" in ts
 
 
 def test_version_and_the_workflow_no_longer_need_surname_words():

@@ -1,5 +1,6 @@
-//   start (full run):  t3 workflow start talk-meta --input '{}' --key run-pv1
-//   start (some ids):  t3 workflow start talk-meta --input '{"ids":[1158,2459,8844]}' --key <fresh>
+//   start (full run):  t3 workflow start talk-meta --key run-pv1 --input '{"work":"<work folder>","python":"<venv>/bin/python",
+//                        "script":"<checkout>/scripts/talk_metadata/driver.py","t3_bin":"<path to t3>"}'
+//   start (some ids):  the same input plus "ids":[1158,2459,8844], with a fresh --key
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
@@ -7,12 +8,7 @@ import { createHash } from "node:crypto";
 
 const { workflow, step, agent, invoke, sleep, ask, title } = T3;
 
-const WORK = "/srv/projects/talk-metadata-work";
-const WORKS = [WORK];
-const PYTHON = "/home/wbjen/.local/share/virtualenvs/lds-sci-mcp-xl04c7JH/bin/python";
-const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata/driver.py";
 const SCRIPT_API = 8;
-const T3_BIN = "/home/wbjen/.local/bin/t3";
 const PV = 1;
 const BATCH = 100;
 const POOL = 10;
@@ -96,7 +92,19 @@ const execJson = (file: string, args: string[]) =>
     catch: (e) => (e instanceof Error ? e : new Error(String(e))),
   });
 
-const tmIn = (script: string, work: string) => (...args: string[]) => execJson(PYTHON, [script, "--work", work, ...args]);
+type Paths = { work: string; python: string; script: string; t3_bin: string };
+const PathFields = { work: Schema.String, python: Schema.String, script: Schema.String, t3_bin: Schema.String };
+const pathsOf = (payload: any): Paths => ({ work: payload.work, python: payload.python, script: payload.script, t3_bin: payload.t3_bin });
+const tmIn = (p: Paths) => (...args: string[]) => execJson(p.python, [p.script, "--work", p.work, ...args]);
+
+const folderKind = (work: string, test: boolean) =>
+  Effect.tryPromise(() => fs.readFile(`${work}/manifest.json`, "utf8")).pipe(
+    Effect.map((text) => JSON.parse(text).kind),
+    Effect.flatMap((kind) => {
+      const want = test ? "test" : "real";
+      return kind === want ? Effect.void : Effect.fail(new Error(`${work} is a ${kind ?? "unmarked"} work folder; this workflow runs only in a ${want} one (manifest.json "kind")`));
+    }),
+  );
 
 let tmpSeq = 0;
 const writeAtomic = async (file: string, data: string) => {
@@ -106,11 +114,11 @@ const writeAtomic = async (file: string, data: string) => {
   await fs.rename(tmp, file);
 };
 
-const threadModel = (threadId: string) =>
+const threadModel = (t3Bin: string, threadId: string) =>
   Effect.promise(
     () =>
       new Promise<string | null>((resolve) =>
-        execFile(T3_BIN, ["thread", "show", threadId, "--json", "--messages", "0"], { maxBuffer: 16 << 20, timeout: 60_000 }, (err, stdout) => {
+        execFile(t3Bin, ["thread", "show", threadId, "--json", "--messages", "0"], { maxBuffer: 16 << 20, timeout: 60_000 }, (err, stdout) => {
           if (err) return resolve(null);
           try {
             resolve(JSON.parse(stdout)?.thread?.model ?? null);
@@ -230,14 +238,13 @@ const FAKE_OUTAGE = "the agent's turn was cut short: API Error: Connection error
 const BatchPayload = Schema.Struct({
   ids: Schema.Array(Schema.Number),
   attempt: Schema.Number,
-  work: Schema.optional(Schema.String),
+  ...PathFields,
   probe: Schema.optional(Schema.Boolean),
 });
 const TestBatchPayload = Schema.Struct({
   ids: Schema.Array(Schema.Number),
   attempt: Schema.Number,
-  work: Schema.String,
-  script: Schema.String,
+  ...PathFields,
   fake: Fake,
   pool: Schema.optional(Schema.Number),
   probe: Schema.optional(Schema.Boolean),
@@ -245,14 +252,9 @@ const TestBatchPayload = Schema.Struct({
 
 const batchBody = (test: boolean) =>
   Effect.fn(function* (payload: any, run: { id: string }) {
-    const work: string = test ? payload.work : (payload.work ?? WORK);
-    if (test && WORKS.includes(path.resolve(work))) {
-      return { run_id: run.id, outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch-test refuses the real work folder ${work}`], skipped: {}, talks: [], hashes: [] };
-    }
-    if (!test && !WORKS.includes(path.resolve(work))) {
-      return { run_id: run.id, outcome: "done" as const, done: 0, failed: 0, reasons: [`talk-batch only runs in ${WORKS.join(" or ")}, not ${work}`], skipped: {}, talks: [], hashes: [] };
-    }
-    const tm = tmIn(test ? (payload.script ?? SCRIPT) : SCRIPT, work);
+    const paths = pathsOf(payload);
+    const work = paths.work;
+    const tm = tmIn(paths);
     const probe = payload.probe === true;
     yield* title(
       `${probe ? "probe " : ""}${test ? "talk-batch-test" : "talk-batch"} ${payload.ids[0] ?? ""}… (${payload.ids.length} talks, attempt ${payload.attempt})`,
@@ -262,6 +264,7 @@ const batchBody = (test: boolean) =>
       "setup",
       { returns: Setup },
       Effect.gen(function* () {
+        yield* folderKind(work, test);
         const manifest = yield* Effect.tryPromise(() => fs.readFile(`${work}/manifest.json`, "utf8")).pipe(Effect.map(JSON.parse));
         const prompt = yield* Effect.tryPromise(() => fs.readFile(`${work}/${manifest.prompt_file}`, "utf8"));
         const sha = createHash("sha256").update(Buffer.from(prompt, "utf8")).digest("hex");
@@ -290,7 +293,7 @@ const batchBody = (test: boolean) =>
       const returns = talkResult(job.generate);
       if (!test) {
         return agent.try(`talk-${id}-a${attempt}`, {
-          project: WORK,
+          project: work,
           brief: brief(setup.prompt, work, id, errors, previous),
           returns,
           model: HAIKU,
@@ -355,7 +358,7 @@ const batchBody = (test: boolean) =>
             { returns: RawWritten },
             Effect.gen(function* () {
               const ended_at = new Date().toISOString();
-              const model_actual = thread ? yield* threadModel(thread) : null;
+              const model_actual = thread ? yield* threadModel(paths.t3_bin, thread) : null;
               yield* Effect.tryPromise(async () => {
                 await writeAtomic(`${work}/raw/${id}.meta.json`, JSON.stringify({ attempt, thread_id: thread, run_id: run.id, started_at: startedAt, ended_at, model_actual }, null, 1));
                 await writeAtomic(`${work}/raw/${id}.json`, JSON.stringify(r.value, null, 1));
@@ -557,8 +560,8 @@ const batchBody = (test: boolean) =>
     return { run_id: run.id, outcome: "done" as const, done, failed, reasons, skipped, talks, hashes };
   });
 
-const talkBatch = workflow("talk-batch", { version: 12, payload: BatchPayload, returns: BatchResult }, batchBody(false));
-const talkBatchTest = workflow("talk-batch-test", { version: 12, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
+const talkBatch = workflow("talk-batch", { version: 13, payload: BatchPayload, returns: BatchResult }, batchBody(false));
+const talkBatchTest = workflow("talk-batch-test", { version: 13, payload: TestBatchPayload, returns: BatchResult }, batchBody(true));
 
 const UsageReset = Schema.Struct({ now: Schema.Number, reset_at: Schema.NullOr(Schema.Number), blocked: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) });
 
@@ -570,11 +573,9 @@ const probePick = (left: readonly number[], probed: readonly number[], usageClea
 
 const parentBody = (test: boolean, child: any) =>
   Effect.fn(function* (payload: any, run: { id: string }) {
-    const work: string = test ? payload.work : (payload.work ?? WORK);
-    const script: string = test ? (payload.script ?? SCRIPT) : SCRIPT;
-    if (test && WORKS.includes(path.resolve(work))) return { error: `talk-meta-test refuses the real work folder ${work}` };
-    if (!test && !WORKS.includes(path.resolve(work))) return { error: `talk-meta only runs in ${WORKS.join(" or ")}, not ${work}` };
-    const tm = tmIn(script, work);
+    const paths = pathsOf(payload);
+    const { work, script } = paths;
+    const tm = tmIn(paths);
     const usageWait: string = payload.usage_wait ?? USAGE_WAIT;
     yield* title(
       `${test ? "talk-meta-test" : "talk-meta"} pv${PV}: ${payload.ids ? `${payload.ids.length} chosen talks` : "all pending"}`,
@@ -584,6 +585,7 @@ const parentBody = (test: boolean, child: any) =>
       "pick",
       { returns: Schema.Array(Schema.Number) },
       Effect.gen(function* () {
+        yield* folderKind(work, test);
         const v: any = yield* tm("version");
         if (!(v.api >= SCRIPT_API)) return yield* Effect.fail(new Error(`${script} reports api ${v.api}; this workflow needs ${SCRIPT_API}. Pull the worktree.`));
         const next: any = yield* tm(...nextArgs());
@@ -601,8 +603,8 @@ const parentBody = (test: boolean, child: any) =>
 
     const childPayload = (ids: readonly number[], attempt: number, probe = false) => ({
       ...(test
-        ? { ids, attempt, work, script, fake: payload.fake ?? {}, ...(payload.pool ? { pool: payload.pool } : {}) }
-        : { ids, attempt, work }),
+        ? { ids, attempt, ...paths, fake: payload.fake ?? {}, ...(payload.pool ? { pool: payload.pool } : {}) }
+        : { ids, attempt, ...paths }),
       ...(probe ? { probe: true } : {}),
     });
     const took = (label: string, attempt: number, v: any, blocked: boolean = v.outcome === "usage_blocked") => {
@@ -743,13 +745,12 @@ const parentBody = (test: boolean, child: any) =>
 const ParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
   usage_wait: Schema.optional(Schema.String),
-  work: Schema.optional(Schema.String),
+  ...PathFields,
 });
 const TestParentPayload = Schema.Struct({
   ids: Schema.optional(Schema.Array(Schema.Number)),
   usage_wait: Schema.optional(Schema.String),
-  work: Schema.String,
-  script: Schema.optional(Schema.String),
+  ...PathFields,
   fake: Schema.optional(Fake),
   pool: Schema.optional(Schema.Number),
   provider_logs: Schema.optional(Schema.String),
@@ -757,15 +758,16 @@ const TestParentPayload = Schema.Struct({
 
 workflow(
   "talk-meta",
-  { version: 12, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
+  { version: 13, payload: ParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop", save: "Talk metadata validate failed" } },
   parentBody(false, talkBatch),
 );
 
-//   t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","script":"<talk_metadata/driver.py>",
+//   t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","python":"<venv>/bin/python",
+//     "script":"<talk_metadata/driver.py>","t3_bin":"<path to t3>",
 //     "usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 //   "provider_logs":"<dir>" points the usage wait's `usage-reset` at a folder holding a fake rate_limit_info.'
 workflow(
   "talk-meta-test",
-  { version: 12, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
+  { version: 13, payload: TestParentPayload, concurrency: 1, asks: { quality: "Talk metadata quality stop (test)", save: "Talk metadata validate failed (test)" } },
   parentBody(true, talkBatchTest),
 );
