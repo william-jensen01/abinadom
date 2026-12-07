@@ -6,11 +6,11 @@ Haiku agents, started by the T3 workflow `workflows/talk-meta.ts`
 talk metadata that is missing. This script is the file side of that loop. It
 never writes a database and never talks to an agent.
 
-Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
+Commands (the work folder is --work, default $TALK_META_WORK):
 
   prepare --ids 1158 2459 ...   read the dbs with the pipeline's extractors and
                                 write inputs/<id>.json, the prompt copy and
-                                manifest.json. Run by hand, from the shell. In a
+                                manifest.json (kind "real"). Run by hand, from the shell. In a
                                 git worktree point SCI_DB_DIR at the real dbs.
   next [--ids ...]              print the pending talk ids (JSON list); an
                                 empty --ids means none, not all
@@ -38,11 +38,11 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
                                 runs, agent_failures)
   labels                        measure the official preview/kicker kinds of
                                 every GC talk (§1) into <measured>/labels.json
-                                (--measured, default /srv/projects/talk-metadata-measured,
+                                (--measured, default $TALK_META_MEASURED,
                                 must be outside the work folder: the agents run
                                 in the work folder with full access)
-  testwork --out DIR            a throwaway work folder for the fake-agent
-                                workflow tests (talk-meta-test)
+  testwork --out DIR            a throwaway work folder (manifest kind "test")
+                                for the fake-agent workflow tests (talk-meta-test)
   version                       the api the workflow checks before it starts
   usage-reset [--provider-logs DIR]
                                 when the usage block ends: the latest resetsAt
@@ -79,7 +79,12 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 REPO = Path(__file__).resolve().parents[2]
-DEFAULT_WORK = Path("/srv/projects/talk-metadata-work")
+def _env_path(name: str) -> Optional[Path]:
+    v = os.environ.get(name)
+    return Path(v) if v else None
+
+
+DEFAULT_WORK = _env_path("TALK_META_WORK")
 
 PROMPT_VERSION = 1
 SCHEMA_VERSION = 1
@@ -90,7 +95,7 @@ EFFORT = "high"
 CLAIM_STALE_SECONDS = 30 * 60
 MAX_ATTEMPTS = 2
 MAX_AGENT_FAILURES = 2
-DEFAULT_MEASURED = Path("/srv/projects/talk-metadata-measured")
+DEFAULT_MEASURED = _env_path("TALK_META_MEASURED")
 
 ALWAYS = ["content_type", "likely_questions", "stories", "search_terms"]
 OFFICIAL = ["preview", "kicker", "topics"]
@@ -429,6 +434,7 @@ def cmd_prepare(work: Work, ids: List[int]) -> Dict[str, Any]:
         (written if write_atomic(work.input(tid), dump(data)) else unchanged).append(tid)
     write_atomic(work.root / PROMPT_NAME, prompt)
     manifest = {
+        "kind": "real",
         "prompt_version": PROMPT_VERSION,
         "schema_version": SCHEMA_VERSION,
         "model": MODEL,
@@ -1228,10 +1234,10 @@ def reason_key(reason: str) -> str:
     return re.sub(r"\d+(\.\d+)?", "N", s).strip()
 
 
-DEFAULT_PROVIDER_LOGS = Path.home() / ".t3" / "userdata" / "logs" / "provider"
+DEFAULT_PROVIDER_LOGS = Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3") / "userdata" / "logs" / "provider"
 
 
-def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any]]:
+def thread_usage(thread_id: Optional[str], logs: Path, measured: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     if not thread_id:
         return None
     path = logs / f"events.{thread_id.replace(':', '-')}.log"
@@ -1242,7 +1248,7 @@ def thread_usage(thread_id: Optional[str], logs: Path) -> Optional[Dict[str, Any
                            "tools": [], "mentions_measured": False}
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
-            if str(DEFAULT_MEASURED) in line:
+            if measured and str(measured) in line:
                 out["mentions_measured"] = True
             i = line.find("{")
             if i < 0 or ('"message_start"' not in line and '"result"' not in line and "rate_limit_info" not in line
@@ -1391,7 +1397,8 @@ def _quantiles(xs: List[float]) -> Optional[Dict[str, float]]:
     return {"n": len(xs), "min": xs[0], "median": xs[len(xs) // 2], "max": xs[-1]}
 
 
-def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optional[Path] = None) -> Dict[str, Any]:
+def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optional[Path] = None,
+               measured: Optional[Path] = DEFAULT_MEASURED) -> Dict[str, Any]:
     pool = work.input_ids() if ids is None else [t for t in ids if work.input(t).exists()]
     counts: Dict[str, int] = {}
     for tid in pool:
@@ -1465,7 +1472,7 @@ def cmd_report(work: Work, ids: Optional[List[int]] = None, provider_logs: Optio
     sessions = []
     for tid, atts in attempts_all.items():
         for a in atts:
-            u = thread_usage(a["thread_id"], logs)
+            u = thread_usage(a["thread_id"], logs, measured)
             if u:
                 sessions.append({"talk_id": tid, "attempt": a["attempt"], **u})
     util = [x for s in sessions for x in s["five_hour_utilization"]]
@@ -1590,13 +1597,15 @@ def outside_work(work: Work, path: Path) -> Path:
     p, root = Path(path).resolve(), work.root.resolve()
     if p == root or root in p.parents:
         raise SystemExit(f"{path} is inside the work folder {work.root}; measured labels go outside it "
-                         f"(default {DEFAULT_MEASURED})")
+                         f"(--measured or TALK_META_MEASURED)")
     return Path(path)
 
 
-def cmd_labels(work: Work, measured: Path = DEFAULT_MEASURED, out_path: Optional[Path] = None,
+def cmd_labels(work: Work, measured: Optional[Path] = DEFAULT_MEASURED, out_path: Optional[Path] = None,
                ids: Optional[List[int]] = None) -> Dict[str, Any]:
     from collections import Counter
+    if out_path is None and measured is None:
+        raise SystemExit("labels needs --out, --measured or TALK_META_MEASURED")
     out_path = outside_work(work, out_path or Path(measured) / "labels.json")
     labels, ambiguous, errors = {}, [], {}
     kinds = {"preview": Counter(), "kicker": Counter()}
@@ -1663,9 +1672,10 @@ def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = N
             write_atomic(out.input(new), dump(dict(inp, talk_id=new)))
             write_atomic(out.root / "fake" / f"{new}.json", dump(dict(answer, talk_id=new)))
             made.append(new)
-    for name in ("manifest.json", PROMPT_NAME):
-        if (src.root / name).exists():
-            write_atomic(out.root / name, (src.root / name).read_bytes())
+    if src.manifest.exists():
+        write_atomic(out.manifest, dump(dict(read_json(src.manifest), kind="test")))
+    if (src.root / PROMPT_NAME).exists():
+        write_atomic(out.root / PROMPT_NAME, (src.root / PROMPT_NAME).read_bytes())
     return {"work": str(out.root), "ids": sorted(made)}
 
 
@@ -1676,9 +1686,9 @@ def cmd_version() -> Dict[str, Any]:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--work", type=Path, default=DEFAULT_WORK, help=f"work folder (default {DEFAULT_WORK})")
+    ap.add_argument("--work", type=Path, default=DEFAULT_WORK, help="work folder (default $TALK_META_WORK)")
     ap.add_argument("--measured", type=Path, default=DEFAULT_MEASURED,
-                    help=f"measured labels, outside the work folder (default {DEFAULT_MEASURED})")
+                    help="measured labels, outside the work folder (default $TALK_META_MEASURED)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--ids", type=int, nargs="+", required=True)
@@ -1717,7 +1727,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("restore-earlier")
     p.add_argument("ids", type=int, nargs="+")
     a = ap.parse_args(argv)
-    work = Work(a.work)
+    if a.work is None and a.cmd not in ("version", "usage-reset"):
+        ap.error("--work is required when TALK_META_WORK is not set")
+    work = Work(a.work) if a.work is not None else None
     if a.cmd == "prepare":
         out: Any = cmd_prepare(work, a.ids)
     elif a.cmd == "next":
@@ -1729,7 +1741,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif a.cmd == "validate":
         out = cmd_validate(work, a.ids)
     elif a.cmd == "report":
-        out = cmd_report(work, a.ids, a.provider_logs)
+        out = cmd_report(work, a.ids, a.provider_logs, a.measured)
     elif a.cmd == "labels":
         out = cmd_labels(work, a.measured, a.out, a.ids)
     elif a.cmd == "testwork":
