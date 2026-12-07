@@ -43,7 +43,6 @@ Commands (the work folder is --work, default /srv/projects/talk-metadata-work):
   testwork --out DIR            a throwaway work folder for the fake-agent
                                 workflow tests (talk-meta-test)
   version                       the api the workflow checks before it starts
-                                (and whether surname_words.json is there)
   usage-reset [--provider-logs DIR]
                                 when the usage block ends: the latest resetsAt
                                 of a window the newest rate_limit_info in T3's
@@ -908,60 +907,23 @@ def check_result(r: Dict[str, Any], inp: Dict[str, Any]) -> List[str]:
 YEAR = re.compile(r"\b(18|19|20)\d\d\b")
 
 
-SURNAME_WORDS = REPO / "docs" / "talk-metadata" / "measurements" / "surname_words.json"
-# A surname counts as an ordinary word when at least this many GC talks use it in lowercase. Measured
-# (PILOT_V5, all 5,911 talks): the words in 1–2 talks are typos, URLs and one-offs ("teh", "facebook.com/
-# russell.m.nelson", "the tanner's vat", "smith" misprinted for "saith"); from 3 on they're real words
-# ("oaks", "hawk", "mason", "young" 3,469). gong and jack (2 each) fall below: the bare surname still counts.
-ORDINARY_WORD_MIN_TALKS = 3
-
-
-class SurnameWordsMissing(RuntimeError):
-    pass
-
-
-_surname_words: Optional[Dict[str, int]] = None
-
-
-def surname_key(surname: str) -> str:
-    """The surname's last word, lowercased, accents kept ("González" -> "gonzález")."""
-    parts = (surname or "").split()
-    return parts[-1].lower() if parts else ""
-
-
-def surname_words() -> Dict[str, int]:
-    """surname_key -> how many GC talks use that word in lowercase ("young" 3,469,
-    "tanner" 1). Built once from every talk's prepared text by `surname-words`
-    (§4.7, PILOT_V5). A missing file is an error, never {}: without it the speaker
-    check would quietly get stricter (v9 review S5). `version` reports it, and the
-    workflow's pick step refuses to start without it."""
-    global _surname_words
-    if _surname_words is None:
-        if not SURNAME_WORDS.exists():
-            raise SurnameWordsMissing(f"{SURNAME_WORDS} is missing: run `talk_metadata.py surname-words` "
-                                      f"(the speaker check needs it, §4.7)")
-        _surname_words = read_json(SURNAME_WORDS)["talks_lowercase"]
-    return _surname_words
-
-
-def lowercase_use(word: str, text: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) is not None
-
-
 def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
-    """§4.7 "leave out speaker names". A term holding the surname with one of the
-    speaker's given names or a title names the speaker. The bare surname does
-    too, except (PILOT_V5, 325/1386/8006; full run 2120/2196):
-    (a) "<word> <surname>" is another person when the talk itself writes that
-        pair and it isn't the speaker's own short name (the last given name
-        that isn't an initial, or an initial after it): "john tanner" in N. Eldon
-        Tanner's talk about his great-great-grandfather, "heinrich eyring" in
-        Henry B. Eyring's, "joseph smith" (the Prophet) in Joseph Fielding
-        Smith's. Such pairs are taken out of the term before the checks below,
-        so "joseph smith and fielding smith" still names him;
-    (b) when the surname is also an ordinary lowercase word, in this talk or in
-        at least ORDINARY_WORD_MIN_TALKS GC talks (surname_words): "temptation for
-        young people" (Elder Young), Elder Child, Elder Strong."""
+    """§4.7 "leave out speaker names". A term names the speaker when it holds the
+    surname with one of the speaker's given names or a title anywhere in the
+    term (the full name, the short name, "elder young"), or right after an
+    initial of the speaker's short name written with its dot ("b. eyring"; without
+    the dot "a call" would be Eran A. Call). The bare surname alone
+    does not: in the pilot and the full run it fired 7 times, all on ordinary
+    words or other people ("temptation for young people"), and Haiku never
+    wrote a bare speaker surname.
+
+    A pair "<word> <surname>" is another person when the talk itself writes that
+    pair and it isn't the speaker's own short name (the last given name that
+    isn't an initial, and any initials after it): "john tanner" in N. Eldon
+    Tanner's talk about his great-great-grandfather, "heinrich eyring" in Henry
+    B. Eyring's, "joseph smith" (the Prophet) in Joseph Fielding Smith's (full
+    run 2120/2196). Such pairs are taken out of the term before the checks
+    above, so "joseph smith and fielding smith" still names him."""
     term, talk_text = drop_cf(term), drop_cf(talk_text)
     t = f" {norm(term)} "
     sur = norm(inp.get("speaker_surname") or "")
@@ -987,8 +949,8 @@ def names_speaker(term: str, inp: Dict[str, Any], talk_text: str) -> bool:
         return False
     if any(f" {w} " in t for w in given | titles if len(w) > 1):
         return True
-    key = surname_key(inp.get("speaker_surname") or "")
-    return not (lowercase_use(key, talk_text) or surname_words().get(key, 0) >= ORDINARY_WORD_MIN_TALKS)
+    return any(re.search(rf"(?<![^\W\d_]){w}\.\s*{re.escape(inp['speaker_surname'])}(?![^\W\d_])", term, re.I)
+               for w in own if len(w) == 1)
 
 
 def _remove(path: Path) -> None:
@@ -1036,8 +998,6 @@ def validate_one(work: Work, tid: int, manifest: Dict[str, Any],
         raw, errors = raw_path.read_text(encoding="utf-8", errors="replace"), [f"raw is not JSON: {e}"]
     else:
         # A check that crashes must never stop validate: the talk goes to failed/ and keeps its retry (save-9, 5266).
-        # A missing surname_words.json is not the talk's fault: it fails the command (the save step), outside the try.
-        surname_words()
         try:
             ev = evaluate(raw, read_json(inp_path))
             errors = ev["errors"]
@@ -1122,7 +1082,6 @@ def cmd_revalidate(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
     waiting or a claim held is left alone (a run may be working on it)."""
     out = []
     manifest = read_json(work.manifest) if work.manifest.exists() else {}
-    surname_words()  # loud before anything moves
     for tid in ids:
         st = work.status(tid) if work.input(tid).exists() else "no input"
         if st not in ("failed", "exhausted"):
@@ -1165,7 +1124,6 @@ def cmd_restore_earlier(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
     whole. Anything else is left alone, with the reason why."""
     out = []
     manifest = read_json(work.manifest) if work.manifest.exists() else {}
-    surname_words()  # loud before anything moves
     runs = [read_json(f) for f in sorted((work.root / "runs").glob("*.json"))]
     skip = {"provenance", "advisories", "fixes", "discarded"}
     for tid in ids:
@@ -1843,7 +1801,7 @@ def cmd_hash(work: Work, skip_written: Iterable[int] = (), without_outputs: bool
 # 6: `hash --without-outputs` (workflow v8's batch-wide hash check, §7).
 SCRIPT_API = 8  # 7: validate's `already` verdicts carry the stored record's `run_id`, `attempt`, `thread_id` (workflow v9)
 # 8: `usage-reset`; release takes several --run and --attempt (a failure counted once per run and attempt);
-#    `version` reports surname_words (workflow v9)
+#    `version` reported surname_words (workflow v9; dropped with the bare-surname rule)
 
 LABELS_TEXT_SOURCE = (
     "build_inputs(): exactly the text `prepare` writes to inputs/<id>.json, so Haiku and the measurement "
@@ -1889,39 +1847,6 @@ def _db_paths() -> Dict[str, str]:
     sys.path.insert(0, str(REPO))
     import db
     return {"core": db.CORE_DB_PATH, "content": db.CONTENT_DB_PATH}
-
-
-def cmd_surname_words(out: Path = SURNAME_WORDS, ids: Optional[List[int]] = None) -> Dict[str, Any]:
-    """For every GC speaker surname (surname_key), how many GC talks use that word
-    in lowercase, from exactly the text `prepare` writes (build_inputs).
-    names_speaker reads it (rule (b), PILOT_V5). Run by hand once; the result is
-    committed, and the corpus doesn't change during a run."""
-    ids = ids or gc_talk_ids()
-    per_talk: List[set] = []
-    keys: set = set()
-    errors: Dict[int, str] = {}
-    for tid, data, err in build_inputs(ids):
-        if err:
-            errors[tid] = err
-            continue
-        text = " ".join(p["text"] for p in data["paragraphs"])
-        per_talk.append({w for w in re.findall(r"[^\W\d_]+", text) if w.islower()})
-        if surname_key(data.get("speaker_surname") or ""):
-            keys.add(surname_key(data["speaker_surname"]))
-    counts = {k: sum(1 for t in per_talk if k in t) for k in sorted(keys)}
-    result = {
-        "source": "talk_metadata.py surname-words: build_inputs() text of every GC talk (gc_talk_ids); "
-                  "a word counts once per talk that uses it in lowercase",
-        "built_at": now_iso(),
-        "talks": len(per_talk),
-        "errors": errors,
-        "min_talks": ORDINARY_WORD_MIN_TALKS,
-        "talks_lowercase": {k: n for k, n in counts.items() if n},
-    }
-    write_atomic(out, dump(result))
-    return {"out": str(out), "talks": len(per_talk), "errors": len(errors), "surnames": len(keys),
-            "ordinary_words": sorted(k for k, n in counts.items() if n >= ORDINARY_WORD_MIN_TALKS),
-            "below_min": sorted(k for k, n in counts.items() if 0 < n < ORDINARY_WORD_MIN_TALKS)}
 
 
 def outside_work(work: Work, path: Path) -> Path:
@@ -2021,14 +1946,8 @@ def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = N
 
 
 def cmd_version() -> Dict[str, Any]:
-    """`surname_words`: the talks in surname_words.json, or null when the file is
-    missing (the workflow's pick step refuses to start then, v9 review S5)."""
-    try:
-        sw: Optional[int] = len(surname_words())
-    except SurnameWordsMissing:
-        sw = None
     return {"api": SCRIPT_API, "prompt_version": PROMPT_VERSION, "schema_version": SCHEMA_VERSION,
-            "label_heuristic_version": LABEL_HEURISTIC_VERSION, "surname_words": sw}
+            "label_heuristic_version": LABEL_HEURISTIC_VERSION}
 
 
 # ---------------------------------------------------------------------------
@@ -2071,9 +1990,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--copies", type=int, default=1)
     p.add_argument("--ids", type=int, nargs="*")
-    p = sub.add_parser("surname-words")
-    p.add_argument("--out", type=Path, default=SURNAME_WORDS)
-    p.add_argument("--ids", type=int, nargs="*")
     sub.add_parser("version")
     p = sub.add_parser("usage-reset")
     p.add_argument("--provider-logs", type=Path)
@@ -2099,8 +2015,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_labels(work, a.measured, a.out, a.ids)
     elif a.cmd == "testwork":
         out = cmd_testwork(work, Work(a.out), a.copies, a.ids)
-    elif a.cmd == "surname-words":
-        out = cmd_surname_words(a.out, a.ids)
     elif a.cmd == "version":
         out = cmd_version()
     elif a.cmd == "usage-reset":

@@ -190,7 +190,7 @@ _DROP = object()
     ({"search_terms": ["Faith", "b", "c", "d", "e"]}, "generic stop list"),  # lowercased first, then checked
     ({"search_terms": ["john a. doe", "b", "c", "d", "e"]}, "names the speaker"),
     ({"search_terms": ["elder doe", "b", "c", "d", "e"]}, "names the speaker"),
-    ({"search_terms": ["doe's mill", "b", "c", "d", "e"]}, "names the speaker"),
+    ({"search_terms": ["a. doe's mill", "b", "c", "d", "e"]}, "names the speaker"),
     ({"search_terms": ["october conference 1961", "b", "c", "d", "e"]}, "holds a date"),
     ({"extra": 1}, "unknown key"),
     ({"skipped": {"mood": "n/a"}}, "unknown field"),
@@ -571,10 +571,9 @@ def test_a_namesake_named_in_the_talk_is_not_the_speaker():
     assert not tm.names_speaker("john tanner's conversion", inp, text)
     assert tm.names_speaker("eldon tanner", inp, text)
     assert tm.names_speaker("president tanner", inp, text)
-    assert tm.names_speaker("tanner", inp, text)  # "tanner" is in 1 GC talk in lowercase, below the minimum
-    assert tm.names_speaker("tanner on morality", inp, text)
-    # A given name the talk never puts before the surname is no namesake.
-    assert tm.names_speaker("william tanner", inp, text)
+    assert tm.names_speaker("eldon tanner on morality", inp, text)
+    # Another name before the surname is not the speaker's (the bare surname alone never names him).
+    assert not tm.names_speaker("william tanner", inp, text)
 
 
 def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
@@ -592,8 +591,8 @@ def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
     assert tm.names_speaker("president smith", inp, text)
     assert tm.names_speaker("joseph smith and fielding smith", inp, text)
     assert tm.names_speaker("joseph smith and president smith", inp, text)
-    # A pair the talk never writes is no namesake.
-    assert tm.names_speaker("samuel smith", inp, text)
+    # Neither is a pair the talk never writes, when its first word is none of his names.
+    assert not tm.names_speaker("samuel smith", inp, text)
     # The speaker's own short name (initials skipped) is never a namesake, even when the talk writes it.
     text2 = "my grandfather Henry Eyring, and Heinrich Eyring before him"
     inp2 = make_input(speaker_name="Henry B. Eyring", speaker_surname="Eyring", speaker_title="President",
@@ -607,25 +606,23 @@ def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
     assert tm.names_speaker("stephen richards", inp3, text3)
 
 
-def test_a_surname_used_as_an_ordinary_word_in_other_talks_needs_a_name_or_title():
-    # PILOT_V5 325: Elder Young's talk never writes "young" in lowercase, but 3,469 GC talks do.
+def test_the_bare_surname_alone_never_names_the_speaker():
+    # PILOT_V5 325: "temptation for young people" in Elder Young's talk. The bare-surname rule fired 7 times in the
+    # pilot and the full run, all false positives, and Haiku never wrote a bare speaker surname: it is gone.
     text = "Brother Young, I find it much harder here to withstand temptation."
     inp = make_input(speaker_name="Clifford E. Young", speaker_surname="Young", paragraphs=[{"p": 1, "text": text}])
-    assert tm.surname_words()["young"] >= tm.ORDINARY_WORD_MIN_TALKS
     assert not tm.names_speaker("temptation for young people", inp, text)
     assert tm.names_speaker("elder young", inp, text) and tm.names_speaker("clifford young", inp, text)
-    # Below the minimum (typos, URLs, one-offs) the bare surname still names the speaker.
-    assert tm.surname_words().get("nelson", 0) < tm.ORDINARY_WORD_MIN_TALKS
-    inp2 = make_input(speaker_name="Russell M. Nelson", speaker_surname="Nelson", paragraphs=[{"p": 1, "text": "x"}])
-    assert tm.names_speaker("nelson on prophets", inp2, "x")
-    # Accented surnames are one word, not split ("González" -> "gonzález").
-    assert tm.surname_key("González") == "gonzález" and "lez" not in tm.surname_words()
-
-
-def test_surname_words_file_covers_the_corpus():
-    d = json.loads(tm.SURNAME_WORDS.read_text())
-    assert d["talks"] == 5911 and not d["errors"] and d["min_talks"] == tm.ORDINARY_WORD_MIN_TALKS
-    assert {"young", "child", "strong", "oaks"} <= {k for k, n in d["talks_lowercase"].items() if n >= d["min_talks"]}
+    assert tm.names_speaker("clifford e young", inp, text) and tm.names_speaker("e. young", inp, text)
+    inp2 = make_input(speaker_name="Russell M. Nelson", speaker_surname="Nelson", speaker_title="President",
+                      paragraphs=[{"p": 1, "text": "x"}])
+    assert not tm.names_speaker("nelson on prophets", inp2, "x")
+    assert tm.names_speaker("president nelson on prophets", inp2, "x")
+    assert tm.names_speaker("russell nelson", inp2, "x") and tm.names_speaker("russell m nelson", inp2, "x")
+    assert tm.names_speaker("m. nelson", inp2, "x")  # an initial of the short name, with its dot, before the surname
+    assert not tm.names_speaker("m and nelson", inp2, "x") and not tm.names_speaker("m nelson", inp2, "x")
+    inp3 = make_input(speaker_name="Eran A. Call", speaker_surname="Call", paragraphs=[{"p": 1, "text": "x"}])
+    assert not tm.names_speaker("a call to serve", inp3, "x") and tm.names_speaker("eran a. call", inp3, "x")
 
 
 # ---------------------------------------------------------------------------
@@ -1554,18 +1551,10 @@ def test_invisible_format_characters_dont_break_exact_copy_checks():
     assert tm.kicker_overlap("He an­swers us", "He answers us", "") == 1.0
 
 
-def test_a_missing_surname_words_file_is_loud(work, monkeypatch, tmp_path):
-    assert tm.cmd_version()["surname_words"] > 0
-    monkeypatch.setattr(tm, "SURNAME_WORDS", tmp_path / "nope.json")
-    monkeypatch.setattr(tm, "_surname_words", None)
-    assert tm.cmd_version()["surname_words"] is None  # the workflow's pick step refuses to start
-    put_raw(work, good_raw())
-    with pytest.raises(tm.SurnameWordsMissing):
-        tm.cmd_validate(work, [1234])
-    # Nothing moved: the answer waits in raw/ and keeps its attempt, never failed for a missing file.
-    assert work.raw(1234).exists() and not work.failed(1234).exists() and not work.final(1234).exists()
-    ts = WORKFLOW_TS.read_text()
-    assert "if (!v.surname_words) return yield* Effect.fail(" in ts
+def test_version_and_the_workflow_no_longer_need_surname_words():
+    assert "surname_words" not in tm.cmd_version()
+    assert not hasattr(tm, "SURNAME_WORDS") and not (ROOT / "docs" / "talk-metadata" / "measurements" / "surname_words.json").exists()
+    assert "surname_words" not in WORKFLOW_TS.read_text()
 
 
 def test_workflow_v9_counts_only_talk_specific_failures():

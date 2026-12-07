@@ -29,7 +29,7 @@ const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata.py
 const SCI_DB_DIR = "/srv/projects/lds-sci-mcp/db"; // only `prepare`/`labels` open the dbs; neither runs here
 const SCRIPT_API = 8; // talk_metadata.py `version` api: claim's jobs carry `generate` (5); `hash --without-outputs` (6);
 // validate's `already` verdicts carry the stored record's `run_id`, `attempt` and `thread_id` (7); `usage-reset`,
-// release with several --run and with --attempt, `version` reporting surname_words (8)
+// release with several --run and with --attempt (8)
 const T3_BIN = "/home/wbjen/.local/bin/t3";
 const PV = 1; // prompt_version, matches talk_metadata.py
 const BATCH = 100;
@@ -710,8 +710,6 @@ const parentBody = (test: boolean, child: any) =>
       Effect.gen(function* () {
         const v: any = yield* tm("version");
         if (!(v.api >= SCRIPT_API)) return yield* Effect.fail(new Error(`${script} reports api ${v.api}; this workflow needs ${SCRIPT_API}. Pull the worktree.`));
-        // v9 (review S5): without surname_words.json the speaker check would quietly get stricter.
-        if (!v.surname_words) return yield* Effect.fail(new Error(`${script} has no surname_words.json (docs/talk-metadata/measurements); run \`talk_metadata.py surname-words\``));
         const next: any = yield* tm(...nextArgs());
         return next as number[];
       }),
