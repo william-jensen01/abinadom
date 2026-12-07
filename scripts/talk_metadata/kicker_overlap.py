@@ -2,86 +2,17 @@
 
 Usage: pipenv run python scripts/talk_metadata/kicker_overlap.py OUT.json [--since YYYY]
 
-Sets X for the GENERATION_SPEC.md §4.2 check "At least X% of the kicker's
-content words come from the source paragraph". The check, exactly as
-`validate` runs it:
-
-1. Normalize the kicker and the source paragraph with `norm` (NFKC, lower
-   case, curly quotes straightened, every char outside [a-z0-9 ] becomes a
-   space, whitespace collapsed). "Father's" -> "father s", "self-reliance"
-   -> "self reliance", "D&C" -> "d c".
-2. Content words = tokens of the normalized text not in STOPWORDS (below,
-   fixed; any 1-character token is also dropped, which covers the "s" left by
-   possessives).
-3. Count as a SET: score = |K & P| / |K|, where K is the set of the kicker's
-   content words and P the set of the paragraph's content words. A set, not
-   multiplicity, because the question is "did this word come from the
-   source": a word the paragraph contains once can legitimately appear twice
-   in a kicker that joins two lines, and a word the kicker repeats should not
-   weigh twice. A kicker with no content words scores 1.0.
-4. Name credit (for the "replace a pronoun with what it refers to, as named
-   in the talk" edit): content words of kicker words that are capitalized and
-   do not start a sentence (see `named`) also count as found if they occur
-   anywhere in the talk: score = |K & (P | (N & T))| / |K|, N = named words,
-   T = the talk's content words. Without it, "As we reach out to Him in
-   faith" -> "As we reach out to Jesus Christ in faith" (talk 8744) scores
-   3/5 against its real source paragraph.
-5. Pass iff score >= X (recommended X = 85%, measured 2026-11-30).
-
-For real kickers the source paragraph is unknown, so each kicker is scored
-against every paragraph of its talk and the best is kept ("single"). Also
-reported ("named" is the check above; the rest for information): the
-best over two consecutive paragraphs
-joined ("pair"; generated kickers may only join lines within one paragraph),
-and the share of K found anywhere in the talk ("talk"; how named-referent
-replacements such as "He" -> "Jesus Christ" would score if the check allowed
-words from anywhere in the talk).
-
 Prints the distribution, a 5% histogram and the 15 lowest kickers; writes
 everything to OUT.json.
 """
 import json
-import re
 import sys
 
 import weaviate
 from weaviate.classes.query import Filter
 
-from kicker_test import GRPC, HOST, PORT, norm
-
-STOPWORDS = frozenset(
-    """
-a about above after again against all am an and any are as at be because been
-before being below between both but by can could did do does doing down during
-each few for from further had has have having he her here hers herself him
-himself his how i if in into is it its itself just let me more most my myself
-no nor not now of off on once only or other ought our ours ourselves out over
-own same shall she should so some such than that the their theirs them
-themselves then there these they this those through to too under until up upon
-us very was we were what when where which while who whom whose why will with
-would you your yours yourself yourselves also may might must one ll re ve don
-didn doesn isn aren wasn weren won wouldn couldn shouldn hasn haven hadn can't
-""".split()
-)
-
-
-def content(s: str) -> list[str]:
-    return [w for w in norm(s).split() if len(w) > 1 and w not in STOPWORDS]
-
-
-def named(s: str) -> set:
-    """Content words of capitalized kicker words that do not start a sentence
-    (proper names such as "Jesus Christ", "the Lord", "Atonement")."""
-    out = set()
-    for m in re.finditer(r"[A-Za-z0-9’']+", s):
-        before = s[: m.start()].rstrip(" \"“‘(")
-        if m.group()[0].isupper() and before and before[-1] not in ".!?:":
-            out |= set(content(m.group()))
-    return out
-
-
-def score(k: set, p: set) -> float:
-    return len(k & p) / len(k) if k else 1.0
+from driver import content, named, score
+from kicker_test import GRPC, HOST, PORT
 
 
 def pct(vals: list, q: float) -> float:

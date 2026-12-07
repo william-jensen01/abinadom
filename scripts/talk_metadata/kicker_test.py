@@ -6,21 +6,17 @@ Prints counts of exact / partial (>=50% of 6-word runs found) / none, by year,
 and writes the non-exact cases to OUT.json.
 """
 import json
-import re
+import os
 import sys
-import unicodedata
 
 import weaviate
 from weaviate.classes.query import Filter
 
-HOST, PORT, GRPC = "10.0.0.231", 8765, 50051  # live stack; .env overrides WEAVIATE_HOST
+from driver import norm
 
-
-def norm(s: str) -> str:
-    s = unicodedata.normalize("NFKC", s).lower()
-    s = s.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
-    s = re.sub(r"[^a-z0-9 ]+", " ", s)
-    return re.sub(r"\s+", " ", s).strip()
+HOST = os.environ.get("WEAVIATE_HOST", "localhost")
+PORT = int(os.environ.get("WEAVIATE_PORT", "8080"))
+GRPC = int(os.environ.get("WEAVIATE_GRPC_PORT", "50051"))
 
 
 def main() -> None:
