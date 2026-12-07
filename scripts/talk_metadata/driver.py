@@ -1032,6 +1032,9 @@ def cmd_restore_earlier(work: Work, ids: List[int]) -> List[Dict[str, Any]]:
 
 LABEL_HEURISTIC_VERSION = 2
 
+# A scripture citation in parentheses or glued on at the end ("good”Isaiah 7:15", "(see 3 Nephi 27:21)"). Talk
+# paragraphs carry these as footnotes, so they're ignored when matching official text against the talk. Matching
+# only: nothing is ever stripped from stored data or inputs.
 _REF = r"(?:see\s*)?(?:[1-4]\s*)?[A-Z][A-Za-z&.]*(?:\s+(?:of\s+)?[A-Z][A-Za-z&.]*)*\s*\d+:\d+(?:[-–,]\s*\d+)*"
 CITATION = re.compile(rf"\([^()]{{0,200}}?\d+:\d+[^()]{{0,200}}?\)|(?<=\S){_REF}\s*\.?$|\(\s*\.?\s*\)|\[\s*\]")
 

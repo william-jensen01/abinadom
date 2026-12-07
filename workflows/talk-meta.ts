@@ -1,3 +1,4 @@
+// talk-meta: talk metadata generation. The design is docs/talk-metadata/GENERATION_SPEC.md §7.
 //   start (full run):  t3 workflow start talk-meta --key run-pv1 --input '{"work":"<work folder>","python":"<venv>/bin/python",
 //                        "script":"<checkout>/scripts/talk_metadata/driver.py","t3_bin":"<path to t3>"}'
 //   start (some ids):  the same input plus "ids":[1158,2459,8844], with a fresh --key
@@ -213,23 +214,24 @@ const BatchResult = Schema.Struct({
   hashes: Schema.Array(HashLog),
 });
 
+// talk-meta-test's fake agent. It answers with fake/<id>.json from the testwork folder, or fails as a real agent would.
 const Fake = Schema.Struct({
-  agent_fail_below_batch_attempt: Schema.optional(Schema.Number),
-  agent_fail_ids: Schema.optional(Schema.Array(Schema.Number)),
-  timeout_below_batch_attempt: Schema.optional(Schema.Number),
-  bad_ids: Schema.optional(Schema.Array(Schema.Number)),
-  bad_attempts: Schema.optional(Schema.Number),
-  retry_fail_ids: Schema.optional(Schema.Array(Schema.Number)),
-  retry_fail_reason: Schema.optional(Schema.Literals(["usage", "timeout", "outage"])),
-  retry_fail_below_batch_attempt: Schema.optional(Schema.Number),
-  answers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  delays: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  save_twice_ids: Schema.optional(Schema.Array(Schema.Number)),
-  outage_ids: Schema.optional(Schema.Array(Schema.Number)),
-  outage_below_batch_attempt: Schema.optional(Schema.Number),
-  release_twice_ids: Schema.optional(Schema.Array(Schema.Number)),
-  claim_fail_ids: Schema.optional(Schema.Array(Schema.Number)),
-  timeout_wall_max_s: Schema.optional(Schema.Number),
+  agent_fail_below_batch_attempt: Schema.optional(Schema.Number), // every agent fails (usage) while batch attempt < N
+  agent_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright (a timeout), every time
+  timeout_below_batch_attempt: Schema.optional(Schema.Number), // every agent times out (a hanging outage) while batch attempt < N
+  bad_ids: Schema.optional(Schema.Array(Schema.Number)), // these answers fail the checks (search_terms ["faith"])
+  bad_attempts: Schema.optional(Schema.Number), // ...on talk attempts up to N (default 2: both tries)
+  retry_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail outright on talk attempt 2...
+  retry_fail_reason: Schema.optional(Schema.Literals(["usage", "timeout", "outage"])), // ...with this reason (default timeout)...
+  retry_fail_below_batch_attempt: Schema.optional(Schema.Number), // ...while batch attempt < N (default always)
+  answers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), // id -> this answer instead of fake/<id>.json
+  delays: Schema.optional(Schema.Record(Schema.String, Schema.String)), // id -> a durable sleep ("20 seconds") before answering
+  save_twice_ids: Schema.optional(Schema.Array(Schema.Number)), // save runs validate twice, as the engine re-running a step does
+  outage_ids: Schema.optional(Schema.Array(Schema.Number)), // these agents fail with an outage reason (never counted)...
+  outage_below_batch_attempt: Schema.optional(Schema.Number), // ...while batch attempt < N (default always)
+  release_twice_ids: Schema.optional(Schema.Array(Schema.Number)), // release runs twice; the failure must count once
+  claim_fail_ids: Schema.optional(Schema.Array(Schema.Number)), // the first claim writes its claim then fails, once (marker in runs/)
+  timeout_wall_max_s: Schema.optional(Schema.Number), // TIMEOUT_WALL_MAX_S for the test (0: every timeout reads as "slept")
 });
 const FAKE_USAGE = "the agent's turn was cut short: Claude API rate limit reached. Try again later. (fake agent)";
 const FAKE_TIMEOUT = "the agent's turn was stopped: it was not done after 15m (fake agent)";
@@ -282,6 +284,9 @@ const batchBody = (test: boolean) =>
     let done = 0;
     let failed = 0;
     let validatedCount = 0;
+    // T3 re-runs an interrupted step, and a replay must make the same decisions. So `stop` and `streak` are set only
+    // from the journaled `after-` steps' results; `stop` is read live only inside the claim steps (journaled too), and
+    // each `after-` step works out its streak from the one journaled before it.
     let stop: string | null = null;
     const stops = new Set<string>();
     let streak = 0;
@@ -381,6 +386,7 @@ const batchBody = (test: boolean) =>
         };
       });
 
+    // Chained, so overlapping talks never rename an older snapshot of the run log over a newer one.
     let logChain: Promise<void> = Promise.resolve();
     const writeLog = () => {
       const next = logChain.then(() =>
@@ -460,6 +466,8 @@ const batchBody = (test: boolean) =>
             `release-${id}-a${attempt}`,
             { returns: Schema.Struct({ released: Schema.Array(Schema.Number), parked: Schema.Array(Schema.Number), counted: Schema.Boolean }) },
             Effect.gen(function* () {
+              // Decided inside the journaled step, and `release` records it once per (run, talk, attempt), so the engine
+              // re-running this step can't count one failure twice.
               const wall = (Date.now() - Date.parse(startedAt)) / 1000;
               const slept = TIMEOUT_RE.test(log.reason ?? "") && wall > wallMax;
               const counted = log.agent === "failed" && talkSpecific(log.reason) && !slept && !probe;
@@ -565,6 +573,9 @@ const talkBatchTest = workflow("talk-batch-test", { version: 13, payload: TestBa
 
 const UsageReset = Schema.Struct({ now: Schema.Number, reset_at: Schema.NullOr(Schema.Number), blocked: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) });
 
+// A probe's failure isn't counted, so a talk that always times out on its own would block every probe if picked again
+// and again: take the first pending talk not yet probed. All probed and usage showed no block: no probe, the pool runs
+// and those talks park at 2. All probed under a known block: start over with the first pending talk.
 const probePick = (left: readonly number[], probed: readonly number[], usageClear: boolean): number[] => {
   const fresh = left.filter((id) => !probed.includes(id));
   if (fresh.length) return fresh.slice(0, 1);
@@ -621,6 +632,7 @@ const parentBody = (test: boolean, child: any) =>
           `usage-reset-${label}-a${attempt}`,
           { returns: UsageReset },
           Effect.gen(function* () {
+            // The clock and the reset time are read in this journaled step, so a replay sleeps the same sleep.
             const now = Math.floor(Date.now() / 1000);
             const logs: string[] = test && payload.provider_logs ? ["--provider-logs", payload.provider_logs] : [];
             return yield* tm("usage-reset", ...logs).pipe(
