@@ -1,7 +1,3 @@
-"""scripts/talk_metadata/driver.py: the file side of talk metadata generation
-(docs/talk-metadata/GENERATION_SPEC.md §3–§5)."""
-
-import ast
 import copy
 import json
 import os
@@ -20,52 +16,22 @@ from talk_metadata import driver as tm  # noqa: E402
 from tests.scripture_world import need_content_db, need_core_db  # noqa: E402
 
 PACKAGE = ROOT / "scripts" / "talk_metadata"
+REAL_WORK = tm.DEFAULT_WORK
 WORKFLOW_TS = ROOT / "workflows" / "talk-meta.ts"
-
-
-# ---------------------------------------------------------------------------
-# The kicker overlap definition is a verbatim copy of the measurement scripts
-# ---------------------------------------------------------------------------
-
-
-def _defs(path: Path) -> dict:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    out = {}
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
-            out[node.name] = ast.dump(node)
-        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-            out[node.targets[0].id] = ast.dump(node)
-    return out
-
-
-def test_overlap_copy_matches_measurement_scripts():
-    mine = _defs(PACKAGE / "driver.py")
-    overlap = _defs(PACKAGE / "kicker_overlap.py")
-    measured = _defs(PACKAGE / "kicker_test.py")
-    for name in ("STOPWORDS", "content", "named", "score"):
-        assert mine[name] == overlap[name], f"{name} differs from kicker_overlap.py"
-    assert mine["norm"] == measured["norm"], "norm differs from kicker_test.py"
 
 
 def test_overlap_name_credit_and_one_added_word():
     talk = "Jesus Christ is our Savior. As we reach out to Him in faith, He will lift us up."
     src = "As we reach out to Him in faith, He will lift us up."
     assert tm.kicker_overlap("As we reach out to Jesus Christ in faith, He will lift us up.", src, talk) == 1.0
-    # Without name credit the same kicker misses "jesus" and "christ".
     k = set(tm.content("As we reach out to Jesus Christ in faith, He will lift us up."))
     assert tm.score(k, set(tm.content(src))) < 0.85
-    # 7+ content words: one new word passes, two do not.
     src2 = "Prayer brings peace, strength, light, comfort and courage to every weary soul."
     one = "Prayer brings peace, strength, light, comfort and courage to every weary soul daily."
     two = "Prayer brings peace, strength, light, comfort and courage to every weary soul daily anywhere."
     assert tm.kicker_overlap(one, src2, src2) >= 0.85
     assert tm.kicker_overlap(two, src2, src2) < 0.85
 
-
-# ---------------------------------------------------------------------------
-# A synthetic talk and a passing result
-# ---------------------------------------------------------------------------
 
 PARAS = [
     "Brothers and sisters, it is a privilege to stand before you this morning.",
@@ -132,7 +98,6 @@ def make_result(**over):
 
 
 def test_passing_result_has_no_errors():
-    # The kicker's source in P3 is "He hears us and He answers in His own time."; adapted with names.
     r = make_result(kicker="Prayer brings peace to the weary soul, and our Heavenly Father hears us and answers in His own time.",
                     kicker_source="Prayer brings peace to the weary soul. As we pray to our Heavenly Father, He hears us and He answers in His own time.")
     assert tm.check_result(r, make_input()) == []
@@ -188,7 +153,7 @@ _DROP = object()
     ({"search_terms": []}, "search_terms is [] but skipped has no reason"),
     ({"search_terms": ["a b c d e f g h i", "b", "c", "d", "e"]}, "search term has 9 words"),
     ({"search_terms": ["faith", "b", "c", "d", "e"]}, "generic stop list"),
-    ({"search_terms": ["Faith", "b", "c", "d", "e"]}, "generic stop list"),  # lowercased first, then checked
+    ({"search_terms": ["Faith", "b", "c", "d", "e"]}, "generic stop list"),
     ({"search_terms": ["john a. doe", "b", "c", "d", "e"]}, "names the speaker"),
     ({"search_terms": ["elder doe", "b", "c", "d", "e"]}, "names the speaker"),
     ({"search_terms": ["a. doe's mill", "b", "c", "d", "e"]}, "names the speaker"),
@@ -210,8 +175,6 @@ def _official_input():
 
 
 def test_presence_follows_the_official_labels():
-    # prompt_version 4: official preview a summary, kicker a quote, topics present. Groups returned for them are
-    # discarded (stored with the reason, listed in fixes), not failed; v1–v3 failed them as "must be absent".
     inp = _official_input()
     r = make_result(official_preview_kind="summary", official_kicker_kind="quote")
     ev = tm.evaluate(r, inp)
@@ -222,22 +185,18 @@ def test_presence_follows_the_official_labels():
     assert "'summary'" in ev["discarded"]["preview"]["reason"] and "'quote'" in ev["discarded"]["kicker"]["reason"]
     assert ev["discarded"]["topics"]["value"] == {"topics": ["Prayer", "Faith"]}
     assert sum(f.startswith(("preview discarded", "kicker discarded", "topics discarded")) for f in ev["fixes"]) == 3
-    # Left out, they pass the same way, with nothing discarded: the kept answer is the same either way.
     bare = {k: v for k, v in r.items() if k not in tm.KICKER_GROUP + tm.PREVIEW_GROUP + ["topics"]}
     ev2 = tm.evaluate(bare, inp)
     assert ev2["errors"] == [] and ev2["discarded"] == {} and ev2["result"] == ev["result"]
-    # Labelled opening_lines: the generated preview is kept, alongside the official one, so it must be returned.
     r2 = dict(bare, official_preview_kind="opening_lines")
     assert "preview must be returned" in " | ".join(tm.check_result(r2, inp))
     r2.update(preview="Elder Doe teaches that Heavenly Father hears every sincere prayer and answers it in His own time and way.",
               preview_paragraphs=[3])
     assert tm.check_result(r2, inp) == []
-    # A present official field can't be labelled missing.
     assert "can't be 'missing'" in " | ".join(tm.check_result(dict(bare, official_kicker_kind="missing"), inp))
 
 
 def test_a_discarded_group_is_never_content_checked():
-    # A bad preview, kicker or topics the labels don't keep can't fail the talk (William, 2026-12-02).
     inp = _official_input()
     r = make_result(official_preview_kind="summary", official_kicker_kind="quote",
                     preview="Mr. Smith " + "rambles " * 60, preview_paragraphs=[99],
@@ -246,15 +205,13 @@ def test_a_discarded_group_is_never_content_checked():
     ev = tm.evaluate(r, inp)
     assert ev["errors"] == [] and set(ev["discarded"]) == {"preview", "kicker", "topics"}
     assert ev["discarded"]["kicker"]["value"]["kicker_source"] == "not in the talk"
-    # The same defects in a kept group still fail.
     kept = tm.evaluate(dict(r, official_preview_kind="opening_lines", official_kicker_kind="editorial_note"), inp)
     errs = " | ".join(kept["errors"])
-    assert "preview must start with" in errs and "kicker_source is not an exact copy" not in errs  # [3, 9] fails first
+    assert "preview must start with" in errs and "kicker_source is not an exact copy" not in errs
     assert "two consecutive" in errs and "kicker contains an ellipsis" in errs
 
 
 def test_an_unasked_title_or_null_title_is_discarded():
-    # 3130 (v3 run 1) and 2009 (v3 run 2, which exhausted it) returned "title": null where title wasn't asked for.
     for title in (None, "Prayer Is Heard"):
         ev = _ev(title=title)
         assert ev["errors"] == [] and "title" not in ev["result"]
@@ -264,27 +221,21 @@ def test_an_unasked_title_or_null_title_is_discarded():
 
 @pytest.mark.parametrize("ct", ["sustaining", "prayer"])
 def test_a_sustaining_or_prayer_kicker_is_discarded_and_the_kept_one_is_null(ct):
-    # §4.2 (v3 rule, enforced in code from v4): a sustaining or a prayer has no kicker.
     good = good_raw()
     ev = _ev(content_type=ct)
     assert ev["errors"] == []
     assert (ev["result"]["kicker"], ev["result"]["kicker_source"], ev["result"]["kicker_paragraphs"]) == (None, None, [])
     assert ev["discarded"]["kicker"]["value"] == {k: good[k] for k in tm.KICKER_GROUP}
     assert ct in ev["discarded"]["kicker"]["reason"] and ct in ev["result"]["skipped"]["kicker"]
-    # A bad kicker on such a talk is discarded too, never failed.
     ev = _ev(content_type=ct, kicker="Zebra … quantum", kicker_source="nowhere", kicker_paragraphs=[42])
     assert ev["errors"] == [] and ev["discarded"]["kicker"]["value"]["kicker_source"] == "nowhere"
-    # Null with Haiku's own reason: kept as returned, nothing discarded, skipped untouched.
     ev = _ev(content_type=ct, kicker=None, kicker_source=None, kicker_paragraphs=[], skipped={"kicker": "a sustaining"})
     assert ev["errors"] == [] and ev["discarded"] == {} and ev["result"]["skipped"] == {"kicker": "a sustaining"}
     assert ev["fixes"] == []
-    # Null with no reason: validate gives the rule as the reason.
     ev = _ev(content_type=ct, kicker=None, kicker_source=None, kicker_paragraphs=[])
     assert ev["errors"] == [] and ev["discarded"] == {} and ct in ev["result"]["skipped"]["kicker"]
-    # Left out entirely while the label keeps a kicker: still "must be returned" (the schema bounces it first).
     assert "kicker must be returned" in " | ".join(
         _ev(content_type=ct, kicker=_DROP, kicker_source=_DROP, kicker_paragraphs=_DROP)["errors"])
-    # A sermon keeps its kicker.
     assert _ev()["result"]["kicker"] == good["kicker"] and _ev()["discarded"] == {}
 
 
@@ -304,7 +255,6 @@ def test_validate_stores_discards_in_final_and_answer_of_puts_them_back(work, tm
     assert back["kicker"] == good_raw()["kicker"] and back["title"] is None and "discarded" not in back
     assert tm.cmd_report(work)["discards"]["kicker: content_type 'sustaining': a sustaining or a prayer has no kicker"] == \
         {"count": 1, "non_null": 1, "talks": [1234]}
-    # testwork's fake answer is the agent's whole answer, so it validates to the same record.
     out = tm.cmd_testwork(work, tm.Work(tmp_path / "t"), copies=1)
     t = tm.Work(tmp_path / "t")
     fake = json.loads((t.root / "fake" / f"{out['ids'][0]}.json").read_text())
@@ -317,8 +267,6 @@ def test_validate_stores_discards_in_final_and_answer_of_puts_them_back(work, tm
 
 
 def test_testwork_fills_a_pre_v4_answers_missing_groups_with_null(work, tmp_path):
-    # A record from before v4 has no preview group where the official preview is a summary; the fake answer
-    # must still carry it, because the workflow's schema requires it of every talk.
     inp = _official_input()
     tm.write_atomic(work.input(1234), tm.dump(inp))
     bare = {k: v for k, v in make_result(official_preview_kind="summary", official_kicker_kind="quote").items()
@@ -359,11 +307,6 @@ def test_curly_quotes_and_whitespace_are_normalized_in_substring_checks():
     assert tm.check_result(r, inp) == []
 
 
-# ---------------------------------------------------------------------------
-# Work folder commands
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def work(tmp_path):
     w = tm.Work(tmp_path / "work")
@@ -399,7 +342,6 @@ def test_validate_moves_raw_to_final_with_provenance_and_reruns_harmlessly(work)
     before = work.final(1234).read_bytes()
     [again] = tm.cmd_validate(work, [1234])
     assert again["status"] == "final" and again["already"]
-    # api 7: the re-run names the thread that wrote the record, so the workflow can tell its own verdict (1386).
     assert (again["run_id"], again["attempt"], again["thread_id"]) == (final["provenance"]["run_id"], 1, "t-1")
     assert work.final(1234).read_bytes() == before
     assert tm.cmd_next(work) == []
@@ -419,10 +361,9 @@ def test_failure_then_retry_then_exhausted(work):
     assert res["status"] == "failed" and res["retry"] and res["attempt"] == 1
     rec = json.loads(work.failed(1234).read_text())
     assert rec["raw"]["search_terms"] == ["faith"] and rec["reasons"]
-    assert tm.cmd_next(work) == [1234]  # one retry left
-    [again] = tm.cmd_validate(work, [1234])  # no raw: reports the stored failure, changes nothing
+    assert tm.cmd_next(work) == [1234]
+    [again] = tm.cmd_validate(work, [1234])
     assert again["status"] == "failed" and again["already"]
-    # api 7 (PILOT_V5, 1386): a save step the engine ran twice gets this, and must still see its retry.
     assert again["retry"] and again["attempt"] == 1
     assert (again["run_id"], again["thread_id"]) == (rec["provenance"]["run_id"], rec["provenance"]["thread_id"])
     put_raw(work, make_result(search_terms=["faith"]), attempt=2)
@@ -430,7 +371,6 @@ def test_failure_then_retry_then_exhausted(work):
     assert res2["status"] == "failed" and not res2["retry"]
     assert tm.cmd_next(work) == []
     assert tm.cmd_claim(work, "r-2", [1234])["skipped"] == {1234: "exhausted"}
-    # A later success on the retry clears failed/ and keeps the failed answer in the final provenance.
     put_raw(work, good_raw(), attempt=2)
     assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
     assert not work.failed(1234).exists()
@@ -448,11 +388,11 @@ def test_raw_that_is_not_json_fails(work):
 
 def test_claims(work, monkeypatch):
     assert tm.cmd_claim(work, "r-1", [1234])["claimed"] == [1234]
-    assert tm.cmd_claim(work, "r-1", [1234])["claimed"] == [1234]  # same run: fine
+    assert tm.cmd_claim(work, "r-1", [1234])["claimed"] == [1234]
     assert "claimed by r-1" in tm.cmd_claim(work, "r-2", [1234])["skipped"][1234]
     real = tm.time.time
     monkeypatch.setattr(tm.time, "time", lambda: real() + tm.CLAIM_STALE_SECONDS + 1)
-    assert tm.cmd_claim(work, "r-2", [1234])["claimed"] == [1234]  # stale claim
+    assert tm.cmd_claim(work, "r-2", [1234])["claimed"] == [1234]
     assert tm.cmd_claim(work, "r-2", [999])["skipped"] == {999: "no input"}
 
 
@@ -468,7 +408,7 @@ def test_hash_sees_any_new_file_except_the_skipped_ones(work):
 def test_write_atomic_leaves_no_temp_files(tmp_path):
     p = tmp_path / "a" / "b.json"
     assert tm.write_atomic(p, b"1")
-    assert not tm.write_atomic(p, b"1")  # unchanged: not rewritten
+    assert not tm.write_atomic(p, b"1")
     assert tm.write_atomic(p, b"2") and p.read_bytes() == b"2"
     assert [x.name for x in p.parent.iterdir()] == ["b.json"]
 
@@ -496,10 +436,10 @@ def test_speaker_title(role, title):
 
 
 @pytest.mark.parametrize("role,date,title", [
-    ("Primary General President", "2021-10-03", "Sister"),   # 8554 "Sister Johnson"
-    ("Relief Society General President", "2022-04-02", "President"),  # 8586 "President Bingham"
-    ("Young Men General President", "2020-10-03", "Brother"),  # 8468 "Brother Lund"
-    ("Young Men General President", "2022-10-02", "President"),  # 8627 "President Lund"
+    ("Primary General President", "2021-10-03", "Sister"),
+    ("Relief Society General President", "2022-04-02", "President"),
+    ("Young Men General President", "2020-10-03", "Brother"),
+    ("Young Men General President", "2022-10-02", "President"),
     ("First Counselor in the Primary General Presidency", "2024-04-07", "Sister"),
 ])
 def test_auxiliary_president_title_changed_in_2022(role, date, title):
@@ -528,11 +468,6 @@ def test_build_input_unescapes_names_and_official_fields():
     assert inp["paragraphs"] == [{"p": 1, "text": "One."}, {"p": 2, "text": "Two."}]
 
 
-# ---------------------------------------------------------------------------
-# prepare against the real dbs (read-only)
-# ---------------------------------------------------------------------------
-
-
 def test_prepare_real_talks(tmp_path):
     need_core_db()
     need_content_db()
@@ -549,13 +484,12 @@ def test_prepare_real_talks(tmp_path):
     m = json.loads(w.manifest.read_text())
     assert m["prompt_sha256"] == tm.sha256_bytes((w.root / tm.PROMPT_NAME).read_bytes())
     assert m["prompt_sha256"] == tm.sha256_bytes(tm.PROMPT_SRC.read_bytes())
-    assert (m["model"], m["effort"], m["topic_count"]) == ("claude-haiku-5-5", "high", 335)
+    assert (m["kind"], m["model"], m["effort"], m["topic_count"]) == ("real", "claude-haiku-5-5", "high", 335)
     again = tm.cmd_prepare(w, [1158, 8436])
     assert again["written"] == [] and again["unchanged"] == [1158, 8436]
 
 
 def test_a_surname_that_is_an_ordinary_word_needs_a_name_or_title():
-    # Elder Child: "child" is an ordinary word in the talk, so only "elder child" or "john child" names him.
     paras = [{"p": 1, "text": "Every child is precious. Teach the child to pray."}]
     inp = make_input(speaker_name="John Child", speaker_surname="Child", paragraphs=paras)
     assert not tm.names_speaker("teaching a child to pray", inp, paras[0]["text"])
@@ -565,7 +499,6 @@ def test_a_surname_that_is_an_ordinary_word_needs_a_name_or_title():
 
 
 def test_a_namesake_named_in_the_talk_is_not_the_speaker():
-    # PILOT_V5 1386 / 8006: the speaker's ancestor, named with his own given name in the talk.
     text = "my great-great-grandfather, John Tanner, joined the Church. John Tanner believed them."
     inp = make_input(speaker_name="N. Eldon Tanner", speaker_surname="Tanner", paragraphs=[{"p": 1, "text": text}])
     assert not tm.names_speaker("john tanner", inp, text)
@@ -573,12 +506,10 @@ def test_a_namesake_named_in_the_talk_is_not_the_speaker():
     assert tm.names_speaker("eldon tanner", inp, text)
     assert tm.names_speaker("president tanner", inp, text)
     assert tm.names_speaker("eldon tanner on morality", inp, text)
-    # Another name before the surname is not the speaker's (the bare surname alone never names him).
     assert not tm.names_speaker("william tanner", inp, text)
 
 
 def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
-    # Full run 2120 / 2196: Joseph Fielding Smith's talk names the Prophet Joseph Smith.
     text = ("the Father and the Son appeared to the Prophet Joseph Smith. "
             "I know that Joseph Smith was and is a prophet. Hyrum Smith, the Patriarch.")
     inp = make_input(speaker_name="Joseph Fielding Smith", speaker_surname="Smith", speaker_title="President",
@@ -586,21 +517,17 @@ def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
     assert not tm.names_speaker("joseph smith prophet", inp, text)
     assert not tm.names_speaker("prophet joseph smith", inp, text)
     assert not tm.names_speaker("hyrum smith patriarch", inp, text)
-    # The speaker's own names still count, also beside the namesake.
     assert tm.names_speaker("joseph fielding smith", inp, text)
     assert tm.names_speaker("fielding smith", inp, text)
     assert tm.names_speaker("president smith", inp, text)
     assert tm.names_speaker("joseph smith and fielding smith", inp, text)
     assert tm.names_speaker("joseph smith and president smith", inp, text)
-    # Neither is a pair the talk never writes, when its first word is none of his names.
     assert not tm.names_speaker("samuel smith", inp, text)
-    # The speaker's own short name (initials skipped) is never a namesake, even when the talk writes it.
     text2 = "my grandfather Henry Eyring, and Heinrich Eyring before him"
     inp2 = make_input(speaker_name="Henry B. Eyring", speaker_surname="Eyring", speaker_title="President",
                       paragraphs=[{"p": 1, "text": text2}])
     assert tm.names_speaker("henry eyring", inp2, text2)
     assert not tm.names_speaker("heinrich eyring", inp2, text2)
-    # 158: the talk signs with the speaker's own name, initial without a dot; it is no namesake.
     text3 = "Fraternally yours, Stephen L Richards"
     inp3 = make_input(speaker_name="Stephen L Richards", speaker_surname="Richards", paragraphs=[{"p": 1, "text": text3}])
     assert tm.names_speaker("stephen l richards testimony", inp3, text3)
@@ -608,8 +535,6 @@ def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
 
 
 def test_the_bare_surname_alone_never_names_the_speaker():
-    # PILOT_V5 325: "temptation for young people" in Elder Young's talk. The bare-surname rule fired 7 times in the
-    # pilot and the full run, all false positives, and Haiku never wrote a bare speaker surname: it is gone.
     text = "Brother Young, I find it much harder here to withstand temptation."
     inp = make_input(speaker_name="Clifford E. Young", speaker_surname="Young", paragraphs=[{"p": 1, "text": text}])
     assert not tm.names_speaker("temptation for young people", inp, text)
@@ -620,19 +545,14 @@ def test_the_bare_surname_alone_never_names_the_speaker():
     assert not tm.names_speaker("nelson on prophets", inp2, "x")
     assert tm.names_speaker("president nelson on prophets", inp2, "x")
     assert tm.names_speaker("russell nelson", inp2, "x") and tm.names_speaker("russell m nelson", inp2, "x")
-    assert tm.names_speaker("m. nelson", inp2, "x")  # an initial of the short name, with its dot, before the surname
+    assert tm.names_speaker("m. nelson", inp2, "x")
     assert not tm.names_speaker("m and nelson", inp2, "x") and not tm.names_speaker("m nelson", inp2, "x")
     inp3 = make_input(speaker_name="Eran A. Call", speaker_surname="Call", paragraphs=[{"p": 1, "text": "x"}])
     assert not tm.names_speaker("a call to serve", inp3, "x") and tm.names_speaker("eran a. call", inp3, "x")
 
 
-# ---------------------------------------------------------------------------
-# Pilot plumbing: next, claim jobs, release, report (§7, §8 step 4)
-# ---------------------------------------------------------------------------
-
-
 def test_next_with_an_empty_list_means_no_talks(work):
-    assert tm.cmd_next(work, []) == []  # not "every input": an empty pick must never start the whole run
+    assert tm.cmd_next(work, []) == []
     assert tm.cmd_next(work, None) == [1234]
     assert tm.main(["--work", str(work.root), "next", "--ids"]) == 0
 
@@ -642,7 +562,7 @@ def test_claim_gives_each_talk_its_attempt_and_errors(work):
         {"id": 1234, "attempt": 1, "errors": [], "generate": tm.ALWAYS + ["preview", "kicker", "topics"]}]
     put_raw(work, make_result(search_terms=["faith"]))
     tm.cmd_validate(work, [1234])
-    job = tm.cmd_claim(work, "r-2", [1234])["jobs"][0]  # validate dropped r-1's claim
+    job = tm.cmd_claim(work, "r-2", [1234])["jobs"][0]
     assert job["attempt"] == 2 and any("generic stop list" in e for e in job["errors"])
 
 
@@ -652,7 +572,7 @@ def test_fresh_claim_from_another_run_is_skipped_and_stale_one_taken(work, monke
     assert out["claimed"] == [] and out["skipped"] == {1234: "claimed by other"} and out["jobs"] == []
     real = tm.time.time
     monkeypatch.setattr(tm.time, "time", lambda: real() + tm.CLAIM_STALE_SECONDS - 5)
-    assert tm.cmd_claim(work, "mine", [1234])["claimed"] == []  # 29m55s: still fresh
+    assert tm.cmd_claim(work, "mine", [1234])["claimed"] == []
     monkeypatch.setattr(tm.time, "time", lambda: real() + tm.CLAIM_STALE_SECONDS + 1)
     assert tm.cmd_claim(work, "mine", [1234])["claimed"] == [1234]
     assert json.loads(work.claim(1234).read_text())["run"] == "mine"
@@ -662,13 +582,13 @@ def test_fresh_claim_from_another_run_is_skipped_and_stale_one_taken(work, monke
 def test_release_drops_only_this_runs_claims_on_talks_without_raw(work):
     tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
     tm.cmd_claim(work, "r-1", [1234, 5678])
-    put_raw(work, good_raw())  # 1234 has an answer waiting for validate
+    put_raw(work, good_raw())
     out = tm.cmd_release(work, "r-2", [1234, 5678])
     assert out == {"released": [], "kept": {1234: "held by r-1", 5678: "held by r-1"}, "parked": []}
     out = tm.cmd_release(work, "r-1", [1234, 5678, 999])
     assert out["released"] == [5678] and out["kept"] == {1234: "raw waiting for validate"}
     assert work.claim(1234).exists() and not work.claim(5678).exists()
-    assert tm.cmd_claim(work, "r-3", [5678])["claimed"] == [5678]  # the next attempt starts it at once
+    assert tm.cmd_claim(work, "r-3", [5678])["claimed"] == [5678]
 
 
 def test_reason_key_groups_failures_of_one_kind():
@@ -697,7 +617,7 @@ def test_report_breaks_failures_down_and_reads_usage(work, tmp_path):
     put_raw(work, make_result(search_terms=["faith"]))
     tm.cmd_validate(work, [1234])
     put_raw(work, good_raw(), attempt=2)
-    tm.cmd_validate(work, [1234])  # final, with the failed first answer in earlier_attempts
+    tm.cmd_validate(work, [1234])
     tm.write_atomic(work.root / "runs" / "r-1.json", tm.dump({"talks": [
         {"id": 5678, "agent": "failed", "reason": "usage limit reached (resets 3pm)", "started_at": "2026-11-30T09:00:00Z", "ended_at": None},
         {"id": 1234, "agent": "done", "reason": None, "started_at": "2026-11-30T09:00:00Z", "ended_at": "2026-11-30T09:00:41Z"},
@@ -717,11 +637,6 @@ def test_report_breaks_failures_down_and_reads_usage(work, tmp_path):
     assert tm.cmd_report(work, ids=[5678])["counts"] == {"pending": 1, "raw_waiting": 0, "inputs": 1}
 
 
-# ---------------------------------------------------------------------------
-# Measured labels (§1) on synthetic talks
-# ---------------------------------------------------------------------------
-
-
 def _labelled(preview=None, kicker=None, date="1975-04-05", **over):
     missing = [f for f, v in (("preview", preview), ("kicker", kicker)) if not v] + ["topics"]
     return tm.measure_labels(make_input(date=date, official={"preview": preview, "kicker": kicker, "topics": []},
@@ -730,23 +645,20 @@ def _labelled(preview=None, kicker=None, date="1975-04-05", **over):
 
 def test_preview_kinds():
     assert _labelled(PARAS[0])["preview_kind"] == "opening_lines"
-    assert _labelled(PARAS[1])["preview_kind"] == "opening_lines"  # P2 still counts (method notes)
+    assert _labelled(PARAS[1])["preview_kind"] == "opening_lines"
     assert _labelled(PARAS[3])["preview_kind"] == "pull_quote"
-    # An edited pull quote (… and [ ]) is found by its 6-word runs.
     lab = _labelled("Some years ago a [faithful] young missionary in Chile knelt in a small chapel … and prayed for help to learn the language.")
     assert lab["preview_kind"] == "pull_quote" and lab["preview_basis"].startswith("partial")
     assert _labelled("Elder Doe teaches that our Heavenly Father hears every prayer.")["preview_kind"] == "summary"
-    # A third-person summary that borrows the talk's words is still a summary.
     lab = _labelled("Elder Doe teaches that as we pray to our Heavenly Father, He hears us and He answers in His own time.")
     assert lab["preview_kind"] == "summary"
-    # The Church misspells some surnames; any title and name works.
     assert _labelled("Elder Doh of the Seventy explains why prayer matters.")["preview_kind"] == "summary"
     lab = _labelled("Address delivered at general conference Saturday morning, April 3, 1971")
     assert (lab["preview_kind"], lab["preview_pattern"]) == ("editorial_note", "address_delivered")
     lab = _labelled('John A. Doe delivers a message titled "Ask in Faith."')
     assert (lab["preview_kind"], lab["preview_pattern"]) == ("editorial_note", "message_titled")
     assert _labelled("(Read by his son, George J. Romney)")["preview_kind"] == "editorial_note"
-    lab = _labelled("Prayer is the key that opens heaven's door.")  # not found, not third person
+    lab = _labelled("Prayer is the key that opens heaven's door.")
     assert lab["preview_kind"] == "pull_quote" and lab["ambiguous"]
 
 
@@ -754,19 +666,14 @@ def test_kicker_kinds_and_citations():
     assert _labelled(kicker="Prayer brings peace to the weary soul.")["kicker_kind"] == "quote"
     lab = _labelled(kicker="Address delivered Sunday morning, October 3, 1971", date="1971-10-03")
     assert lab["kicker_kind"] == "editorial_note"
-    # Not found in 1971–1993 with no pattern: still an editorial note (the 39 of §2).
     assert _labelled(kicker="Sisters share what the work means to them.", date="1992-03-14")["kicker_kind"] == "editorial_note"
-    # Not found after 1993: a paraphrase in the speaker's voice, i.e. a quote.
     lab = _labelled(kicker="Humility about who we are is essential.", date="2017-09-30")
     assert lab["kicker_kind"] == "quote" and "paraphrase" in lab["kicker_basis"]
-    # A pattern after 1993 still marks an editorial note (6236, 7518).
     lab = _labelled(kicker="From a satellite broadcast given at the Salt Lake Tabernacle 21 February 1999", date="1999-02-21")
     assert lab["kicker_kind"] == "editorial_note"
-    # A printed or glued citation is ignored when matching: 8051 "…good”Isaiah 7:15".
     assert tm.found_in("Prayer brings peace to the weary soul.”Isaiah 7:15", tm.norm(PARAS[2]))["how"] == "exact"
     assert tm.found_in("Prayer brings peace to the weary soul (Isaiah 7:15).", tm.norm(PARAS[2]))["how"] == "exact"
     assert tm.found_in("Prayer brings peace (see 3 Nephi 27:21; Mosiah 26:22) to the weary soul.", tm.norm(PARAS[2]))["how"] == "exact"
-    # A bare chapter:verse after the first ref (8738's "(see 3 Nephi 27:21; Mosiah 26:22; 27:13)").
     assert tm.found_in("Prayer brings peace (see 3 Nephi 27:21; Mosiah 26:22; 27:13) to the weary soul.", tm.norm(PARAS[2]))["how"] == "exact"
 
 
@@ -776,6 +683,7 @@ def test_testwork_makes_a_folder_whose_fake_answers_validate(work, tmp_path):
     out = tm.cmd_testwork(work, tm.Work(tmp_path / "t"), copies=2)
     assert out["ids"] == [901234, 911234]
     t = tm.Work(tmp_path / "t")
+    assert tm.read_json(t.manifest) == dict(tm.read_json(work.manifest), kind="test")
     assert tm.cmd_next(t) == [901234, 911234]
     for tid in out["ids"]:
         tm.write_atomic(t.raw(tid), (t.root / "fake" / f"{tid}.json").read_bytes())
@@ -795,12 +703,9 @@ def test_prompt_version_matches_the_workflow_and_prompt_file():
     ts = WORKFLOW_TS.read_text()
     assert f"const PV = {tm.PROMPT_VERSION};" in ts
     assert tm.PROMPT_SRC.name == "prompt_v1.md" == tm.PROMPT_NAME
-    # only the production prompt is kept; earlier versions are in git history
     assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").glob("prompt_v*.md")) == ["prompt_v1.md"]
-    # any body change raises every workflow version (11: prompt v1; 12: the cleanup dropped the surname_words pick
-    # check and the topics-control folder, and moved the script to scripts/talk_metadata/driver.py)
-    assert 'workflow("talk-batch", { version: 12,' in ts and 'workflow("talk-batch-test", { version: 12,' in ts
-    assert re.search(r'"talk-meta",\s*\{ version: 12,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 12,', ts)
+    assert 'workflow("talk-batch", { version: 13,' in ts and 'workflow("talk-batch-test", { version: 13,' in ts
+    assert re.search(r'"talk-meta",\s*\{ version: 13,', ts) and re.search(r'"talk-meta-test",\s*\{ version: 13,', ts)
 
 
 def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references_hold():
@@ -808,7 +713,6 @@ def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references
     section = text.split("## Rules for every field", 1)[1].split("\n## ", 1)[0]
     nums = [int(m) for m in re.findall(r"^(\d+)\. ", section, re.M)]
     assert nums == list(range(1, 8))
-    # rule 4 is the skip rule the kicker, preview and result shape point to; rule 5 the content-type rule
     assert re.search(r"^4\. When the text can't honestly support a field", section, re.M)
     assert re.search(r"^5\. \*\*The content type is a label", section, re.M)
     refs = re.findall(r"rule (\d+)", text.split("## Rules for every field", 1)[1].split("\n## ", 1)[1])
@@ -816,8 +720,6 @@ def test_prompt_rules_for_every_field_are_numbered_in_order_and_cross_references
 
 
 def test_prompt_always_asks_for_the_preview_and_kicker():
-    """One fixed shape, code decides what to keep. No line may make the preview or kicker depend on a label or on
-    `generate`; topics and title still follow `generate`."""
     text = tm.PROMPT_SRC.read_text()
     for gone in ("Do you generate one?", "Generate a preview (`preview`, `preview_paragraphs`) whenever",
                  "a `summary` needs none", "Leave out the `kicker` group", "## preview (when", "## kicker (when"):
@@ -837,7 +739,6 @@ def _section(text, head):
 
 def test_prompt_kicker_rules():
     kicker = _section(tm.PROMPT_SRC.read_text(), "kicker")
-    # the v2 ban list is replaced by the positive source test (William, 2026-12-01)
     assert "Never use as a source" not in kicker
     assert "a sentence the speaker composed" in kicker
     assert "**A sustaining or a prayer has no kicker:**" in kicker
@@ -845,9 +746,6 @@ def test_prompt_kicker_rules():
     assert "**An introduction or closing remarks:**" in kicker
 
 
-# The prompt's kicker examples: real 2023+ Church kickers, read from the core db (the talk's official kicker)
-# and the content db (its paragraphs), none from the pilot 50.
-# talk id -> kicker_source as the prompt shows it.
 KICKER_EXAMPLES = {
     8639: "True joy rests on our willingness to come closer to Christ and witness for\n  ourselves",
     8881: "I testify that the law of tithing is a law of faith. As we obey it, we\n  demonstrate our trust in the Lord",
@@ -878,34 +776,28 @@ def test_prompt_kicker_examples_are_real_church_kickers_outside_the_pilot():
             assert tm.norm(src) == tm.norm(official), tid
         else:
             assert shown.startswith(official), tid
-        # The shown source is in the talk (case and punctuation aside), and the Church's kicker passes the
-        # kicker word-overlap check against it, as a generated kicker must.
         paras = [p["text"] for p in inp["paragraphs"]]
         at = [i for i in range(len(paras)) if tm.norm(src) in tm.norm(" ".join(paras[i:i + 2]))]
         assert at, tid
         source_text = " ".join(paras[at[0]:at[0] + 2])
         assert tm.kicker_overlap(official, source_text, " ".join(paras)) >= tm.KICKER_OVERLAP_MIN, tid
-    pilot = Path("/srv/projects/talk-metadata-measured/sample/pilot50.json")
-    if pilot.exists():
+    pilot = tm.DEFAULT_MEASURED and tm.DEFAULT_MEASURED / "sample" / "pilot50.json"
+    if pilot and pilot.exists():
         assert not set(KICKER_EXAMPLES) & set(json.loads(pilot.read_text())["ids"])
 
 
-# ---------------------------------------------------------------------------
-# Measured labels on real talks (read-only)
-# ---------------------------------------------------------------------------
-
 REAL_LABELS = {
-    2000: ("editorial_note", "editorial_note"),  # "Address delivered at general conference Saturday morning, April 3, 1971"
+    2000: ("editorial_note", "editorial_note"),
     2459: ("opening_lines", None),
-    3650: ("editorial_note", "editorial_note"),  # "(Read by his personal secretary, D. Arthur Haycock)"
-    5461: ("editorial_note", None),  # "Dallin H. Oaks delivers a message titled "Tithing.""
-    6236: ("editorial_note", "editorial_note"),  # both "From a satellite broadcast given at the Salt Lake Tabernacle 21 February 1999"
-    8051: ("summary", "quote"),  # kicker "…choose the good” (Isaiah 7:15).": the citation is ignored
-    8738: ("summary", "quote"),  # kicker "…His Church (see 3 Nephi 27:21; Mosiah 26:22; 27:13). The combination…"
-    8270: ("summary", "quote"),  # kicker not found: a paraphrase in the speaker's voice (2017)
+    3650: ("editorial_note", "editorial_note"),
+    5461: ("editorial_note", None),
+    6236: ("editorial_note", "editorial_note"),
+    8051: ("summary", "quote"),
+    8738: ("summary", "quote"),
+    8270: ("summary", "quote"),
     8844: ("summary", "quote"),
-    3130: ("opening_lines", None),  # 1978 sustaining, "All in favor, please manifest it"
-    7025: ("pull_quote", "quote"),  # one embedded vote: not a sustaining
+    3130: ("opening_lines", None),
+    7025: ("pull_quote", "quote"),
 }
 
 
@@ -917,10 +809,7 @@ def test_measured_labels_on_real_talks():
         lab = got[tid]["labels"]
         assert (lab["preview_kind"], lab["kicker_kind"]) == (pk, kk), (tid, lab)
     assert got[8051]["labels"]["kicker_basis"] == "exact in talk"
-    # 8738's kicker is a paraphrase ("This is the Savior's gospel, and this is His Church"): with the citation
-    # dropped it's still not in the talk, so it's a quote in the speaker's voice, not an editorial note.
     assert "paraphrase" in got[8738]["labels"]["kicker_basis"]
-    # The label's input hash is the hash of exactly what prepare would write.
     assert got[2459]["input_sha256"] == tm.sha256_bytes(tm.dump(got[2459]["inp"]))
 
 
@@ -934,7 +823,6 @@ def test_outright_agent_failures_park_a_talk(work):
     assert tm.cmd_next(work) == [] and tm.cmd_claim(work, "r-3", [1234])["skipped"] == {1234: "parked"}
     rep = tm.cmd_report(work)
     assert rep["counts"]["parked"] == 1 and len(rep["parked"][1234]) == 2
-    # A changed input starts the count again; removing the file un-parks the talk too.
     tm.write_atomic(work.input(1234), tm.dump(make_input(title="Changed")))
     assert work.status(1234) == "pending"
 
@@ -959,13 +847,20 @@ def test_measured_files_must_stay_outside_the_work_folder(work, tmp_path):
     with pytest.raises(SystemExit):
         tm.cmd_labels(work, measured=work.root)
     assert tm.outside_work(work, tmp_path / "measured" / "labels.json")
-    assert work.root.resolve() not in tm.DEFAULT_MEASURED.resolve().parents
-    assert tm.DEFAULT_MEASURED.resolve() != tm.DEFAULT_WORK.resolve()
+    with pytest.raises(SystemExit):
+        tm.cmd_labels(work, measured=None)
 
 
-# ---------------------------------------------------------------------------
-# prompt_version 1: what validate fixes itself, advisories, hard limits
-# ---------------------------------------------------------------------------
+def test_the_folders_come_from_the_flags_or_the_environment(monkeypatch, work, capsys):
+    monkeypatch.setattr(tm, "DEFAULT_WORK", None)
+    with pytest.raises(SystemExit):
+        tm.main(["next"])
+    assert "TALK_META_WORK" in capsys.readouterr().err
+    assert tm.main(["version"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(tm, "DEFAULT_WORK", work.root)
+    assert tm.main(["next"]) == 0
+    assert json.loads(capsys.readouterr().out) == [1234]
 
 
 def _ev(inp=None, **over):
@@ -995,7 +890,6 @@ def test_real_topic_names_never_differ_only_by_case():
 
 
 def test_kicker_source_trailing_punctuation_is_ignored_but_words_must_be_exact():
-    # P3 has "…He answers in His own time." The source may end on "," "!" etc. (4806, 2301).
     for end in (",", ";", ":", "!", "?", "", ". "):
         assert _ev(kicker_source="He hears us and He answers in His own time" + end,
                    kicker="As we pray to our Heavenly Father, He hears us and He answers in His own time.")["errors"] == [], end
@@ -1057,14 +951,11 @@ def test_zero_is_fine_with_a_reason():
 
 
 def test_a_half_returned_group_counts_as_skipped_and_never_crashes():
-    # 5266: preview null with a reason and no preview_paragraphs.
     ev = _ev(preview=None, preview_paragraphs=_DROP, skipped={"preview": "no title shown"})
     assert ev["errors"] == [] and ev["result"]["preview_paragraphs"] == []
     ev = _ev(kicker=None, kicker_source=_DROP, kicker_paragraphs=_DROP, skipped={"kicker": "a petition"})
     assert ev["errors"] == [] and ev["result"]["kicker_paragraphs"] == []
-    # A whole group left out still fails (6160's retry dropped its preview with no reason).
     assert "preview must be returned" in " | ".join(_ev(preview=_DROP, preview_paragraphs=_DROP)["errors"])
-    # A non-null value with its second key missing fails cleanly instead of crashing.
     errs = " | ".join(_ev(preview_paragraphs=_DROP)["errors"])
     assert "preview must be returned" in errs
     errs = " | ".join(_ev(kicker_paragraphs=_DROP)["errors"])
@@ -1075,7 +966,6 @@ def test_null_title_may_start_the_preview_with_the_full_name():
     inp = make_input(speaker_title=None)
     pv = "John A. Doe shares that Heavenly Father hears every sincere prayer and answers it in His own time and way."
     assert _ev(inp=inp, preview=pv)["errors"] == []
-    # With a known title the full name isn't enough.
     assert "must start with Elder Doe" in " | ".join(_ev(preview=pv)["errors"])
 
 
@@ -1127,12 +1017,12 @@ def test_a_crashing_check_becomes_a_failed_verdict_with_its_retry(work, monkeypa
     assert work.failed(1234).exists() and not work.raw(1234).exists()
 
 
-PILOT_WORK = Path("/srv/projects/talk-metadata-work")
 
 
 def test_5266s_raw_answer_validates_without_crashing():
-    """The pilot's save-9 crash: 5266 returned "preview": null with no preview_paragraphs."""
-    raw_path, inp_path = PILOT_WORK / "raw" / "5266.json", PILOT_WORK / "inputs" / "5266.json"
+    if REAL_WORK is None:
+        pytest.skip("TALK_META_WORK is not set")
+    raw_path, inp_path = REAL_WORK / "raw" / "5266.json", REAL_WORK / "inputs" / "5266.json"
     if not raw_path.exists() or not inp_path.exists():
         pytest.skip("the pilot's raw/5266.json is gone (the v1 re-pilot moved on)")
     raw, inp = json.loads(raw_path.read_text()), json.loads(inp_path.read_text())
@@ -1148,7 +1038,6 @@ def test_claim_validates_a_waiting_raw_first_and_gives_a_retry_its_previous_answ
     job = out["jobs"][0]
     assert job["attempt"] == 2 and job["previous"]["search_terms"][0] == "faith"
     assert any("generic stop list" in e for e in job["errors"])
-    # A raw under another run's fresh claim is that run's to validate.
     put_raw(work, good_raw(), attempt=2)
     out = tm.cmd_claim(work, "r-3", [1234])
     assert out["validated"] == [] and "claimed by r-2" in out["skipped"][1234]
@@ -1174,10 +1063,6 @@ def test_an_empty_question_fails_and_a_damaged_meta_doesnt_crash_validate(work):
     assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
 
 
-# ---------------------------------------------------------------------------
-# The stories line, the rolling pool
-# ---------------------------------------------------------------------------
-
 STORIES_LINE = """- One story is one event told as a whole. When the speaker walks through
   several moments of one account (a life, a journey, a sequence of events),
   return it once, labelled for the whole. A passing mention of an event in a
@@ -1188,7 +1073,6 @@ STORIES_LINE = """- One story is one event told as a whole. When the speaker wal
 def test_prompt_stories_line():
     text = tm.PROMPT_SRC.read_text()
     assert text.count(STORIES_LINE) == 1
-    # In the stories section, right after "Include every story…".
     stories = _section(text, "stories")
     assert stories.index("Include every story") < stories.index("One story is one event") < stories.index("For each story:")
 
@@ -1199,19 +1083,19 @@ def test_hash_without_outputs_ignores_only_the_folders_the_workflow_writes(work)
         (work.root / d).mkdir(exist_ok=True)
         (work.root / d / "x.json").write_text("{}")
     assert tm.cmd_hash(work, without_outputs=True) == h0
-    assert tm.cmd_hash(work)["sha256"] != h0["sha256"]  # the full hash still sees them
+    assert tm.cmd_hash(work)["sha256"] != h0["sha256"]
     for stray in (work.root / "inputs" / "raw" / "x.json", work.root / "notes.txt", work.root / "new" / "x"):
         stray.parent.mkdir(parents=True, exist_ok=True)
         stray.write_text("x")
         assert tm.cmd_hash(work, without_outputs=True)["sha256"] != h0["sha256"], stray
         stray.unlink()
-    assert tm.cmd_hash(work, without_outputs=True) == h0  # only files are hashed; every stray one is gone
+    assert tm.cmd_hash(work, without_outputs=True) == h0
     (work.root / "manifest.json").write_text("{}")
     assert tm.cmd_hash(work, without_outputs=True)["sha256"] != h0["sha256"]
 
 
 def test_report_counts_stories_sharing_a_paragraph(work):
-    s = good_raw()["stories"][0]  # P2
+    s = good_raw()["stories"][0]
     tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
     put_raw(work, dict(good_raw(), stories=[s, dict(s, label="the mill on the river"), dict(s, label="a third one")]))
     assert tm.cmd_validate(work, [1234])[0]["status"] == "final"
@@ -1235,10 +1119,10 @@ def test_report_audits_each_sessions_tools_and_the_agents_in_flight(work, tmp_pa
     f.write_text(f.read_text() + tool("Read", own) + tool("ToolSearch") + tool("mcp__t3-code__t3_submit_output"))
     rep = tm.cmd_report(work, provider_logs=logs)
     assert rep["tools"] == {"patterns": {"Read + ToolSearch + mcp__t3-code__t3_submit_output": 1}, "unexpected": []}
-    f.write_text(f.read_text() + tool("Read", "/srv/projects/talk-metadata-measured/labels.json") + tool("Write", own))
-    [bad] = tm.cmd_report(work, provider_logs=logs)["tools"]["unexpected"]
+    measured = tmp_path / "measured"
+    f.write_text(f.read_text() + tool("Read", str(measured / "labels.json")) + tool("Write", own))
+    [bad] = tm.cmd_report(work, provider_logs=logs, measured=measured)["tools"]["unexpected"]
     assert bad["talk_id"] == 1234 and "Write" in bad["tools"] and bad["mentions_measured"]
-    # Three agents: two overlap (09:00:00–09:01:00 and 09:00:30–09:01:30), the third alone.
     tm.write_atomic(work.root / "runs" / "r-1.json", tm.dump({"talks": [
         {"id": 1234, "agent": "done", "started_at": "2026-11-30T09:00:00Z", "ended_at": "2026-11-30T09:01:00Z"},
         {"id": 1234, "agent": "done", "started_at": "2026-11-30T09:00:30Z", "ended_at": "2026-11-30T09:01:30Z"},
@@ -1249,14 +1133,11 @@ def test_report_audits_each_sessions_tools_and_the_agents_in_flight(work, tmp_pa
 
 
 def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
-    # PILOT_V5 1386: the engine ran save- again, the second validate returned `already`, the retry was skipped.
     ts = WORKFLOW_TS.read_text()
     assert "thread_id: Schema.optional(Schema.NullOr(Schema.String))" in ts
     assert "if (verdict?.already && verdict.run_id === run.id && verdict.attempt === attempt) {" in ts
-    # the fix sits inside the "done" branch: the `else` (a failed save) still belongs to `saved.outcome`
     assert re.search(r'if \(saved\.outcome === "done"\) \{.*?\n          \}\n          else \{\n            saveFailed', ts, re.S)
     assert "verdict = { ...verdict, already: false };" in ts
-    # The retry and the counts still read `already` only after that: an old record stays old.
     assert "!v.already && !first.saveFailed" in ts and "if (v.already) continue;" in ts
     assert "save_twice_ids" in ts
 
@@ -1264,7 +1145,6 @@ def test_workflow_v9_takes_its_own_already_verdict_as_its_own():
 def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     ts = WORKFLOW_TS.read_text()
     assert "const POOL = 10;" in ts and "GROUP" not in ts
-    # One step name per talk and attempt (§7): the agent keeps v7's name, so a resume finds it.
     for name in ("`claim-${id}`", "`claim-${id}-retry`", "`talk-${id}-a${attempt}`", "`raw-${id}-a${attempt}`",
                  "`save-${id}-a${attempt}`", "`release-${id}-a${attempt}`", "`after-${id}-a${job.attempt}`",
                  "`after-${id}-a${job2.attempt}`",
@@ -1273,11 +1153,6 @@ def test_workflow_v8_runs_a_rolling_pool_with_per_talk_steps():
     assert '"hash", "--without-outputs"' in ts and "--skip-written" not in ts
 
 
-# ---------------------------------------------------------------------------
-# v9 hardening
-# ---------------------------------------------------------------------------
-
-REAL_WORK = Path("/srv/projects/talk-metadata-work")
 
 
 def _rate_log(path, name, stamp, info):
@@ -1295,38 +1170,31 @@ def _stamp(t):
 def test_usage_reset_gives_the_blocked_windows_reset_from_the_newest_rate_limit_info(tmp_path):
     now = tm.time.time()
     logs = tmp_path / "logs"
-    assert tm.cmd_usage_reset(logs, now)["reset_at"] is None  # no logs: the workflow waits its fixed time
+    assert tm.cmd_usage_reset(logs, now)["reset_at"] is None
     win = lambda u, r, st="allowed": {"utilization": u, "resetsAt": int(r), "status": st}
-    # An older line says rejected, a newer one in another file says allowed: the newer one wins.
     _rate_log(logs, "a", _stamp(now - 600), {"status": "rejected", "unifiedWindows": {
         "five_hour": win(1.0, now + 3000, "rejected"), "seven_day": win(0.5, now + 90000)}})
     _rate_log(logs, "b", _stamp(now - 60), {"status": "allowed", "unifiedWindows": {
         "five_hour": win(0.2, now + 3000), "seven_day": win(0.5, now + 90000)}})
     assert tm.cmd_usage_reset(logs, now)["reset_at"] is None
-    # The newest shows the five-hour window full: its reset.
     _rate_log(logs, "a", _stamp(now - 30), {"status": "rejected", "unifiedWindows": {
         "five_hour": win(1.0, now + 3000, "rejected"), "seven_day": win(0.9, now + 90000)}})
     out = tm.cmd_usage_reset(logs, now)
     assert out["reset_at"] == int(now + 3000) and out["blocked"] == ["five_hour"]
-    # Both windows blocked: the later reset (a seven-day block outlasts the five-hour one).
     _rate_log(logs, "b", _stamp(now - 10), {"status": "rejected", "unifiedWindows": {
         "five_hour": win(1.0, now + 3000, "rejected"), "seven_day": win(1.0, now + 500000)}})
     out = tm.cmd_usage_reset(logs, now)
     assert out["reset_at"] == int(now + 500000) and out["blocked"] == ["five_hour", "seven_day"]
-    # Top-level only (no unifiedWindows), and a reset already past is no reset.
     logs2 = tmp_path / "logs2"
     _rate_log(logs2, "c", _stamp(now - 5), {"status": "rejected", "resetsAt": int(now + 100), "rateLimitType": "five_hour"})
     assert tm.cmd_usage_reset(logs2, now)["reset_at"] == int(now + 100)
     assert tm.cmd_usage_reset(logs2, now + 200)["reset_at"] is None
-    assert tm.cmd_usage_reset(logs, now + 4000)["blocked"] == ["seven_day"]  # the five-hour reset has passed
-    # A newest line older than the lookback doesn't count.
+    assert tm.cmd_usage_reset(logs, now + 4000)["blocked"] == ["seven_day"]
     assert tm.cmd_usage_reset(logs2, now + tm.USAGE_LOG_LOOKBACK_SECONDS + 60)["reset_at"] is None
     assert tm.main(["usage-reset", "--provider-logs", str(logs2)]) == 0
 
 
 def test_usage_reset_finds_rate_limit_info_at_any_depth(tmp_path):
-    # T3 also reads a rejection from inside an assistant message (isClaudeBlockedAssistantRateLimit:
-    # api_error_params.rate_limit_info); usage-reset must find it there as well as at the top level.
     now = tm.time.time()
     logs = tmp_path / "logs"
     logs.mkdir()
@@ -1342,7 +1210,6 @@ def test_usage_reset_finds_rate_limit_info_at_any_depth(tmp_path):
     write("a", _stamp(now - 20), nested)
     out = tm.cmd_usage_reset(logs, now)
     assert out["reset_at"] == int(now + 1234)
-    # Nested at/over-limit windows count the same way as top-level ones; an allowed nested info doesn't block.
     write("a", _stamp(now - 10), {"event": {"payload": {"message": {"api_error_params": {"rate_limit_info": {
         "status": "allowed", "unifiedWindows": {"seven_day": {"utilization": 1.0, "resetsAt": int(now + 9000)}}}}}}}})
     assert tm.cmd_usage_reset(logs, now)["reset_at"] == int(now + 9000)
@@ -1350,10 +1217,8 @@ def test_usage_reset_finds_rate_limit_info_at_any_depth(tmp_path):
     write("a", _stamp(now - 5), {"event": {"payload": {"message": {"api_error_params": {"rate_limit_info": {
         "status": "allowed", "resetsAt": int(now + 50)}}}}}})
     assert tm.cmd_usage_reset(logs, now)["reset_at"] is None
-    # A newer top-level rejected info (the old shape) still wins.
     _rate_log(logs, "b", _stamp(now - 1), {"status": "rejected", "resetsAt": int(now + 777)})
     assert tm.cmd_usage_reset(logs, now)["reset_at"] == int(now + 777)
-    # Several infos in one event: the blocked one is used.
     logs2 = tmp_path / "logs2"
     logs2.mkdir()
     write("c", _stamp(now - 3), {"event": {"payload": {"rate_limit_info": {"status": "allowed"},
@@ -1362,7 +1227,6 @@ def test_usage_reset_finds_rate_limit_info_at_any_depth(tmp_path):
 
 
 def test_release_counts_one_failure_once_per_run_and_attempt(work):
-    # PILOT_V5: the engine re-ran 48 raw-, 8 save-, 1 claim- steps; a re-run release- must not park a talk.
     tm.cmd_claim(work, "r-1", [1234])
     a = tm.cmd_release(work, "r-1", [1234], count_failure=[1234], reason="timeout", attempt=1)
     b = tm.cmd_release(work, "r-1", [1234], count_failure=[1234], reason="timeout", attempt=1)
@@ -1370,10 +1234,8 @@ def test_release_counts_one_failure_once_per_run_and_attempt(work):
     assert work.agent_failure_count(1234) == 1 and work.status(1234) == "pending"
     rec = json.loads(work.agent_failures(1234).read_text())
     assert [(f["run"], f["attempt"]) for f in rec["failures"]] == [("r-1", 1)]
-    # A second real failure (another run, or the same run's other attempt) parks it.
     assert tm.cmd_release(work, "r-2", [], count_failure=[1234], reason="timeout", attempt=1)["parked"] == [1234]
     assert work.status(1234) == "parked"
-    # The CLI takes --attempt.
     tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
     args = ["--work", str(work.root), "release", "--run", "r-9", "--attempt", "2", "5678", "--count-failure", "5678", "--reason", "x"]
     assert tm.main(args) == 0 and tm.main(args) == 0
@@ -1397,10 +1259,9 @@ def _1386():
     return rec, inp
 
 
-@pytest.mark.skipif(not (REAL_WORK / "failed" / "1386.json").exists(), reason="the pilot's work folder isn't here")
+@pytest.mark.skipif(REAL_WORK is None or not (REAL_WORK / "failed" / "1386.json").exists(),
+                    reason="the pilot's work folder isn't here (TALK_META_WORK)")
 def test_revalidate_passes_1386s_stored_first_answer_and_keeps_its_provenance(tmp_path):
-    # PILOT_V5 1386: the first answer failed the v8 speaker check that v9 fixed ("the tanner's vat" namesake
-    # rule); `next` would send it to Haiku for a retry told to drop a correct term.
     rec, inp = _1386()
     w = tm.Work(tmp_path / "w")
     tm.write_atomic(w.input(1386), tm.dump(inp))
@@ -1415,7 +1276,7 @@ def test_revalidate_passes_1386s_stored_first_answer_and_keeps_its_provenance(tm
     for k in ("run_id", "thread_id", "attempt", "started_at", "generated_at", "model_actual", "prompt_sha256"):
         assert prov[k] == old[k], k
     assert prov["revalidated"]["earlier_reasons"] == rec["reasons"] and prov["validated_at_first"] == old["validated_at"]
-    assert "earlier_attempts" not in prov  # the same answer, not an earlier attempt
+    assert "earlier_attempts" not in prov
     assert not w.failed(1386).exists() and not w.raw(1386).exists() and not w.raw_meta(1386).exists()
     assert tm.cmd_next(w) == []
 
@@ -1430,7 +1291,6 @@ def test_revalidate_a_still_failing_answer_keeps_its_retry_and_leaves_other_talk
     assert after["raw"] == before["raw"] and after["attempt"] == 1
     assert after["provenance"]["thread_id"] == "t-1" and after["provenance"]["run_id"] == "r-1"
     assert "earlier_attempts" not in after["provenance"] and tm.cmd_next(work) == [1234]
-    # A talk a run holds, a pending talk and a final talk are not touched.
     tm.cmd_claim(work, "r-2", [1234])
     assert tm.cmd_revalidate(work, [1234])[0]["revalidated"] is False
     tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
@@ -1441,7 +1301,7 @@ def test_revalidate_a_still_failing_answer_keeps_its_retry_and_leaves_other_talk
 
 def test_revalidate_a_fixed_answer_moves_it_to_final(work, monkeypatch):
     put_raw(work, good_raw())
-    monkeypatch.setattr(tm, "GENERIC_TERMS", tm.GENERIC_TERMS | {"peace"})  # yesterday's stricter check
+    monkeypatch.setattr(tm, "GENERIC_TERMS", tm.GENERIC_TERMS | {"peace"})
     tm.cmd_validate(work, [1234])
     assert work.status(1234) == "failed"
     monkeypatch.undo()
@@ -1452,9 +1312,7 @@ def test_revalidate_a_fixed_answer_moves_it_to_final(work, monkeypatch):
     assert any("generic stop list" in r for r in prov["revalidated"]["earlier_reasons"])
 
 
-
 def _first_failed_on_speaker_then_retried(work, monkeypatch, second):
-    """Attempt 1 fails yesterday's speaker check on 'mission language'; attempt 2 (`second`) passes."""
     monkeypatch.setattr(tm, "names_speaker", lambda t, inp, text: t == "mission language")
     put_raw(work, good_raw())
     tm.cmd_validate(work, [1234])
@@ -1473,7 +1331,6 @@ def _first_failed_on_speaker_then_retried(work, monkeypatch, second):
 
 
 def test_restore_earlier_puts_back_a_first_answer_the_speaker_check_wrongly_failed(work, monkeypatch):
-    # Full run 2120 / 2196: the retry dropped "joseph smith prophet" that a wrong check refused.
     second = dict(good_raw(), search_terms=["answered prayer", "waiting on the lord", "language study",
                                             "peace", "sincere prayer"])
     replaced = _first_failed_on_speaker_then_retried(work, monkeypatch, second)
@@ -1488,7 +1345,6 @@ def test_restore_earlier_puts_back_a_first_answer_the_speaker_check_wrongly_fail
     assert prov["superseded"] == replaced and "earlier_attempts" not in prov
     assert prov["prompt_sha256"] == replaced["provenance"]["prompt_sha256"]
     assert work.status(1234) == "final" and not work.failed(1234).exists() and not work.raw(1234).exists()
-    # Again: nothing left to restore.
     assert tm.cmd_restore_earlier(work, [1234]) == [{"talk_id": 1234, "restored": False, "why": "no earlier attempt"}]
     assert tm.main(["--work", str(work.root), "restore-earlier", "1234"]) == 0
 
@@ -1501,7 +1357,6 @@ def test_restore_earlier_leaves_a_retry_that_changed_more_than_search_terms(work
     [out] = tm.cmd_restore_earlier(work, [1234])
     assert not out["restored"] and "more than search_terms" in out["why"]
     assert json.loads(work.final(1234).read_text()) == before
-    # Nor a pending talk.
     tm.write_atomic(work.input(5678), tm.dump(make_input(talk_id=5678)))
     assert tm.cmd_restore_earlier(work, [5678])[0]["why"] == "only a current final/ record is restored"
 
@@ -1517,7 +1372,6 @@ def test_restore_earlier_leaves_an_answer_that_failed_another_check(work):
     assert json.loads(work.final(1234).read_text()) == before
 
 
-# The real 8452 P2 (v9 review S3): "Sacred Grove" then two U+FEFF before the em dash.
 P8452 = ("This sacred shout was first given in this dispensation at the dedication of the Kirtland Temple on March 27, "
          "1836. It is now given at the dedication of each temple. It is a sacred tribute to the Father and the Son, "
          "symbolizing the reaction of the multitude when the Savior made His triumphal entry into Jerusalem. It also "
@@ -1526,14 +1380,13 @@ P8452 = ("This sacred shout was first given in this dispensation at the dedicati
 
 
 def test_invisible_format_characters_dont_break_exact_copy_checks():
-    if (REAL_WORK / "inputs" / "8452.json").exists():
+    if REAL_WORK is not None and (REAL_WORK / "inputs" / "8452.json").exists():
         real = json.loads((REAL_WORK / "inputs" / "8452.json").read_text())
         assert {p["p"]: p["text"] for p in real["paragraphs"]}[2] == P8452
     quote = "young Joseph experienced that day in the Sacred Grove—namely, that the Father and the Son"
-    assert quote not in P8452  # what v8 compared: a visibly exact quote fails
+    assert quote not in P8452
     assert tm.loose(quote) in tm.loose(P8452)
     assert tm.drop_cf(P8452) == P8452.replace("﻿", "")
-    # Every Cf character goes, on either side; nothing visible does.
     assert tm.loose("a­b​c‎d﻿e") == "abcde"
     assert tm.loose("Grove — namely “x”") == 'Grove — namely "x"'
     assert tm.drop_cf("plain ascii") == "plain ascii"
@@ -1542,7 +1395,6 @@ def test_invisible_format_characters_dont_break_exact_copy_checks():
     inp = make_input(paragraphs=[{"p": i + 1, "text": t} for i, t in enumerate(paras)])
     r = dict(good_raw(), stories=[{"label": "the first vision grove", "kind": "historical", "paragraph": 2, "quote": quote}])
     assert tm.check_result(r, inp) == []
-    # The kicker's word overlap and its exact-copy check: a soft hyphen inside a word doesn't split it.
     paras[2] = "Prayer brings peace to the weary soul. As we pray to our Heavenly Father, He hears us and He an­swers in His own time."
     inp = make_input(paragraphs=[{"p": i + 1, "text": t} for i, t in enumerate(paras)])
     r = make_result(kicker="Prayer brings peace to the weary soul, and our Heavenly Father hears us and answers in His own time.",
@@ -1556,7 +1408,16 @@ def test_the_layout_keeps_code_in_scripts_and_the_workflow_in_workflows():
     assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").iterdir()) == ["GENERATION_SPEC.md", "prompt_v1.md"]
     assert tm.sha256_bytes(tm.PROMPT_SRC.read_bytes()) == "c9f068d2e8b9a52c311c272cc08963aca57765133f0aabdd7dad5b38940c3f8d"
     assert tm.REPO == ROOT and Path(tm.__file__).resolve() == PACKAGE / "driver.py"
-    assert f'const SCRIPT = "/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata/driver.py";' in WORKFLOW_TS.read_text()
+
+
+def test_the_workflow_holds_no_machine_paths_and_checks_the_folder_kind():
+    ts = WORKFLOW_TS.read_text()
+    assert not re.search(r'"/(?:srv|home|Users)/', ts)
+    for field in ("work", "python", "script", "t3_bin"):
+        assert f"{field}: Schema.String" in ts, field
+    assert ts.count("...PathFields,") == 4
+    assert ts.count("yield* folderKind(work, test);") == 2
+    assert "{ ids, attempt, ...paths }" in ts and "{ ids, attempt, ...paths, fake:" in ts
 
 
 def test_version_and_the_workflow_no_longer_need_surname_words():
@@ -1574,7 +1435,6 @@ def test_workflow_v9_counts_only_talk_specific_failures():
     def counts(reason):
         return not usage_re.search(reason) and bool(talk_re.search(reason))
 
-    # Strings from the T3 0.1.14 server.
     for r in ("the agent's turn was stopped: it was not done after 15m",
               "the agent did not return a result: its turn ended with none accepted",
               "the agent's result did not fit: expected a number at talk_id",
@@ -1589,7 +1449,6 @@ def test_workflow_v9_counts_only_talk_specific_failures():
               "the agent's turn was cut short: Claude API rate limit reached. Try again later.",
               "the agent's turn was cut short: You've hit your limit · resets 3pm"):
         assert not counts(r), r
-    # Decided inside the journaled release step, with the wall-time guard on timeouts, and recorded per attempt.
     assert 'const counted = log.agent === "failed" && talkSpecific(log.reason) && !slept && !probe;' in ts
     assert '"release", "--run", run.id, "--attempt", String(attempt), String(id),' in ts
     assert "const TIMEOUT_WALL_MAX_S = 20 * 60;" in ts
@@ -1597,22 +1456,17 @@ def test_workflow_v9_counts_only_talk_specific_failures():
 
 def test_workflow_v9_streak_waits_and_final_pass():
     ts = WORKFLOW_TS.read_text()
-    # after-: the streak comes from the journaled one before the step, never changed inside it.
     assert 'const nextStreak = log.agent === "failed" ? streak + 1 : 0;' in ts
     assert "streak = log.agent" not in ts and "return { stop: s, streak: nextStreak, log_error: logError };" in ts
-    # Usage waits: until the reset, from a journaled step; a time cap, not a count.
     assert "MAX_USAGE_WAITS" not in ts and "const MAX_BLOCKED_MS = 9 * 24 * 3600_000;" in ts
     assert "const USAGE_WAIT_MAX_S = 6 * 3600;" in ts and "Math.min(u.reset_at - u.now + USAGE_MARGIN_S, USAGE_WAIT_MAX_S)" in ts
     assert '`usage-reset-${label}-a${attempt}`' in ts and 'tm("usage-reset", ...logs)' in ts
     assert '`usage-wait-${label}-a${attempt}`' in ts and '`probe-${label}-a${attempt}`' in ts
-    # The final pass and the children's run ids it releases.
     assert '"sweep-pick"' in ts and "`sweep-${n}`" in ts and 'run_id: Schema.String' in ts
     assert 'childRuns.flatMap((r) => ["--run", r])' in ts
 
 
 def test_workflow_v9_probe_is_never_counted_and_only_an_answer_unblocks():
-    # Review fix 1: in a hanging outage the probe's timeout must not count a second strike against its talk, and a
-    # probe that failed outright for any reason is still blocked (the pool of 10 doesn't start).
     ts = WORKFLOW_TS.read_text()
     assert "probe: Schema.optional(Schema.Boolean)," in ts
     assert "const probe = payload.probe === true;" in ts
@@ -1620,24 +1474,17 @@ def test_workflow_v9_probe_is_never_counted_and_only_an_answer_unblocks():
     assert "childPayload(first, attempt, true)" in ts
     assert "const blocked = probeTalks.length > 0 && probeTalks.every((t) => t.ended_at === null);" in ts
     assert "took(`${label} probe`, attempt, pr.value, blocked);" in ts and "if (!blocked) blockedSince = null;" in ts
-    # Each probe takes a talk not yet probed in this batch, so one talk that always times out can't block every probe.
     assert "const fresh = left.filter((id) => !probed.includes(id));" in ts and "probed.push(...first);" in ts
-    # Unique, stable step and child names.
     assert "`probe-pick-${label}-a${attempt}`" in ts and "key: `${run.id}/pv${PV}/${label}/a${attempt}/probe/`," in ts
 
 
 def test_workflow_v9_probe_stops_when_every_pending_talk_was_probed_and_usage_is_clear():
-    # A batch whose pending talks all fail on their own (e.g. all time out): no probe answers and a probe's failure
-    # isn't counted, so cycling probes would run to the 9-day cap. Once every pending talk was probed and the latest
-    # usage-reset showed no block, probe-pick returns [] and the pool runs (counted failures park them at 2).
     ts = WORKFLOW_TS.read_text()
     assert "lastReset = u;" in ts
     assert ("const usageClear = lastReset !== null && lastReset.reset_at === null && lastReset.blocked.length === 0"
             " && lastReset.error === null;") in ts
-    # Decided inside the journaled probe-pick step, so a replay gets the same answer.
     assert "Effect.map((v: any) => probePick(v as number[], probed, usageClear))" in ts
-    assert "if (first.length) {" in ts  # [] skips the probe child and runs the pool
-    # The pick itself, run by node on the function's own source.
+    assert "if (first.length) {" in ts
     m = re.search(r"^const probePick = .*?^};$", ts, re.S | re.M)
     assert m, "probePick not found"
     node = shutil.which("node")

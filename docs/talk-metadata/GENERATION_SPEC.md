@@ -72,13 +72,14 @@ text, so the kicker is checkable.
 ## 3. Files and contract
 
 ```
-<work folder>/                 /srv/projects/talk-metadata-work, registered as its own T3 project
+<work folder>/                 --work or $TALK_META_WORK, registered as its own T3 project
   inputs/<talk_id>.json        written by `prepare`; agents only read it
   raw/<talk_id>.json           written by the workflow from the agent's typed result
   final/<talk_id>.json         written by `validate`: the kept answer + provenance (+ fixes, advisories, discarded)
   failed/<talk_id>.json        written by `validate`: reasons, attempt, raw answer
   claims/, runs/, agent_failures/   workflow bookkeeping (§7)
-  prompt_v1.md, manifest.json  the prompt copy; prompt_version, schema_version, model, effort, topic list hash
+  prompt_v1.md, manifest.json  the prompt copy; kind ("real" from `prepare`, "test" from `testwork`), prompt_version,
+                               schema_version, model, effort, topic list hash
 ```
 
 The data stays out of the repo, so agents never work in the code checkout.
@@ -444,7 +445,7 @@ written twice: as an Effect `Schema` in the workflow (T3 checks it) and in
 
 `labels` writes the measured official preview and kicker kinds of every GC
 talk with an official value (heuristic version 2) to `labels.json` under
-`--measured` (default `/srv/projects/talk-metadata-measured`). It reads talks
+`--measured` (default `$TALK_META_MEASURED`). It reads talks
 through the same `build_inputs` as `prepare`; rerun both after a db rebuild.
 It refuses a path inside the work folder, because agents there could read it.
 
@@ -454,16 +455,25 @@ It refuses a path inside the work folder, because agents there could read it.
 
 Workflows are `.ts` files in `~/.t3/workflows/`, loaded by the T3 server.
 The repo copy is [workflows/talk-meta.ts](../../workflows/talk-meta.ts);
-deploy by copying it there. Paths: `SCRIPT` is the stable worktree
-`/srv/projects/lds-sci-mcp-talk-metadata/scripts/talk_metadata/driver.py`
-(`talk-metadata/build` checked out; pull it to update, don't commit in it),
-`PYTHON` the main checkout's venv by full path.
+deploy by copying it there. The workflow holds no machine paths; every
+start passes them in the payload, and each child batch gets them from its
+parent:
+
+- `work`: the work folder. Its `manifest.json` must say `"kind": "real"`
+  (`talk-meta`) or `"kind": "test"` (`talk-meta-test`); `pick` and each
+  batch's `setup` refuse any other folder.
+- `python`: an interpreter with the repo's dependencies, by full path.
+- `script`: `scripts/talk_metadata/driver.py` in a checkout you don't commit
+  in (pull it to update).
+- `t3_bin`: the `t3` binary, by full path (the T3 service's PATH may not
+  hold it), for each agent's `model_actual`.
 
 ```bash
 # prepare (all GC talks, or --ids …), then:
-t3 workflow start talk-meta --input '{}' --key run-pv1                 # every pending talk
-t3 workflow start talk-meta --input '{"ids":[1158,2459]}' --key <fresh> # some talks
-python scripts/talk_metadata/driver.py report                          # progress
+P='"work":"<work folder>","python":"<venv>/bin/python","script":"<checkout>/scripts/talk_metadata/driver.py","t3_bin":"<path to t3>"'
+t3 workflow start talk-meta --input "{$P}" --key run-pv1                 # every pending talk
+t3 workflow start talk-meta --input "{$P,\"ids\":[1158,2459]}" --key <fresh> # some talks
+python scripts/talk_metadata/driver.py report                            # progress (--work or TALK_META_WORK)
 ```
 
 `--key` is required, and a used key returns the existing run without
@@ -563,10 +573,11 @@ The fake answers with a recorded passing answer or fails as an agent would,
 with T3's own reason texts (options in the `Fake` schema: usage, timeouts,
 outages, bad answers, failed retries, delays, re-run save/release/claim
 steps, a fake `rate_limit_info` via `provider_logs`). `talk-meta-test`
-refuses the real folder.
+runs only in a folder whose manifest says `"kind": "test"`, which `testwork`
+writes, so it refuses the real folder.
 
 ```bash
-t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","script":"<scripts/talk_metadata/driver.py>","usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
+t3 workflow start talk-meta-test --key <fresh> --input '{"work":"<dir from testwork>","python":"<venv>/bin/python","script":"<scripts/talk_metadata/driver.py>","t3_bin":"<path to t3>","usage_wait":"1 minute","fake":{"agent_fail_below_batch_attempt":2}}'
 ```
 
 ### Rules for code in the workflow
