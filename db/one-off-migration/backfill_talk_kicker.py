@@ -38,6 +38,7 @@ root_dir = os.path.dirname(db_dir)
 sys.path.insert(0, root_dir)
 
 from db import Database, CONTENT_DB_PATH, CORE_DB_PATH
+from extractors.paragraphs import _element_clean_text
 
 migration_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, migration_dir)
@@ -65,6 +66,18 @@ def fetch_eligible_talk_ids(
     return [row["ID"] for row in rows]
 
 
+def _element_text(element) -> str:
+    """Return the element's text as paragraphs render it, whitespace runs collapsed to one space, ends trimmed.
+
+    _element_clean_text drops sup.noteMarker together with its footnote text and renders the
+    punctuation that ccontainer citation spans get from their CSS classes (lparen, rsemi,
+    rparendot, ...), so an inline citation reads "(Isaiah 7:15)." as printed. It joins text
+    nodes with no separator and keeps their own whitespace, so words around <a>, <em> and
+    <sup> keep their spacing (get_text(strip=True) used to glue them: "see3 Nephi 27:21").
+    """
+    return " ".join(_element_clean_text(element).split())
+
+
 def extract_kicker(html: str) -> tuple[str | None, str]:
     """Parse TextRaw HTML and return (kicker_text, pattern_name).
 
@@ -83,7 +96,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     if header:
         p = header.find("p", class_="kicker")
         if p:
-            text = p.get_text(strip=True)
+            text = _element_text(p)
             if text:
                 return text, "kicker_p_header"
 
@@ -92,7 +105,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     if blockquote_intro:
         p = blockquote_intro.find("p", class_="intro")
         if p:
-            text = p.get_text(strip=True)
+            text = _element_text(p)
             if text:
                 return text, "blockquote_intro_p"
 
@@ -100,7 +113,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     if blockquote_intro:
         div = blockquote_intro.find("div", class_="kicker")
         if div:
-            text = div.get_text(strip=True)
+            text = _element_text(div)
             if text:
                 return text, "blockquote_intro_div"
 
@@ -108,7 +121,7 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     for div in soup.find_all("div", class_="kicker"):
         if div.find_parent("blockquote", class_="intro"):
             continue
-        text = div.get_text(strip=True)
+        text = _element_text(div)
         if text:
             return text, "div_kicker_body"
 
