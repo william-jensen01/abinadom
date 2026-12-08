@@ -10,6 +10,7 @@
 | Output schema | §5 (`schema_version` 1) |
 | Runner | the T3 workflow `talk-meta` / `talk-batch` ([workflows/talk-meta.ts](../../workflows/talk-meta.ts), deployed to `~/.t3/workflows/`), a rolling pool of 10 agents |
 | Driver | [scripts/talk_metadata/driver.py](../../scripts/talk_metadata/driver.py) |
+| Checks | [scripts/talk_metadata/checks.py](../../scripts/talk_metadata/checks.py) (§5; its sha256 is each record's `checks_sha256`) |
 
 Haiku fills in General Conference talk metadata that is missing, one agent
 session per talk. Files on disk are the source of truth: the workflow reads
@@ -104,6 +105,26 @@ Run by hand:
 - `testwork --out DIR`: a throwaway work folder for the fake-agent workflow
   tests (§7).
 - `labels`: the measured official kinds (§6).
+- `recheck (--all | <ids>)`: for finals whose `checks_sha256` isn't today's
+  `checks.py`, runs today's checks on the kept answer. When they pass and
+  keep the same answer, it stamps today's `checks_sha256` (and `rechecked`,
+  with the old hash); `validated_at` stays. Otherwise it leaves the final
+  alone and says why.
+- `export --out DIR --sci-release N`: builds the release archive
+  (`docs/ARCHITECTURE.md`) when every input has a current final checked
+  under today's `checks.py` and no `raw/` or claim is left; otherwise it
+  names the talks that block it (`recheck` clears the "checked under other
+  checks" ones). `prompt_version`, `schema_version`, `prompt_sha256`, `model`
+  and `effort` come from the finals' provenance and must agree across all of
+  them, and `prompt_sha256` must be today's prompt. `source_commit` is the
+  checkout's `HEAD`, which must be on a remote branch, with `checks.py` and
+  the prompt unchanged from it: any commit with the same checks and prompt
+  names the same rules.
+  `generated_from`/`generated_to` are the UTC dates of the earliest and latest
+  `generated_at`. The tarball is the same bytes on every run (sorted entries,
+  uid/gid 0, every mtime the newest `validated_at`, gzip mtime 0). It only
+  reads the work folder, needs manifest kind "real", and refuses a `DIR`
+  inside it.
 
 Run by the workflow: `version`, `next`, `claim`, `validate`, `release`,
 `hash`, `usage-reset`. None opens a database.
@@ -145,8 +166,8 @@ starts the same way.
   is pending. A crash, a usage block or a cancelled run loses only the talks
   in progress.
 - **Provenance**, added by `validate`, never by the agent: `input_sha256`,
-  `prompt_version`, `schema_version`, `prompt_sha256`, the requested `model`
-  and `effort`, the model that actually ran (from T3), run and thread ids,
+  `prompt_version`, `schema_version`, `prompt_sha256`, `checks_sha256` (of
+  `checks.py`), the requested `model` and `effort`, the model that actually ran (from T3), run and thread ids,
   `started_at`, `generated_at`, `validated_at`, `attempt`, and any
   `earlier_attempts`.
 - **Retries:** a talk that fails the checks gets one retry (`MAX_ATTEMPTS`

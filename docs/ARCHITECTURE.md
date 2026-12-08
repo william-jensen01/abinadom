@@ -17,6 +17,17 @@
 
 See `docs/update/HOW_UPDATES_WORK.md` for when to run each step.
 
+## Generated talk metadata
+
+`scripts/talk_metadata/driver.py` runs Haiku agents over every GC talk to fill in metadata the Church doesn't supply (`docs/talk-metadata/GENERATION_SPEC.md`). The results are published as GitHub releases on this repo, not committed:
+
+- **Name:** `talk-metadata-generated-sci<N>-pv<V>`, for SCI release N and prompt version V. A new SCI release or prompt version means a new release; a published one is never replaced.
+- **Assets:** `<name>.tar.gz` and `SHA256SUMS`. The tarball holds one folder `<name>/` with `talks/<talk_id>.json` (each a copy of the work folder's final, provenance included), `manifest.json` (release, prompt, schema, checks hash, model, dates, source commit) and `README.md`.
+- **Built by** `driver.py export --out DIR --sci-release N` from a finished work folder. The same folder gives the same tarball bytes. Publishing the release is a manual step.
+- **Source commit:** every final records the sha256 of the `checks.py` that validated it (`checks_sha256`). Export takes the commit from its own checkout's `HEAD`, and only when its `checks.py` and prompt match what the finals record and `HEAD` is pushed. So the manifest's commit always has the rules the data passed, and nobody picks it by hand. Talks checked under older checks are re-stamped with `driver.py recheck`, which changes nothing else.
+- It is generated data, shipped beside the Church's data, never in place of it: where the Church supplies a kicker or summary preview, the Church's value stands.
+- Nothing in the build or the server reads it yet.
+
 ## Pipeline steps
 
 | Step (in order) | Code | Output model |
