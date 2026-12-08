@@ -1500,3 +1500,137 @@ console.log(JSON.stringify(cases.map(([l, p, c]) => probePick(l, p, c))));
     out = subprocess.run([node, "--experimental-strip-types", "--input-type=module-typescript", "-e", js],
                          capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == [[1], [2], [1], [], [], [], []]
+
+
+def _export_work(tmp_path, ids=(1234, 5678)):
+    w = tm.Work(tmp_path / "work")
+    tm.write_atomic(w.manifest, tm.dump({"kind": "real", "prompt_sha256": "abc"}))
+    for i, tid in enumerate(ids):
+        tm.write_atomic(w.input(tid), tm.dump(make_input(talk_id=tid)))
+        tm.write_atomic(w.raw(tid), tm.dump(dict(good_raw(), talk_id=tid)))
+        tm.write_atomic(w.raw_meta(tid), tm.dump({"attempt": 1, "thread_id": "t", "run_id": "r",
+                                                  "started_at": "s", "ended_at": f"2026-12-0{2 + i}T23:30:00.000Z"}))
+        assert tm.cmd_validate(w, [tid])[0]["status"] == "final"
+    return w
+
+
+def test_export_writes_the_release_folder_tarball_and_sums(tmp_path):
+    import tarfile
+    w = _export_work(tmp_path)
+    before = tm.cmd_hash(w)
+    res = tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+    name = "talk-metadata-generated-sci55-pv1"
+    assert res["release"] == name
+    rel = tmp_path / "out" / name
+    assert sorted(p.name for p in (rel / "talks").iterdir()) == ["1234.json", "5678.json"]
+    assert (rel / "talks" / "1234.json").read_bytes() == w.final(1234).read_bytes()
+    m = json.loads((rel / "manifest.json").read_text())
+    assert list(m) == ["name", "sci_release", "prompt_version", "schema_version", "prompt_sha256", "model",
+                       "effort", "talks", "generated_from", "generated_to", "source_commit", "spec", "layout"]
+    assert m == {"name": "talk-metadata-generated", "sci_release": 55, "prompt_version": tm.PROMPT_VERSION,
+                 "schema_version": tm.SCHEMA_VERSION, "prompt_sha256": "abc", "model": "claude-haiku-5-5",
+                 "effort": "high", "talks": 2, "generated_from": "2026-12-02", "generated_to": "2026-12-03",
+                 "source_commit": "705c486", "spec": "docs/talk-metadata/GENERATION_SPEC.md",
+                 "layout": "talks/<talk_id>.json"}
+    readme = (rel / "README.md").read_text()
+    assert readme.startswith(f"# Generated talk metadata (SCI release 55, prompt version {tm.PROMPT_VERSION})\n")
+    assert "metadata for 2 General Conference talks" in readme and "Claude Haiku 5.5 (effort high)" in readme
+    tarball = tmp_path / "out" / f"{name}.tar.gz"
+    assert (tmp_path / "out" / "SHA256SUMS").read_text() == f"{res['sha256']}  {name}.tar.gz\n"
+    assert tm.sha256_bytes(tarball.read_bytes()) == res["sha256"]
+    with tarfile.open(tarball) as t:
+        members = t.getmembers()
+    names = [x.name for x in members]
+    assert names == sorted(names) and names[0] == name
+    assert set(names) == {name, f"{name}/README.md", f"{name}/manifest.json", f"{name}/talks",
+                          f"{name}/talks/1234.json", f"{name}/talks/5678.json"}
+    newest = max(json.loads(w.final(t).read_text())["provenance"]["validated_at"] for t in (1234, 5678))
+    assert {(x.uid, x.gid, x.uname, x.gname) for x in members} == {(0, 0, "", "")}
+    assert {x.mtime for x in members} == {int(tm._iso_utc(newest).timestamp())}
+    assert tarball.read_bytes()[4:8] == b"\0\0\0\0"
+    assert tm.cmd_hash(w) == before
+    assert [p.name for p in (tmp_path / "out").iterdir() if p.name.startswith(".")] == []
+
+
+def test_export_twice_gives_the_same_tarball(tmp_path):
+    w = _export_work(tmp_path)
+    a = tm.cmd_export(w, tmp_path / "a", 55, "705c486")
+    b = tm.cmd_export(w, tmp_path / "b", 55, "705c486")
+    again = tm.cmd_export(w, tmp_path / "a", 55, "705c486")
+    assert a["sha256"] == b["sha256"] == again["sha256"]
+    assert (tmp_path / "a" / "SHA256SUMS").read_bytes() == (tmp_path / "b" / "SHA256SUMS").read_bytes()
+
+
+@pytest.mark.parametrize("make_blocker,key", [
+    (lambda w: tm.write_atomic(w.input(9999), tm.dump(make_input(talk_id=9999))), "pending"),
+    (lambda w: tm.write_atomic(w.input(1234), tm.dump(make_input(title="Changed"))), "pending"),
+    (lambda w: tm.write_atomic(w.raw(5678), b"{}"), "raw waiting"),
+    (lambda w: tm.write_atomic(w.claim(5678), tm.dump({"run": "r"})), "claimed"),
+    (lambda w: tm.write_atomic(w.final(4242), w.final(1234).read_bytes()), "final without input"),
+])
+def test_export_refuses_unless_every_input_has_a_final(tmp_path, make_blocker, key):
+    w = _export_work(tmp_path)
+    make_blocker(w)
+    with pytest.raises(SystemExit) as e:
+        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+    assert key in str(e.value)
+    assert not (tmp_path / "out").exists()
+
+
+def test_export_names_failed_exhausted_and_parked_talks(tmp_path):
+    w = _export_work(tmp_path, ids=(1234,))
+    for tid in (2001, 2002, 2003):
+        tm.write_atomic(w.input(tid), tm.dump(make_input(talk_id=tid)))
+    for tid, attempts in ((2001, [1]), (2002, [1, 2])):
+        for n in attempts:
+            tm.write_atomic(w.raw(tid), tm.dump(dict(make_result(search_terms=["faith"]), talk_id=tid)))
+            tm.write_atomic(w.raw_meta(tid), tm.dump({"attempt": n}))
+            tm.cmd_validate(w, [tid])
+    tm.cmd_release(w, "r", [], count_failure=[2003, 2003])
+    with pytest.raises(SystemExit) as e:
+        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+    blocked = json.loads(str(e.value).split(": ", 1)[1])
+    assert blocked == {"failed": [2001], "exhausted": [2002], "parked": [2003]}
+
+
+def test_export_refuses_mixed_or_undated_provenance(tmp_path):
+    w = _export_work(tmp_path)
+    rec = json.loads(w.final(5678).read_text())
+    rec["provenance"]["model"] = "claude-sonnet-5-5"
+    tm.write_atomic(w.final(5678), tm.dump(rec))
+    with pytest.raises(SystemExit) as e:
+        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+    assert "mixed" in str(e.value) and "claude-sonnet-5-5" in str(e.value)
+    rec["provenance"]["model"] = "claude-haiku-5-5"
+    rec["provenance"]["generated_at"] = "e"
+    tm.write_atomic(w.final(5678), tm.dump(rec))
+    with pytest.raises(SystemExit) as e:
+        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+    assert "[5678]" in str(e.value)
+
+
+def test_export_refuses_an_out_inside_the_work_folder_a_test_folder_or_a_bad_commit(tmp_path):
+    w = _export_work(tmp_path)
+    before = tm.cmd_hash(w)
+    for out in (w.root, w.root / "release"):
+        with pytest.raises(SystemExit, match="inside the work folder"):
+            tm.cmd_export(w, out, 55, "705c486")
+    for commit in ("main", "705C486", "70c"):
+        with pytest.raises(SystemExit, match="source-commit"):
+            tm.cmd_export(w, tmp_path / "out", 55, commit)
+    with pytest.raises(SystemExit, match="sci-release"):
+        tm.cmd_export(w, tmp_path / "out", 0, "705c486")
+    tm.write_atomic(w.manifest, tm.dump({"kind": "test", "prompt_sha256": "abc"}))
+    with pytest.raises(SystemExit, match="real work folder"):
+        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+    tm.write_atomic(w.manifest, tm.dump({"kind": "real", "prompt_sha256": "abc"}))
+    assert tm.cmd_hash(w) == before and not (tmp_path / "out").exists()
+
+
+def test_export_from_the_command_line(tmp_path, capsys):
+    w = _export_work(tmp_path)
+    assert tm.main(["--work", str(w.root), "export", "--out", str(tmp_path / "out"),
+                    "--sci-release", "56", "--source-commit", "abcdef1"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["release"] == f"talk-metadata-generated-sci56-pv{tm.PROMPT_VERSION}"
+    assert out["manifest"]["source_commit"] == "abcdef1"

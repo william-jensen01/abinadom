@@ -104,6 +104,16 @@ Run by hand:
 - `testwork --out DIR`: a throwaway work folder for the fake-agent workflow
   tests (§7).
 - `labels`: the measured official kinds (§6).
+- `export --out DIR --sci-release N --source-commit SHA`: builds the release
+  archive (`docs/ARCHITECTURE.md`) when every input has a current final and
+  no `raw/` or claim is left; otherwise it names the talks that block it.
+  `prompt_version`, `schema_version`, `prompt_sha256`, `model` and `effort`
+  come from the finals' provenance and must agree across all of them;
+  `generated_from`/`generated_to` are the UTC dates of the earliest and latest
+  `generated_at`. The tarball is the same bytes on every run (sorted entries,
+  uid/gid 0, every mtime the newest `validated_at`, gzip mtime 0). It only
+  reads the work folder, needs manifest kind "real", and refuses a `DIR`
+  inside it.
 
 Run by the workflow: `version`, `next`, `claim`, `validate`, `release`,
 `hash`, `usage-reset`. None opens a database.

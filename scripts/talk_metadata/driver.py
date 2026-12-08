@@ -48,6 +48,13 @@ Commands (the work folder is --work, default $TALK_META_WORK):
                                 when the usage block ends: the latest resetsAt
                                 of a window the newest rate_limit_info in T3's
                                 provider logs shows at or over its limit
+  export --out DIR --sci-release N --source-commit SHA
+                                build the release archive from a work folder whose
+                                every input has a current final:
+                                DIR/talk-metadata-generated-sci<N>-pv<V>/ (talks/,
+                                manifest.json, README.md), its .tar.gz (same bytes
+                                on every run) and SHA256SUMS. Reads the work
+                                folder only; DIR must be outside it
   revalidate <ids>              validate a failed/ record's stored answer again
                                 under today's checks (keeps its provenance)
   restore-earlier <ids>         put back a final's earlier answer that failed only
@@ -56,7 +63,7 @@ Commands (the work folder is --work, default $TALK_META_WORK):
                                 replaced final under provenance `superseded`)
 
 labels and prepare read the dbs (set SCI_DB_DIR in a worktree); the
-other commands touch only the work folder.
+other commands touch only the work folder (export only reads it).
 
 Every write goes to a temp file that is then renamed into place, and running
 any command again is harmless.
@@ -64,13 +71,16 @@ any command again is harmless.
 
 import argparse
 import copy
+import gzip
 import hashlib
 import html
+import io
 import json
 import os
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
 import time
 import unicodedata
@@ -1596,11 +1606,11 @@ def _db_paths() -> Dict[str, str]:
     return {"core": db.CORE_DB_PATH, "content": db.CONTENT_DB_PATH}
 
 
-def outside_work(work: Work, path: Path) -> Path:
+def outside_work(work: Work, path: Path,
+                 hint: str = "measured labels go outside it (--measured or TALK_META_MEASURED)") -> Path:
     p, root = Path(path).resolve(), work.root.resolve()
     if p == root or root in p.parents:
-        raise SystemExit(f"{path} is inside the work folder {work.root}; measured labels go outside it "
-                         f"(--measured or TALK_META_MEASURED)")
+        raise SystemExit(f"{path} is inside the work folder {work.root}; {hint}")
     return Path(path)
 
 
@@ -1682,6 +1692,151 @@ def cmd_testwork(src: Work, out: Work, copies: int, ids: Optional[List[int]] = N
     return {"work": str(out.root), "ids": sorted(made)}
 
 
+RELEASE_NAME = "talk-metadata-generated"
+RELEASE_SPEC = "docs/talk-metadata/GENERATION_SPEC.md"
+RELEASE_LAYOUT = "talks/<talk_id>.json"
+RUN_FIELDS = ("prompt_version", "schema_version", "prompt_sha256", "model", "effort")
+
+
+def release_name(sci_release: int, prompt_version: int) -> str:
+    return f"{RELEASE_NAME}-sci{sci_release}-pv{prompt_version}"
+
+
+def model_label(model: str) -> str:
+    m = re.fullmatch(r"claude-([a-z]+)-(\d+)-(\d+)", model)
+    return f"Claude {m[1].capitalize()} {m[2]}.{m[3]}" if m else model
+
+
+def release_readme(m: Dict[str, Any]) -> str:
+    return f"""# Generated talk metadata (SCI release {m["sci_release"]}, prompt version {m["prompt_version"]})
+
+Machine-generated metadata for {m["talks"]:,} General Conference talks in SCI release {m["sci_release"]},
+produced by {model_label(m["model"])} (effort {m["effort"]}) with prompt version {m["prompt_version"]}, schema version {m["schema_version"]}.
+
+**Everything here is generated, not official Church data.** It is meant to sit
+alongside the Church's own fields, never replace them. Where the Church supplies
+a kicker or summary preview, that value stands and the generated one was discarded.
+
+- `{RELEASE_LAYOUT}`: one record per talk; `provenance` records the prompt,
+  model and input hash for that record.
+- `manifest.json`: release, prompt, schema and run details.
+- The field definitions and checks are in `{m["spec"]}`
+  at the source commit named in the manifest.
+
+Quoted fields (story quotes, kicker sources) are excerpts of the talks,
+© Intellectual Reserve, Inc.
+"""
+
+
+def _iso_utc(v: Any) -> Optional[datetime]:
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d.astimezone(timezone.utc) if d.tzinfo else None
+
+
+def export_blockers(work: Work) -> Dict[str, List[int]]:
+    ids = set(work.input_ids())
+    blocked: Dict[str, List[int]] = {}
+    for tid in sorted(ids):
+        st = work.status(tid)
+        if st != "final":
+            blocked.setdefault(st, []).append(tid)
+    raw = sorted(int(p.name.split(".")[0]) for p in (work.root / "raw").glob("*.json") if not p.name.startswith("."))
+    claims = sorted(int(p.name) for p in (work.root / "claims").glob("*") if p.name.isdigit())
+    stray = sorted(int(p.stem) for p in (work.root / "final").glob("*.json")
+                   if p.stem.isdigit() and int(p.stem) not in ids)
+    for k, v in (("raw waiting", sorted(set(raw))), ("claimed", claims), ("final without input", stray)):
+        if v:
+            blocked[k] = v
+    return blocked
+
+
+def _tar_gz(files: Dict[str, bytes], mtime: int) -> bytes:
+    dirs = {str(Path(n).parent) for n in files} | {n.split("/")[0] for n in files}
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0, compresslevel=9) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for name in sorted(dirs | set(files)):
+                info = tarfile.TarInfo(name)
+                info.mtime, info.uid, info.gid, info.uname, info.gname = mtime, 0, 0, "", ""
+                if name in files:
+                    info.mode, info.size = 0o644, len(files[name])
+                    tar.addfile(info, io.BytesIO(files[name]))
+                else:
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
+                    tar.addfile(info)
+    return buf.getvalue()
+
+
+def cmd_export(work: Work, out: Path, sci_release: int, source_commit: str) -> Dict[str, Any]:
+    out = outside_work(work, out, "the export goes outside it (--out)")
+    if sci_release < 1:
+        raise SystemExit(f"--sci-release must be a positive release number, not {sci_release}")
+    if not re.fullmatch(r"[0-9a-f]{7,40}", source_commit):
+        raise SystemExit(f"--source-commit must be a git commit sha (7-40 lowercase hex), not {source_commit!r}")
+    kind = (read_json(work.manifest) if work.manifest.exists() else {}).get("kind")
+    if kind != "real":
+        raise SystemExit(f"export needs a real work folder (manifest kind \"real\"), not {kind!r}")
+    blocked = export_blockers(work)
+    if blocked:
+        raise SystemExit("export refused, these talks block it: " + json.dumps(blocked))
+    ids = work.input_ids()
+    if not ids:
+        raise SystemExit(f"export refused: no inputs in {work.root}")
+    finals = {tid: work.final(tid).read_bytes() for tid in ids}
+    seen: Dict[str, Dict[str, List[int]]] = {f: {} for f in RUN_FIELDS}
+    generated, validated, undated = [], [], []
+    for tid, data in finals.items():
+        prov = json.loads(data).get("provenance") or {}
+        for f in RUN_FIELDS:
+            seen[f].setdefault(json.dumps(prov.get(f)), []).append(tid)
+        g, v = _iso_utc(prov.get("generated_at")), _iso_utc(prov.get("validated_at"))
+        if g is None or v is None:
+            undated.append(tid)
+        else:
+            generated.append(g)
+            validated.append(v)
+    mixed = {f: {val: (tids if len(tids) <= 20 else tids[:20] + [f"+{len(tids) - 20} more"])
+                 for val, tids in vals.items()} for f, vals in seen.items() if len(vals) > 1}
+    if mixed:
+        raise SystemExit("export refused, the finals' provenance is mixed: " + json.dumps(mixed))
+    if undated:
+        raise SystemExit("export refused, these finals have no ISO generated_at/validated_at: " + json.dumps(undated))
+    run = {f: json.loads(next(iter(seen[f]))) for f in RUN_FIELDS}
+    if None in run.values():
+        raise SystemExit("export refused, the finals' provenance lacks: " +
+                         ", ".join(f for f, v in run.items() if v is None))
+    manifest = {"name": RELEASE_NAME, "sci_release": sci_release, "prompt_version": run["prompt_version"],
+                "schema_version": run["schema_version"], "prompt_sha256": run["prompt_sha256"],
+                "model": run["model"], "effort": run["effort"], "talks": len(ids),
+                "generated_from": min(generated).date().isoformat(), "generated_to": max(generated).date().isoformat(),
+                "source_commit": source_commit, "spec": RELEASE_SPEC, "layout": RELEASE_LAYOUT}
+    name = release_name(sci_release, run["prompt_version"])
+    files = {f"{name}/README.md": release_readme(manifest).encode("utf-8"),
+             f"{name}/manifest.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")}
+    files.update({f"{name}/talks/{tid}.json": data for tid, data in finals.items()})
+    tarball = _tar_gz(files, int(max(validated).timestamp()))
+    sha = sha256_bytes(tarball)
+    out.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(dir=out, prefix=f".{name}."))
+    try:
+        for rel, data in files.items():
+            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+            (stage / rel).write_bytes(data)
+        (stage / f"{name}.tar.gz").write_bytes(tarball)
+        (stage / "SHA256SUMS").write_text(f"{sha}  {name}.tar.gz\n", encoding="utf-8")
+        for target in (name, f"{name}.tar.gz", "SHA256SUMS"):
+            if (out / target).is_dir():
+                shutil.rmtree(out / target)
+            os.replace(stage / target, out / target)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {"release": name, "dir": str(out / name), "tarball": str(out / f"{name}.tar.gz"),
+            "sha256": sha, "manifest": manifest}
+
+
 def cmd_version() -> Dict[str, Any]:
     return {"api": SCRIPT_API, "prompt_version": PROMPT_VERSION, "schema_version": SCHEMA_VERSION,
             "label_heuristic_version": LABEL_HEURISTIC_VERSION}
@@ -1725,6 +1880,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser("version")
     p = sub.add_parser("usage-reset")
     p.add_argument("--provider-logs", type=Path)
+    p = sub.add_parser("export")
+    p.add_argument("--out", type=Path, required=True, help="where the release folder, tarball and SHA256SUMS go")
+    p.add_argument("--sci-release", type=int, required=True, help="the SCI release the inputs were prepared from")
+    p.add_argument("--source-commit", required=True, help="the repo commit whose spec and checks made the finals")
     p = sub.add_parser("revalidate")
     p.add_argument("ids", type=int, nargs="+")
     p = sub.add_parser("restore-earlier")
@@ -1753,6 +1912,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = cmd_version()
     elif a.cmd == "usage-reset":
         out = cmd_usage_reset(a.provider_logs)
+    elif a.cmd == "export":
+        out = cmd_export(work, a.out, a.sci_release, a.source_commit)
     elif a.cmd == "revalidate":
         out = cmd_revalidate(work, a.ids)
     elif a.cmd == "restore-earlier":
