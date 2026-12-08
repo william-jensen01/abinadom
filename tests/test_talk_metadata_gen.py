@@ -12,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from talk_metadata import checks as ck  # noqa: E402
 from talk_metadata import driver as tm  # noqa: E402
 from tests.scripture_world import need_content_db, need_core_db  # noqa: E402
 
@@ -23,14 +24,14 @@ WORKFLOW_TS = ROOT / "workflows" / "talk-meta.ts"
 def test_overlap_name_credit_and_one_added_word():
     talk = "Jesus Christ is our Savior. As we reach out to Him in faith, He will lift us up."
     src = "As we reach out to Him in faith, He will lift us up."
-    assert tm.kicker_overlap("As we reach out to Jesus Christ in faith, He will lift us up.", src, talk) == 1.0
-    k = set(tm.content("As we reach out to Jesus Christ in faith, He will lift us up."))
-    assert tm.score(k, set(tm.content(src))) < 0.85
+    assert ck.kicker_overlap("As we reach out to Jesus Christ in faith, He will lift us up.", src, talk) == 1.0
+    k = set(ck.content("As we reach out to Jesus Christ in faith, He will lift us up."))
+    assert ck.score(k, set(ck.content(src))) < 0.85
     src2 = "Prayer brings peace, strength, light, comfort and courage to every weary soul."
     one = "Prayer brings peace, strength, light, comfort and courage to every weary soul daily."
     two = "Prayer brings peace, strength, light, comfort and courage to every weary soul daily anywhere."
-    assert tm.kicker_overlap(one, src2, src2) >= 0.85
-    assert tm.kicker_overlap(two, src2, src2) < 0.85
+    assert ck.kicker_overlap(one, src2, src2) >= 0.85
+    assert ck.kicker_overlap(two, src2, src2) < 0.85
 
 
 PARAS = [
@@ -100,7 +101,7 @@ def make_result(**over):
 def test_passing_result_has_no_errors():
     r = make_result(kicker="Prayer brings peace to the weary soul, and our Heavenly Father hears us and answers in His own time.",
                     kicker_source="Prayer brings peace to the weary soul. As we pray to our Heavenly Father, He hears us and He answers in His own time.")
-    assert tm.check_result(r, make_input()) == []
+    assert ck.check_result(r, make_input()) == []
 
 
 def errs_for(inp=None, **over):
@@ -111,7 +112,7 @@ def errs_for(inp=None, **over):
             r.pop(k, None)
         else:
             r[k] = v
-    return " | ".join(tm.check_result(r, inp or make_input()))
+    return " | ".join(ck.check_result(r, inp or make_input()))
 
 
 _DROP = object()
@@ -189,11 +190,11 @@ def test_presence_follows_the_official_labels():
     ev2 = tm.evaluate(bare, inp)
     assert ev2["errors"] == [] and ev2["discarded"] == {} and ev2["result"] == ev["result"]
     r2 = dict(bare, official_preview_kind="opening_lines")
-    assert "preview must be returned" in " | ".join(tm.check_result(r2, inp))
+    assert "preview must be returned" in " | ".join(ck.check_result(r2, inp))
     r2.update(preview="Elder Doe teaches that Heavenly Father hears every sincere prayer and answers it in His own time and way.",
               preview_paragraphs=[3])
-    assert tm.check_result(r2, inp) == []
-    assert "can't be 'missing'" in " | ".join(tm.check_result(dict(bare, official_kicker_kind="missing"), inp))
+    assert ck.check_result(r2, inp) == []
+    assert "can't be 'missing'" in " | ".join(ck.check_result(dict(bare, official_kicker_kind="missing"), inp))
 
 
 def test_a_discarded_group_is_never_content_checked():
@@ -284,16 +285,16 @@ def test_unknown_title_accepts_any_of_the_five():
     r = make_result(kicker="Prayer brings peace to the weary soul, and our Heavenly Father hears us and answers in His own time.",
                     kicker_source="Prayer brings peace to the weary soul. As we pray to our Heavenly Father, He hears us and He answers in His own time.",
                     preview="Brother Doe teaches that Heavenly Father hears every sincere prayer and answers it in His own time and way.")
-    assert tm.check_result(r, inp) == []
+    assert ck.check_result(r, inp) == []
     r["preview"] = "Mr. Doe teaches that Heavenly Father hears every sincere prayer and answers it in His own time and way today."
-    assert "must start with one of" in " | ".join(tm.check_result(r, inp))
+    assert "must start with one of" in " | ".join(ck.check_result(r, inp))
 
 
 def test_kicker_across_two_paragraphs():
     r = make_result(kicker="The Lord answers every sincere prayer, though not always in the way we expect, and He answers in His own time.",
                     kicker_source="He hears us and He answers in His own time. I have learned that the Lord answers every sincere prayer, though not always in the way we expect.",
                     kicker_paragraphs=[3, 4])
-    assert tm.check_result(r, make_input()) == []
+    assert ck.check_result(r, make_input()) == []
 
 
 def test_curly_quotes_and_whitespace_are_normalized_in_substring_checks():
@@ -304,7 +305,7 @@ def test_curly_quotes_and_whitespace_are_normalized_in_substring_checks():
                     kicker_source="Prayer brings peace to the weary soul. As we pray to our Heavenly Father, He hears us and He answers in His own time.",
                     stories=[{"label": "the turning wheel", "kind": "family", "paragraph": 2,
                               "quote": 'my father said, "Look at the wheel," and showed me'}])
-    assert tm.check_result(r, inp) == []
+    assert ck.check_result(r, inp) == []
 
 
 @pytest.fixture
@@ -492,21 +493,21 @@ def test_prepare_real_talks(tmp_path):
 def test_a_surname_that_is_an_ordinary_word_needs_a_name_or_title():
     paras = [{"p": 1, "text": "Every child is precious. Teach the child to pray."}]
     inp = make_input(speaker_name="John Child", speaker_surname="Child", paragraphs=paras)
-    assert not tm.names_speaker("teaching a child to pray", inp, paras[0]["text"])
-    assert tm.names_speaker("elder child", inp, paras[0]["text"])
-    assert tm.names_speaker("john child talk", inp, paras[0]["text"])
-    assert not tm.YEAR.search("ten virgins") and tm.YEAR.search("1830 restoration")
+    assert not ck.names_speaker("teaching a child to pray", inp, paras[0]["text"])
+    assert ck.names_speaker("elder child", inp, paras[0]["text"])
+    assert ck.names_speaker("john child talk", inp, paras[0]["text"])
+    assert not ck.YEAR.search("ten virgins") and ck.YEAR.search("1830 restoration")
 
 
 def test_a_namesake_named_in_the_talk_is_not_the_speaker():
     text = "my great-great-grandfather, John Tanner, joined the Church. John Tanner believed them."
     inp = make_input(speaker_name="N. Eldon Tanner", speaker_surname="Tanner", paragraphs=[{"p": 1, "text": text}])
-    assert not tm.names_speaker("john tanner", inp, text)
-    assert not tm.names_speaker("john tanner's conversion", inp, text)
-    assert tm.names_speaker("eldon tanner", inp, text)
-    assert tm.names_speaker("president tanner", inp, text)
-    assert tm.names_speaker("eldon tanner on morality", inp, text)
-    assert not tm.names_speaker("william tanner", inp, text)
+    assert not ck.names_speaker("john tanner", inp, text)
+    assert not ck.names_speaker("john tanner's conversion", inp, text)
+    assert ck.names_speaker("eldon tanner", inp, text)
+    assert ck.names_speaker("president tanner", inp, text)
+    assert ck.names_speaker("eldon tanner on morality", inp, text)
+    assert not ck.names_speaker("william tanner", inp, text)
 
 
 def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
@@ -514,41 +515,41 @@ def test_a_famous_namesake_sharing_the_speakers_first_name_is_not_the_speaker():
             "I know that Joseph Smith was and is a prophet. Hyrum Smith, the Patriarch.")
     inp = make_input(speaker_name="Joseph Fielding Smith", speaker_surname="Smith", speaker_title="President",
                      paragraphs=[{"p": 1, "text": text}])
-    assert not tm.names_speaker("joseph smith prophet", inp, text)
-    assert not tm.names_speaker("prophet joseph smith", inp, text)
-    assert not tm.names_speaker("hyrum smith patriarch", inp, text)
-    assert tm.names_speaker("joseph fielding smith", inp, text)
-    assert tm.names_speaker("fielding smith", inp, text)
-    assert tm.names_speaker("president smith", inp, text)
-    assert tm.names_speaker("joseph smith and fielding smith", inp, text)
-    assert tm.names_speaker("joseph smith and president smith", inp, text)
-    assert not tm.names_speaker("samuel smith", inp, text)
+    assert not ck.names_speaker("joseph smith prophet", inp, text)
+    assert not ck.names_speaker("prophet joseph smith", inp, text)
+    assert not ck.names_speaker("hyrum smith patriarch", inp, text)
+    assert ck.names_speaker("joseph fielding smith", inp, text)
+    assert ck.names_speaker("fielding smith", inp, text)
+    assert ck.names_speaker("president smith", inp, text)
+    assert ck.names_speaker("joseph smith and fielding smith", inp, text)
+    assert ck.names_speaker("joseph smith and president smith", inp, text)
+    assert not ck.names_speaker("samuel smith", inp, text)
     text2 = "my grandfather Henry Eyring, and Heinrich Eyring before him"
     inp2 = make_input(speaker_name="Henry B. Eyring", speaker_surname="Eyring", speaker_title="President",
                       paragraphs=[{"p": 1, "text": text2}])
-    assert tm.names_speaker("henry eyring", inp2, text2)
-    assert not tm.names_speaker("heinrich eyring", inp2, text2)
+    assert ck.names_speaker("henry eyring", inp2, text2)
+    assert not ck.names_speaker("heinrich eyring", inp2, text2)
     text3 = "Fraternally yours, Stephen L Richards"
     inp3 = make_input(speaker_name="Stephen L Richards", speaker_surname="Richards", paragraphs=[{"p": 1, "text": text3}])
-    assert tm.names_speaker("stephen l richards testimony", inp3, text3)
-    assert tm.names_speaker("stephen richards", inp3, text3)
+    assert ck.names_speaker("stephen l richards testimony", inp3, text3)
+    assert ck.names_speaker("stephen richards", inp3, text3)
 
 
 def test_the_bare_surname_alone_never_names_the_speaker():
     text = "Brother Young, I find it much harder here to withstand temptation."
     inp = make_input(speaker_name="Clifford E. Young", speaker_surname="Young", paragraphs=[{"p": 1, "text": text}])
-    assert not tm.names_speaker("temptation for young people", inp, text)
-    assert tm.names_speaker("elder young", inp, text) and tm.names_speaker("clifford young", inp, text)
-    assert tm.names_speaker("clifford e young", inp, text) and tm.names_speaker("e. young", inp, text)
+    assert not ck.names_speaker("temptation for young people", inp, text)
+    assert ck.names_speaker("elder young", inp, text) and ck.names_speaker("clifford young", inp, text)
+    assert ck.names_speaker("clifford e young", inp, text) and ck.names_speaker("e. young", inp, text)
     inp2 = make_input(speaker_name="Russell M. Nelson", speaker_surname="Nelson", speaker_title="President",
                       paragraphs=[{"p": 1, "text": "x"}])
-    assert not tm.names_speaker("nelson on prophets", inp2, "x")
-    assert tm.names_speaker("president nelson on prophets", inp2, "x")
-    assert tm.names_speaker("russell nelson", inp2, "x") and tm.names_speaker("russell m nelson", inp2, "x")
-    assert tm.names_speaker("m. nelson", inp2, "x")
-    assert not tm.names_speaker("m and nelson", inp2, "x") and not tm.names_speaker("m nelson", inp2, "x")
+    assert not ck.names_speaker("nelson on prophets", inp2, "x")
+    assert ck.names_speaker("president nelson on prophets", inp2, "x")
+    assert ck.names_speaker("russell nelson", inp2, "x") and ck.names_speaker("russell m nelson", inp2, "x")
+    assert ck.names_speaker("m. nelson", inp2, "x")
+    assert not ck.names_speaker("m and nelson", inp2, "x") and not ck.names_speaker("m nelson", inp2, "x")
     inp3 = make_input(speaker_name="Eran A. Call", speaker_surname="Call", paragraphs=[{"p": 1, "text": "x"}])
-    assert not tm.names_speaker("a call to serve", inp3, "x") and tm.names_speaker("eran a. call", inp3, "x")
+    assert not ck.names_speaker("a call to serve", inp3, "x") and ck.names_speaker("eran a. call", inp3, "x")
 
 
 def test_next_with_an_empty_list_means_no_talks(work):
@@ -780,7 +781,7 @@ def test_prompt_kicker_examples_are_real_church_kickers_outside_the_pilot():
         at = [i for i in range(len(paras)) if tm.norm(src) in tm.norm(" ".join(paras[i:i + 2]))]
         assert at, tid
         source_text = " ".join(paras[at[0]:at[0] + 2])
-        assert tm.kicker_overlap(official, source_text, " ".join(paras)) >= tm.KICKER_OVERLAP_MIN, tid
+        assert ck.kicker_overlap(official, source_text, " ".join(paras)) >= ck.KICKER_OVERLAP_MIN, tid
     pilot = tm.DEFAULT_MEASURED and tm.DEFAULT_MEASURED / "sample" / "pilot50.json"
     if pilot and pilot.exists():
         assert not set(KICKER_EXAMPLES) & set(json.loads(pilot.read_text())["ids"])
@@ -1301,7 +1302,7 @@ def test_revalidate_a_still_failing_answer_keeps_its_retry_and_leaves_other_talk
 
 def test_revalidate_a_fixed_answer_moves_it_to_final(work, monkeypatch):
     put_raw(work, good_raw())
-    monkeypatch.setattr(tm, "GENERIC_TERMS", tm.GENERIC_TERMS | {"peace"})
+    monkeypatch.setattr(ck, "GENERIC_TERMS", ck.GENERIC_TERMS | {"peace"})
     tm.cmd_validate(work, [1234])
     assert work.status(1234) == "failed"
     monkeypatch.undo()
@@ -1313,7 +1314,7 @@ def test_revalidate_a_fixed_answer_moves_it_to_final(work, monkeypatch):
 
 
 def _first_failed_on_speaker_then_retried(work, monkeypatch, second):
-    monkeypatch.setattr(tm, "names_speaker", lambda t, inp, text: t == "mission language")
+    monkeypatch.setattr(ck, "names_speaker", lambda t, inp, text: t == "mission language")
     put_raw(work, good_raw())
     tm.cmd_validate(work, [1234])
     put_raw(work, second, attempt=2)
@@ -1385,23 +1386,23 @@ def test_invisible_format_characters_dont_break_exact_copy_checks():
         assert {p["p"]: p["text"] for p in real["paragraphs"]}[2] == P8452
     quote = "young Joseph experienced that day in the Sacred Grove—namely, that the Father and the Son"
     assert quote not in P8452
-    assert tm.loose(quote) in tm.loose(P8452)
-    assert tm.drop_cf(P8452) == P8452.replace("﻿", "")
-    assert tm.loose("a­b​c‎d﻿e") == "abcde"
-    assert tm.loose("Grove — namely “x”") == 'Grove — namely "x"'
-    assert tm.drop_cf("plain ascii") == "plain ascii"
+    assert ck.loose(quote) in ck.loose(P8452)
+    assert ck.drop_cf(P8452) == P8452.replace("﻿", "")
+    assert ck.loose("a­b​c‎d﻿e") == "abcde"
+    assert ck.loose("Grove — namely “x”") == 'Grove — namely "x"'
+    assert ck.drop_cf("plain ascii") == "plain ascii"
     paras = list(PARAS)
     paras[1] = P8452
     inp = make_input(paragraphs=[{"p": i + 1, "text": t} for i, t in enumerate(paras)])
     r = dict(good_raw(), stories=[{"label": "the first vision grove", "kind": "historical", "paragraph": 2, "quote": quote}])
-    assert tm.check_result(r, inp) == []
+    assert ck.check_result(r, inp) == []
     paras[2] = "Prayer brings peace to the weary soul. As we pray to our Heavenly Father, He hears us and He an­swers in His own time."
     inp = make_input(paragraphs=[{"p": i + 1, "text": t} for i, t in enumerate(paras)])
     r = make_result(kicker="Prayer brings peace to the weary soul, and our Heavenly Father hears us and answers in His own time.",
                     kicker_source="He hears us and He answers in His own time.", kicker_paragraphs=[3],
                     stories=[{"label": "the first vision grove", "kind": "historical", "paragraph": 2, "quote": quote}])
-    assert tm.check_result(r, inp) == []
-    assert tm.kicker_overlap("He an­swers us", "He answers us", "") == 1.0
+    assert ck.check_result(r, inp) == []
+    assert ck.kicker_overlap("He an­swers us", "He answers us", "") == 1.0
 
 
 def test_the_layout_keeps_code_in_scripts_and_the_workflow_in_workflows():
@@ -1502,9 +1503,20 @@ console.log(JSON.stringify(cases.map(([l, p, c]) => probePick(l, p, c))));
     assert json.loads(out) == [[1], [2], [1], [], [], [], []]
 
 
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+PROMPT_SHA = tm.sha256_bytes(tm.PROMPT_SRC.read_bytes())
+REAL_SOURCE_COMMIT = tm.source_commit
+
+
+@pytest.fixture
+def commit(monkeypatch):
+    monkeypatch.setattr(tm, "source_commit", lambda *a, **k: COMMIT)
+    return COMMIT
+
+
 def _export_work(tmp_path, ids=(1234, 5678)):
     w = tm.Work(tmp_path / "work")
-    tm.write_atomic(w.manifest, tm.dump({"kind": "real", "prompt_sha256": "abc"}))
+    tm.write_atomic(w.manifest, tm.dump({"kind": "real", "prompt_sha256": PROMPT_SHA}))
     for i, tid in enumerate(ids):
         tm.write_atomic(w.input(tid), tm.dump(make_input(talk_id=tid)))
         tm.write_atomic(w.raw(tid), tm.dump(dict(good_raw(), talk_id=tid)))
@@ -1514,23 +1526,25 @@ def _export_work(tmp_path, ids=(1234, 5678)):
     return w
 
 
-def test_export_writes_the_release_folder_tarball_and_sums(tmp_path):
+def test_export_writes_the_release_folder_tarball_and_sums(commit, tmp_path):
     import tarfile
     w = _export_work(tmp_path)
     before = tm.cmd_hash(w)
-    res = tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+    res = tm.cmd_export(w, tmp_path / "out", 55)
     name = "talk-metadata-generated-sci55-pv1"
     assert res["release"] == name
     rel = tmp_path / "out" / name
     assert sorted(p.name for p in (rel / "talks").iterdir()) == ["1234.json", "5678.json"]
     assert (rel / "talks" / "1234.json").read_bytes() == w.final(1234).read_bytes()
     m = json.loads((rel / "manifest.json").read_text())
-    assert list(m) == ["name", "sci_release", "prompt_version", "schema_version", "prompt_sha256", "model",
-                       "effort", "talks", "generated_from", "generated_to", "source_commit", "spec", "layout"]
+    assert list(m) == ["name", "sci_release", "prompt_version", "schema_version", "prompt_sha256", "checks_sha256",
+                       "model", "effort", "talks", "generated_from", "generated_to", "source_commit", "spec",
+                       "layout"]
     assert m == {"name": "talk-metadata-generated", "sci_release": 55, "prompt_version": tm.PROMPT_VERSION,
-                 "schema_version": tm.SCHEMA_VERSION, "prompt_sha256": "abc", "model": "claude-haiku-5-5",
+                 "schema_version": tm.SCHEMA_VERSION, "prompt_sha256": PROMPT_SHA,
+                 "checks_sha256": tm.CHECKS_SHA256, "model": "claude-haiku-5-5",
                  "effort": "high", "talks": 2, "generated_from": "2026-12-02", "generated_to": "2026-12-03",
-                 "source_commit": "705c486", "spec": "docs/talk-metadata/GENERATION_SPEC.md",
+                 "source_commit": COMMIT, "spec": "docs/talk-metadata/GENERATION_SPEC.md",
                  "layout": "talks/<talk_id>.json"}
     readme = (rel / "README.md").read_text()
     assert readme.startswith(f"# Generated talk metadata (SCI release 55, prompt version {tm.PROMPT_VERSION})\n")
@@ -1552,11 +1566,11 @@ def test_export_writes_the_release_folder_tarball_and_sums(tmp_path):
     assert [p.name for p in (tmp_path / "out").iterdir() if p.name.startswith(".")] == []
 
 
-def test_export_twice_gives_the_same_tarball(tmp_path):
+def test_export_twice_gives_the_same_tarball(commit, tmp_path):
     w = _export_work(tmp_path)
-    a = tm.cmd_export(w, tmp_path / "a", 55, "705c486")
-    b = tm.cmd_export(w, tmp_path / "b", 55, "705c486")
-    again = tm.cmd_export(w, tmp_path / "a", 55, "705c486")
+    a = tm.cmd_export(w, tmp_path / "a", 55)
+    b = tm.cmd_export(w, tmp_path / "b", 55)
+    again = tm.cmd_export(w, tmp_path / "a", 55)
     assert a["sha256"] == b["sha256"] == again["sha256"]
     assert (tmp_path / "a" / "SHA256SUMS").read_bytes() == (tmp_path / "b" / "SHA256SUMS").read_bytes()
 
@@ -1568,16 +1582,16 @@ def test_export_twice_gives_the_same_tarball(tmp_path):
     (lambda w: tm.write_atomic(w.claim(5678), tm.dump({"run": "r"})), "claimed"),
     (lambda w: tm.write_atomic(w.final(4242), w.final(1234).read_bytes()), "final without input"),
 ])
-def test_export_refuses_unless_every_input_has_a_final(tmp_path, make_blocker, key):
+def test_export_refuses_unless_every_input_has_a_final(commit, tmp_path, make_blocker, key):
     w = _export_work(tmp_path)
     make_blocker(w)
     with pytest.raises(SystemExit) as e:
-        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+        tm.cmd_export(w, tmp_path / "out", 55)
     assert key in str(e.value)
     assert not (tmp_path / "out").exists()
 
 
-def test_export_names_failed_exhausted_and_parked_talks(tmp_path):
+def test_export_names_failed_exhausted_and_parked_talks(commit, tmp_path):
     w = _export_work(tmp_path, ids=(1234,))
     for tid in (2001, 2002, 2003):
         tm.write_atomic(w.input(tid), tm.dump(make_input(talk_id=tid)))
@@ -1588,49 +1602,163 @@ def test_export_names_failed_exhausted_and_parked_talks(tmp_path):
             tm.cmd_validate(w, [tid])
     tm.cmd_release(w, "r", [], count_failure=[2003, 2003])
     with pytest.raises(SystemExit) as e:
-        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+        tm.cmd_export(w, tmp_path / "out", 55)
     blocked = json.loads(str(e.value).split(": ", 1)[1])
     assert blocked == {"failed": [2001], "exhausted": [2002], "parked": [2003]}
 
 
-def test_export_refuses_mixed_or_undated_provenance(tmp_path):
+def test_export_refuses_mixed_or_undated_provenance(commit, tmp_path):
     w = _export_work(tmp_path)
     rec = json.loads(w.final(5678).read_text())
     rec["provenance"]["model"] = "claude-sonnet-5-5"
     tm.write_atomic(w.final(5678), tm.dump(rec))
     with pytest.raises(SystemExit) as e:
-        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+        tm.cmd_export(w, tmp_path / "out", 55)
     assert "mixed" in str(e.value) and "claude-sonnet-5-5" in str(e.value)
     rec["provenance"]["model"] = "claude-haiku-5-5"
     rec["provenance"]["generated_at"] = "e"
     tm.write_atomic(w.final(5678), tm.dump(rec))
     with pytest.raises(SystemExit) as e:
-        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
+        tm.cmd_export(w, tmp_path / "out", 55)
     assert "[5678]" in str(e.value)
 
 
-def test_export_refuses_an_out_inside_the_work_folder_a_test_folder_or_a_bad_commit(tmp_path):
+def test_export_refuses_an_out_inside_the_work_folder_a_test_folder_or_a_bad_release(commit, tmp_path):
     w = _export_work(tmp_path)
     before = tm.cmd_hash(w)
     for out in (w.root, w.root / "release"):
         with pytest.raises(SystemExit, match="inside the work folder"):
-            tm.cmd_export(w, out, 55, "705c486")
-    for commit in ("main", "705C486", "70c"):
-        with pytest.raises(SystemExit, match="source-commit"):
-            tm.cmd_export(w, tmp_path / "out", 55, commit)
+            tm.cmd_export(w, out, 55)
     with pytest.raises(SystemExit, match="sci-release"):
-        tm.cmd_export(w, tmp_path / "out", 0, "705c486")
-    tm.write_atomic(w.manifest, tm.dump({"kind": "test", "prompt_sha256": "abc"}))
+        tm.cmd_export(w, tmp_path / "out", 0)
+    tm.write_atomic(w.manifest, tm.dump({"kind": "test", "prompt_sha256": PROMPT_SHA}))
     with pytest.raises(SystemExit, match="real work folder"):
-        tm.cmd_export(w, tmp_path / "out", 55, "705c486")
-    tm.write_atomic(w.manifest, tm.dump({"kind": "real", "prompt_sha256": "abc"}))
+        tm.cmd_export(w, tmp_path / "out", 55)
+    tm.write_atomic(w.manifest, tm.dump({"kind": "real", "prompt_sha256": PROMPT_SHA}))
     assert tm.cmd_hash(w) == before and not (tmp_path / "out").exists()
 
 
-def test_export_from_the_command_line(tmp_path, capsys):
+def test_export_from_the_command_line(commit, tmp_path, capsys):
     w = _export_work(tmp_path)
     assert tm.main(["--work", str(w.root), "export", "--out", str(tmp_path / "out"),
-                    "--sci-release", "56", "--source-commit", "abcdef1"]) == 0
+                    "--sci-release", "56"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["release"] == f"talk-metadata-generated-sci56-pv{tm.PROMPT_VERSION}"
-    assert out["manifest"]["source_commit"] == "abcdef1"
+    assert out["manifest"]["source_commit"] == COMMIT
+    with pytest.raises(SystemExit):
+        tm.main(["--work", str(w.root), "export", "--out", str(tmp_path / "out"),
+                 "--sci-release", "56", "--source-commit", COMMIT])
+
+
+def _restamp(w, tid, **prov):
+    rec = json.loads(w.final(tid).read_text())
+    rec["provenance"].update(prov)
+    tm.write_atomic(w.final(tid), tm.dump(rec))
+
+
+def test_validate_stamps_the_checks_hash(tmp_path):
+    w = _export_work(tmp_path, ids=(1234,))
+    assert tm.CHECKS_SHA256 == tm.sha256_bytes((PACKAGE / "checks.py").read_bytes())
+    assert json.loads(w.final(1234).read_text())["provenance"]["checks_sha256"] == tm.CHECKS_SHA256
+
+
+def test_export_refuses_finals_checked_under_other_checks_until_rechecked(commit, tmp_path):
+    w = _export_work(tmp_path)
+    _restamp(w, 1234, checks_sha256="old")
+    rec = json.loads(w.final(5678).read_text())
+    del rec["provenance"]["checks_sha256"]
+    tm.write_atomic(w.final(5678), tm.dump(rec))
+    with pytest.raises(SystemExit) as e:
+        tm.cmd_export(w, tmp_path / "out", 55)
+    assert json.loads(str(e.value).split(": ", 1)[1]) == {"checked under other checks (recheck them)": [1234, 5678]}
+    before = {t: json.loads(w.final(t).read_text()) for t in (1234, 5678)}
+    assert [r["rechecked"] for r in tm.cmd_recheck(w, [1234, 5678])] == [True, True]
+    for t in (1234, 5678):
+        after = json.loads(w.final(t).read_text())
+        prov = after.pop("provenance")
+        old = before[t].pop("provenance")
+        assert after == before[t]
+        assert prov["checks_sha256"] == tm.CHECKS_SHA256
+        assert prov["rechecked"]["checks_sha256_before"] == old.get("checks_sha256")
+        assert prov["validated_at"] == old["validated_at"]
+    assert tm.cmd_recheck(w, [1234]) == [{"talk_id": 1234, "rechecked": True, "already": True}]
+    assert tm.cmd_export(w, tmp_path / "out", 55)["manifest"]["checks_sha256"] == tm.CHECKS_SHA256
+
+
+def test_recheck_leaves_a_final_todays_checks_fail_or_change(tmp_path, monkeypatch):
+    w = _export_work(tmp_path)
+    _restamp(w, 1234, checks_sha256="old")
+    _restamp(w, 5678, checks_sha256="old")
+    before = tm.cmd_hash(w)
+    real = tm.evaluate
+
+    def stricter(raw, inp):
+        ev = real(raw, inp)
+        if inp["talk_id"] == 1234:
+            return dict(ev, errors=["a new check"])
+        return dict(ev, result=dict(ev["result"], search_terms=ev["result"]["search_terms"][1:]))
+    monkeypatch.setattr(tm, "evaluate", stricter)
+    res = tm.cmd_recheck(w, [1234, 5678, 9999])
+    assert [r["rechecked"] for r in res] == [False, False, False]
+    assert "a new check" in res[0]["why"] and "search_terms" in res[1]["why"]
+    assert "only a current final" in res[2]["why"]
+    assert tm.cmd_hash(w) == before
+    tm.write_atomic(w.claim(1234), tm.dump({"run": "r"}))
+    assert "claim" in tm.cmd_recheck(w, [1234])[0]["why"]
+
+
+def test_recheck_from_the_command_line(tmp_path, capsys):
+    w = _export_work(tmp_path)
+    _restamp(w, 5678, checks_sha256="old")
+    assert tm.main(["--work", str(w.root), "recheck", "--all"]) == 0
+    assert json.loads(capsys.readouterr().out) == [{"talk_id": 1234, "rechecked": True, "already": True},
+                                                   {"talk_id": 5678, "rechecked": True}]
+
+
+def test_export_refuses_finals_made_with_another_prompt(commit, tmp_path):
+    w = _export_work(tmp_path)
+    for t in (1234, 5678):
+        _restamp(w, t, prompt_sha256="other")
+    with pytest.raises(SystemExit, match="prompt other than"):
+        tm.cmd_export(w, tmp_path / "out", 55)
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_source_commit_is_a_pushed_head_with_the_rule_files_unchanged(tmp_path):
+    if not shutil.which("git"):
+        pytest.skip("git not installed")
+    origin, repo = tmp_path / "origin.git", tmp_path / "repo"
+    _git(tmp_path, "init", "-q", "--bare", str(origin))
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    for k, v in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+        _git(repo, "config", k, v)
+    files = ["scripts/talk_metadata/checks.py", "docs/talk-metadata/prompt_v1.md"]
+    for f in files:
+        (repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (repo / f).write_text("rules\n")
+    (repo / "other.txt").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "rules")
+    head = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(SystemExit, match="no remote branch"):
+        REAL_SOURCE_COMMIT(repo, files)
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "origin", "main")
+    assert REAL_SOURCE_COMMIT(repo, files) == head
+    (repo / "other.txt").write_text("changed\n")
+    assert REAL_SOURCE_COMMIT(repo, files) == head
+    (repo / files[0]).write_text("looser rules\n")
+    with pytest.raises(SystemExit, match="differ from the commit"):
+        REAL_SOURCE_COMMIT(repo, files)
+    _git(repo, "commit", "-q", "-am", "looser")
+    with pytest.raises(SystemExit, match="no remote branch"):
+        REAL_SOURCE_COMMIT(repo, files)
+    with pytest.raises(SystemExit, match="git"):
+        REAL_SOURCE_COMMIT(tmp_path / "nowhere", files)
+
+
+def test_rule_files_are_the_checks_and_the_prompt():
+    assert tm.RULE_FILES == ("scripts/talk_metadata/checks.py", f"docs/talk-metadata/prompt_v{tm.PROMPT_VERSION}.md")
