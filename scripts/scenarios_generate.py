@@ -62,6 +62,13 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
         "default hybrid search (alpha 0.7) ranks an exact sentence of talk 3456 (in a 679-char paragraph) 4th: "
         "keyword search (alpha 0) ranks it first, the vector side (alpha 1) puts talks 2525, 3125 and 2600 ahead. "
         "Same weakness as search.phrase_hybrid.talk_1317"),
+    "search.question_keyword.talk_1_p76": (
+        "a likely question reaches its evidence paragraph only when search is limited to likely_questions "
+        "(search.question_property.talk_1_p76 passes, rank 1). Keyword search over all paragraph properties ranks "
+        "talk 1 ¶76 8th for the exact question text (limit 20; not in the top 5): paragraphs whose long text shares "
+        "its common words ('trust', 'church', 'leader', 'impossible') outscore the one-line question field. Hybrid "
+        "and vector search don't have it in the top 20. USE_SPEC §5's example ('trusting a leader's promise' "
+        "reaching talk 1 ¶76) doesn't hold on SCI 55 + sci55-pv1"),
     "search.phrase_grouped.talk_1317": (
         "group_by_talk is vector-only: an exact sentence of talk 1317, inside a long paragraph, is not in the top 5 "
         "talks (keyword search ranks it first)"),
@@ -134,6 +141,7 @@ class Data:
         self._minimal: dict[int, str] | None = None
         self._df: Counter | None = None
         self._gap: dict[int, set[int]] | None = None
+        self._generated: dict[int, sqlite3.Row] | None = None
 
     def q(self, conn, sql, *args):
         return conn.execute(sql, args).fetchall()
@@ -156,16 +164,34 @@ class Data:
     def month(r) -> str:
         return "April" if r["Annual"] == "A" else "October"
 
-    def paragraphs(self, talk_id: int) -> list[str]:
-        """The talk's paragraphs as the pipeline extracts and loads them (annotation paragraphs left out)."""
+    def numbered_paragraphs(self, talk_id: int) -> list[tuple[int, str]]:
+        """(paragraph_number, text) of the talk's paragraphs as the pipeline extracts and loads them (annotation
+        paragraphs left out; the loader stores the extractor's paragraph_number)."""
         if talk_id not in self._paras:
             from db import Database
             from config.schemas import PARAGRAPH_CONFIG
             from extractors.paragraphs import process_talk_paragraphs
             tp, _ = process_talk_paragraphs(Database(str(self.db_dir / f"content.{VERSION}.db")), talk_id,
                                             PARAGRAPH_CONFIG)
-            self._paras[talk_id] = [p.text for p in (tp.paragraphs if tp else []) if p.source_type != "annotation"]
+            self._paras[talk_id] = [(p.paragraph_number, p.text) for p in (tp.paragraphs if tp else [])
+                                    if p.source_type != "annotation"]
         return self._paras[talk_id]
+
+    def paragraphs(self, talk_id: int) -> list[str]:
+        """The talk's paragraph texts as the pipeline extracts and loads them (annotation paragraphs left out)."""
+        return [t for _, t in self.numbered_paragraphs(talk_id)]
+
+    def generated(self) -> dict[int, sqlite3.Row]:
+        """core talk_generated rows by talk id (the generated talk metadata the build wrote; USE_SPEC §3). Empty
+        when the db has no such table (built before it existed): talks then keep the Church's values."""
+        if self._generated is None:
+            has = self.q(self.core, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'talk_generated'")
+            self._generated = {r["talk_id"]: r for r in self.q(self.core, "SELECT * FROM talk_generated")} if has else {}
+        return self._generated
+
+    def church_preview(self, talk_id: int) -> str | None:
+        rows = self.q(self.core, "SELECT talk_preview FROM talk_metadata WHERE talk_id = ?", talk_id)
+        return rows[0][0] if rows else None
 
     def citation_gap(self) -> dict[int, set[int]]:
         """{conference talk id: core citation ids the pipeline loads no record for}. Decided as the pipeline decides:
@@ -329,25 +355,87 @@ def distinctive_sentence(d: Data, talk_id: int, pick: Pick) -> str | None:
     return None
 
 
+def talk_header(d: Data, r) -> tuple[list[str], str]:
+    """get_talk's header lines and Stories line ("" when none) for talk r, from the data: core talk/speaker/
+    conference/conf_session, and talk_generated for the best title (marked "(descriptive title)" when
+    generated), content_type, the best preview (on one line) and the stories with their paragraph numbers. A talk
+    with no talk_generated row keeps the Church's title and preview (core talk_metadata) and has no content type or
+    stories (USE_SPEC §3, §6)."""
+    g = d.generated().get(r["ID"])
+    title = (g["title"] if g else r["Title"]) or ""
+    if g and g["title_generated"]:
+        title += " (descriptive title)"
+    lines = [f"Speaker: {d.speaker_name(r)}", f"Title: {title}", f"Conference: {d.month(r)} {r['Year']}",
+             f"Session: {r['sess']}"]
+    if g and g["content_type"]:
+        lines.append(f"Content type: {g['content_type']}")
+    preview = g["talk_preview"] if g else d.church_preview(r["ID"])
+    if preview:
+        lines.append("Preview: " + " ".join(preview.split()))
+    stories = json.loads(g["stories"]) if g else []
+    story_line = ("Stories: " + "; ".join(f"{' '.join(st['label'].split())} (¶{st['paragraph']})" for st in stories)
+                  if stories else "")
+    return lines, story_line
+
+
+def talk_checks(d: Data, r) -> list | None:
+    """text_startswith (header + Stories line) and talk_body checks for get_talk on talk r; None when the talk's
+    paragraphs can't be told apart in the output (no paragraphs, or a paragraph holding a blank line)."""
+    paras = d.numbered_paragraphs(r["ID"])
+    if not paras or any("\n\n" in t for _, t in paras):
+        return None
+    lines, story_line = talk_header(d, r)
+    start = "\n".join(lines) + "\n\n" + (story_line + "\n\n" if story_line else "")
+    return [
+        {"type": "text_startswith", "value": start},
+        {"type": "talk_body", "header_lines": len(lines), "stories": story_line, "numbered": True,
+         "count": len(paras), "first": f"¶{paras[0][0]} {paras[0][1]}", "last": f"¶{paras[-1][0]} {paras[-1][1]}"},
+    ]
+
+
+TALK_SOURCE = ("core talk/speaker/conference/conf_session and talk_generated (best title, content_type, preview, "
+               "stories) for talk {id}; paragraphs and their numbers: extractor over content talkbody {id} "
+               "(annotation paragraphs dropped)")
+
+
 def gen_get_talk(d: Data, pick: Pick, talks) -> list:
     out = []
     picks = by_decade(talks, pick, "talk", decades=(1940, 1960, 1980, 2000, 2020))
     for r in picks:
-        paras = d.paragraphs(r["ID"])
-        if not paras or any("\n\n" in p for p in paras):
-            continue
-        header = (f"Speaker: {d.speaker_name(r)}\nTitle: {r['Title']}\nConference: {d.month(r)} {r['Year']}\n"
-                  f"Session: {r['sess']}\n\n")
-        out.append(sc(f"get_talk.{r['Year']}.talk_{r['ID']}", "get_talk", {"talk_id": f"talk_{r['ID']}"}, [
-            {"type": "text_startswith", "value": header},
-            {"type": "talk_body", "count": len(paras), "first": paras[0], "last": paras[-1]},
-        ], f"core talk/speaker/conference/conf_session for talk {r['ID']}; paragraphs: extractor over content "
-           f"talkbody {r['ID']} (annotation paragraphs dropped)"))
+        checks = talk_checks(d, r)
+        if checks:
+            out.append(sc(f"get_talk.{r['Year']}.talk_{r['ID']}", "get_talk", {"talk_id": f"talk_{r['ID']}"}, checks,
+                          TALK_SOURCE.format(id=r["ID"])))
     # bare numeric id is accepted too
     r = picks[-1]
+    title_line = talk_header(d, r)[0][1]
     out.append(sc(f"get_talk.numeric_id.{r['ID']}", "get_talk", {"talk_id": str(r["ID"])},
-                  [{"type": "text_startswith", "value": f"Speaker: {d.speaker_name(r)}\nTitle: {r['Title']}\n"}],
-                  f"core talk {r['ID']}; the docstring accepts '8820' as well as 'talk_8820'"))
+                  [{"type": "text_startswith", "value": f"Speaker: {d.speaker_name(r)}\n{title_line}\n"}],
+                  f"core talk {r['ID']} (best title: talk_generated); the docstring accepts '8820' as well as "
+                  f"'talk_8820'"))
+    gen = d.generated()
+    if gen:
+        # a talk titled "Untitled" by the Church: the generated title, marked "(descriptive title)"
+        untitled = [r for r in talks if gen.get(r["ID"]) and gen[r["ID"]]["title_generated"]
+                    and talk_checks(d, r)]
+        r = pick.one(untitled, TALK, "untitled")
+        out.append(sc(f"get_talk.untitled.talk_{r['ID']}", "get_talk", {"talk_id": f"talk_{r['ID']}"},
+                      talk_checks(d, r),
+                      f"core talk {r['ID']} is titled {r['Title']!r}; talk_generated title_generated = 1. "
+                      + TALK_SOURCE.format(id=r["ID"])))
+        # talk 1 (USE_SPEC §7): every story whose quote is in its paragraph is listed with that paragraph's number,
+        # and that number heads the paragraph holding the quote (e.g. the sugar factory decision, ¶16)
+        r = next((t for t in talks if t["ID"] == 1), None)
+        if r is not None and gen.get(1) and talk_checks(d, r):
+            from loaders.shared_transforms import quote_text
+            paras = dict(d.numbered_paragraphs(1))
+            held = [st for st in json.loads(gen[1]["stories"])
+                    if st["paragraph"] in paras and quote_text(st["quote"]) in quote_text(paras[st["paragraph"]])]
+            out.append(sc("get_talk.stories.talk_1", "get_talk", {"talk_id": "talk_1"}, talk_checks(d, r) + [
+                {"type": "text_contains", "value": [f"\n\n¶{st['paragraph']} {paras[st['paragraph']]}" for st in held]
+                 + [f"{' '.join(st['label'].split())} (¶{st['paragraph']})" for st in held]},
+            ], f"talk_generated stories of talk 1 ({len(held)} whose quote is in its paragraph's extractor text; "
+               f"USE_SPEC §7 names the sugar factory decision, ¶16). " + TALK_SOURCE.format(id=1)))
     non_conf = d.q(d.core, "SELECT ID FROM talk WHERE ID NOT IN (SELECT TalkID FROM conference_talk) "
                            "AND Title != '' ORDER BY ID")
     nc = pick.one(non_conf, TALK, "non_conference")["ID"]
@@ -528,6 +616,8 @@ def gen_search(d: Data, pick: Pick, talks) -> list:
         {"type": "len", "path": "results", "eq": 10},
     ], f"scripture book {alma['book_id']} (Alma, cite_abbr 'Alma', {alma['num_chapters']} chapters)"))
 
+    out += gen_search_generated_metadata(d, pick, talks)
+
     # --- refusals ---
     out += [
         sc("search.error.unknown_collection", "search", {"query": "faith", "collection": "sermons"},
@@ -540,10 +630,130 @@ def gen_search(d: Data, pick: Pick, talks) -> list:
            [{"type": "error_message", "contains": "scripture"}], "docstring: book applies to scripture collections"),
         sc("search.error.sort_citations", "search", {"query": "", "collection": "citations", "sort_by": "date_desc"},
            [{"type": "error_message", "contains": "sort_by"}], "citations have no date field"),
+        sc("search.error.content_type_on_paragraphs", "search", {"query": "faith", "content_type": "sermon"},
+           [{"type": "error_message", "contains": ["content_type", "talks"]}],
+           "docstring: content_type describes a whole talk, talks collection only"),
+        sc("search.error.bad_content_type", "search", {"query": "faith", "collection": "talks",
+                                                        "content_type": "homily"},
+           [{"type": "error_message", "contains": ["content_type", "homily"]}],
+           "content types: sermon, brief_remarks, report, read_for_speaker, prayer, sustaining, other"),
         sc("search.error.bad_variant", "search", {"query": "faith", "collection": "scripture_verses",
                                                    "variant": "apocrypha"},
            [{"type": "error_message", "contains": ["variant", "apocrypha"]}], "variants: standard, jst, both"),
     ]
+    return out
+
+
+GENERATED_FLAGS = ("title_generated", "preview_generated", "kicker_generated", "topics_generated")
+
+
+def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
+    """Scenarios for the generated talk metadata (USE_SPEC §5–§7), all from core talk_generated: the content_type
+    filter, the *_generated flags on talk results, and paragraph search landing on the paragraph a story or likely
+    question points to. None when the db has no talk_generated rows."""
+    gen = d.generated()
+    if not gen:
+        return []
+    out = []
+    conf_ids = {r["ID"] for r in talks}
+    by_type = defaultdict(list)
+    for tid, g in gen.items():
+        if tid in conf_ids and g["content_type"]:
+            by_type[g["content_type"]].append(tid)
+    # --- content_type filter: browse every talk of a kind (the small kinds fit in one page) ---
+    for ct in sorted(by_type):
+        ids = sorted(by_type[ct])
+        checks = [{"type": "num", "path": "total", "eq": len(ids)},
+                  {"type": "all", "path": "results[].content_type", "op": "eq", "value": ct}]
+        checks.append({"type": "set_eq", "path": "results[].talk_id", "values": [f"talk_{t}" for t in ids]}
+                      if len(ids) <= 20 else
+                      {"type": "within", "path": "results[].talk_id", "values": [f"talk_{t}" for t in ids]})
+        if len(ids) <= 20 or ct == "brief_remarks":
+            out.append(sc(f"search.content_type.{ct}", "search",
+                          {"query": "", "collection": "talks", "content_type": ct, "limit": 20}, checks,
+                          f"core talk_generated: {len(ids)} conference talks with content_type '{ct}'"))
+    # a query with the filter: only talks of that kind come back, however well others match
+    for ct, query in (("prayer", "we pray in the name of Jesus Christ, amen"),
+                      ("report", "auditing department report of church finances")):
+        if by_type.get(ct):
+            out.append(sc(f"search.content_type_query.{ct}", "search",
+                          {"query": query, "collection": "talks", "content_type": ct, "limit": 10}, [
+                {"type": "all", "path": "results[].content_type", "op": "eq", "value": ct},
+                {"type": "within", "path": "results[].talk_id", "values": [f"talk_{t}" for t in sorted(by_type[ct])]},
+            ], f"core talk_generated: the {len(by_type[ct])} conference talks with content_type '{ct}'"))
+    # --- *_generated flags and content_type on talk results: per flag, every talk of one session (<= 20 talks)
+    # where some talks have that value generated and others the Church's; all four flags are checked exactly ---
+    sessions = defaultdict(list)
+    for r in talks:
+        sessions[(r["Year"], d.month(r), r["sess_abbr"], r["sess"])].append(r)
+    abbr_count = Counter((y, m, a) for (y, m, a, _) in sessions)
+    for flag in GENERATED_FLAGS:
+        cands = [k for k, rs in sessions.items() if abbr_count[k[:3]] == 1 and len(rs) <= 20
+                 and all(r["ID"] in gen for r in rs) and {gen[r["ID"]][flag] for r in rs} == {0, 1}]
+        y, m, abbr, desc = pick.one(cands, lambda k: k, f"flags_session:{flag}")
+        rs = sessions[(y, m, abbr, desc)]
+        checks = [{"type": "set_eq", "path": "results[].talk_id", "values": [f"talk_{r['ID']}" for r in rs]},
+                  {"type": "set_eq", "path": "results", "fields": ["talk_id", "content_type"],
+                   "values": [[f"talk_{r['ID']}", gen[r["ID"]]["content_type"]] for r in rs]}]
+        checks += [{"type": "where", "path": "results", "key": "talk_id", "field": f,
+                    "values": [f"talk_{r['ID']}" for r in rs if gen[r["ID"]][f]]} for f in GENERATED_FLAGS]
+        # a flag is present only when true: none is ever false
+        checks += [{"type": "where", "path": "results", "key": "talk_id", "field": f, "value": False, "values": []}
+                   for f in GENERATED_FLAGS]
+        n = sum(gen[r["ID"]][flag] for r in rs)
+        out.append(sc(f"search.generated_flags.{flag}.{y}_{m}.{norm(abbr).replace(' ', '_')}", "search",
+                      {"query": "", "collection": "talks", "year": y, "season": m, "session": abbr, "limit": 20},
+                      checks,
+                      f"core: the {len(rs)} talks of the {m} {y} session '{desc}' ({abbr}); talk_generated flags "
+                      f"and content_type ({n} with {flag}, {len(rs) - n} with the Church's value)"))
+    # --- paragraph search on a story label: lands on the paragraph holding the story's quote ---
+    from loaders.shared_transforms import quote_text
+    label_count = Counter(norm(st["label"]) for g in gen.values() for st in json.loads(g["stories"]))
+    story_cands = []
+    for tid, g in gen.items():
+        if tid not in conf_ids:
+            continue
+        for st in json.loads(g["stories"]):
+            if label_count[norm(st["label"])] == 1 and len(norm(st["label"]).split()) >= 4:
+                story_cands.append((tid, st))
+    picked = []
+    for tid, st in pick.order(story_cands, lambda x: (x[0], x[1]["paragraph"], x[1]["label"]), "story_label"):
+        paras = dict(d.numbered_paragraphs(tid))
+        text = paras.get(st["paragraph"])
+        if text and quote_text(st["quote"]) in quote_text(text) and "\n" not in text:
+            picked.append((tid, st, text))
+        if len(picked) == 4:
+            break
+    for i, (tid, st, text) in enumerate(picked):
+        mode = "keyword" if i % 2 == 0 else "hybrid"
+        args = {"query": st["label"], "collection": "paragraphs", "limit": 5}
+        if mode == "keyword":
+            args["alpha"] = 0.0
+        out.append(sc(f"search.story_{mode}.talk_{tid}_p{st['paragraph']}", "search", args, [
+            {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 3,
+             "contains": {"snippet": text}},
+        ], f"talk_generated story of talk {tid} (label unique among all story labels) pointing at paragraph "
+           f"{st['paragraph']}, whose extractor text holds the story's quote"))
+    # --- a likely question lands on its evidence paragraph: talk 1 ¶76 (USE_SPEC §5's example) ---
+    g1 = gen.get(1)
+    if g1 is not None and 1 in conf_ids:
+        paras = dict(d.numbered_paragraphs(1))
+        for q in json.loads(g1["likely_questions"]):
+            if q["evidence"] == 76 and 76 in paras:
+                out.append(sc("search.question_keyword.talk_1_p76", "search",
+                              {"query": q["q"], "collection": "paragraphs", "alpha": 0.0, "limit": 5}, [
+                    {"type": "in_top", "path": "results", "key": "talk_id", "value": "talk_1", "k": 3,
+                     "contains": {"snippet": paras[76]}},
+                ], "talk_generated likely question of talk 1 with evidence paragraph 76 (USE_SPEC §5); the "
+                   "paragraph text from the extractor"))
+                # the question is on that paragraph's record: keyword search on likely_questions alone finds it
+                out.append(sc("search.question_property.talk_1_p76", "search",
+                              {"query": q["q"], "collection": "paragraphs", "alpha": 0.0,
+                               "query_properties": ["likely_questions"], "limit": 5}, [
+                    {"type": "in_top", "path": "results", "key": "talk_id", "value": "talk_1", "k": 1,
+                     "contains": {"snippet": paras[76]}},
+                ], "talk_generated likely question of talk 1 with evidence paragraph 76: the loader puts it on "
+                   "that paragraph's likely_questions (USE_SPEC §5); no other question has this text"))
     return out
 
 

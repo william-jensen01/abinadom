@@ -297,6 +297,208 @@ checks = [
 ]
 
 [[scenario]]
+id = "search.content_type.brief_remarks"
+tool = "search"
+source = "core talk_generated: 122 conference talks with content_type 'brief_remarks'"
+args = { query = "", collection = "talks", content_type = "brief_remarks", limit = 20 }
+checks = [
+  { type = "num", path = "total", eq = 122 },
+  { type = "all", path = "results[].content_type", op = "eq", value = "brief_remarks" },
+  { type = "within", path = "results[].talk_id", values = ["talk_16", "talk_22", "talk_24", "talk_72", "talk_127", "talk_155", "talk_176", "talk_187", "talk_190", "talk_219", "talk_271", "talk_395", "talk_596", "talk_783", "talk_811", "talk_878", "talk_912", "talk_979", "talk_1117", "talk_1213", "talk_2120", "talk_2196", "talk_2271", "talk_2717", "talk_2724", "talk_2763", "talk_2866", "talk_2867", "talk_2873", "talk_3060", "talk_3079", "talk_3135", "talk_3368", "talk_3384", "talk_3454", "talk_3528", "talk_3677", "talk_3678", "talk_3754", "talk_3828", "talk_3875", "talk_3959", "talk_4128", "talk_4175", "talk_4200", "talk_4577", "talk_4805", "talk_4850", "talk_4878", "talk_4883", "talk_4957", "talk_5000", "talk_5030", "talk_5075", "talk_5107", "talk_5182", "talk_5225", "talk_5257", "talk_5482", "talk_5630", "talk_5675", "talk_5707", "talk_5825", "talk_5853", "talk_5900", "talk_5928", "talk_5975", "talk_6006", "talk_6081", "talk_6125", "talk_6157", "talk_6380", "talk_6425", "talk_6458", "talk_6530", "talk_6607", "talk_6678", "talk_6905", "talk_6951", "talk_6981", "talk_7100", "talk_7175", "talk_7282", "talk_7325", "talk_7363", "talk_7434", "talk_7513", "talk_7589", "talk_7620", "talk_7626", "talk_7662", "talk_7695", "talk_7700", "talk_7732", "talk_7770", "talk_7779", "talk_7811", "talk_7816", "talk_7849", "talk_7850", "talk_7882", "talk_7887", "talk_7920", "talk_7925", "talk_7957", "talk_7962", "talk_7995", "talk_8000", "talk_8032", "talk_8037", "talk_8070", "talk_8307", "talk_8329", "talk_8392", "talk_8402", "talk_8494", "talk_8529", "talk_8583", "talk_8801", "talk_8835", "talk_8869", "talk_8906"] },
+]
+
+[[scenario]]
+id = "search.content_type.prayer"
+tool = "search"
+source = "core talk_generated: 5 conference talks with content_type 'prayer'"
+args = { query = "", collection = "talks", content_type = "prayer", limit = 20 }
+checks = [
+  { type = "num", path = "total", eq = 5 },
+  { type = "all", path = "results[].content_type", op = "eq", value = "prayer" },
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_525", "talk_530", "talk_1782", "talk_1823", "talk_7207"] },
+]
+
+[[scenario]]
+id = "search.content_type.read_for_speaker"
+tool = "search"
+source = "core talk_generated: 9 conference talks with content_type 'read_for_speaker'"
+args = { query = "", collection = "talks", content_type = "read_for_speaker", limit = 20 }
+checks = [
+  { type = "num", path = "total", eq = 9 },
+  { type = "all", path = "results[].content_type", op = "eq", value = "read_for_speaker" },
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_101", "talk_1419", "talk_3309", "talk_3650", "talk_3725", "talk_3804", "talk_4578", "talk_4925", "talk_5300"] },
+]
+
+[[scenario]]
+id = "search.content_type.report"
+tool = "search"
+source = "core talk_generated: 15 conference talks with content_type 'report'"
+args = { query = "", collection = "talks", content_type = "report", limit = 20 }
+checks = [
+  { type = "num", path = "total", eq = 15 },
+  { type = "all", path = "results[].content_type", op = "eq", value = "report" },
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_109", "talk_982", "talk_1231", "talk_1232", "talk_1234", "talk_1267", "talk_1350", "talk_2181", "talk_2720", "talk_2838", "talk_3500", "talk_5018", "talk_6200", "talk_6275", "talk_7025"] },
+]
+
+[[scenario]]
+id = "search.content_type.sustaining"
+tool = "search"
+source = "core talk_generated: 3 conference talks with content_type 'sustaining'"
+args = { query = "", collection = "talks", content_type = "sustaining", limit = 20 }
+checks = [
+  { type = "num", path = "total", eq = 3 },
+  { type = "all", path = "results[].content_type", op = "eq", value = "sustaining" },
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_3130", "talk_8293", "talk_8836"] },
+]
+
+[[scenario]]
+id = "search.content_type_query.prayer"
+tool = "search"
+source = "core talk_generated: the 5 conference talks with content_type 'prayer'"
+args = { query = "we pray in the name of Jesus Christ, amen", collection = "talks", content_type = "prayer", limit = 10 }
+checks = [
+  { type = "all", path = "results[].content_type", op = "eq", value = "prayer" },
+  { type = "within", path = "results[].talk_id", values = ["talk_525", "talk_530", "talk_1782", "talk_1823", "talk_7207"] },
+]
+
+[[scenario]]
+id = "search.content_type_query.report"
+tool = "search"
+source = "core talk_generated: the 15 conference talks with content_type 'report'"
+args = { query = "auditing department report of church finances", collection = "talks", content_type = "report", limit = 10 }
+checks = [
+  { type = "all", path = "results[].content_type", op = "eq", value = "report" },
+  { type = "within", path = "results[].talk_id", values = ["talk_109", "talk_982", "talk_1231", "talk_1232", "talk_1234", "talk_1267", "talk_1350", "talk_2181", "talk_2720", "talk_2838", "talk_3500", "talk_5018", "talk_6200", "talk_6275", "talk_7025"] },
+]
+
+[[scenario]]
+id = "search.generated_flags.title_generated.1947_April.friday_morning"
+tool = "search"
+source = "core: the 3 talks of the April 1947 session 'Friday Morning Session, 4 April 1947' (Friday Morning); talk_generated flags and content_type (1 with title_generated, 2 with the Church's value)"
+args = { query = "", collection = "talks", year = 1947, season = "April", session = "Friday Morning", limit = 20 }
+checks = [
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_271", "talk_272", "talk_273"] },
+  { type = "set_eq", path = "results", fields = ["talk_id", "content_type"], values = [["talk_271", "brief_remarks"], ["talk_272", "sermon"], ["talk_273", "sermon"]] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", values = ["talk_272"] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", values = ["talk_271", "talk_272", "talk_273"] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", values = ["talk_271", "talk_272", "talk_273"] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", values = ["talk_271", "talk_272", "talk_273"] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+]
+
+[[scenario]]
+id = "search.generated_flags.preview_generated.2002_April.young_women"
+tool = "search"
+source = "core: the 4 talks of the April 2002 session 'General Young Women Meeting, 30 March 2002' (Young Women); talk_generated flags and content_type (3 with preview_generated, 1 with the Church's value)"
+args = { query = "", collection = "talks", year = 2002, season = "April", session = "Young Women", limit = 20 }
+checks = [
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_6683", "talk_6684", "talk_6685", "talk_6686"] },
+  { type = "set_eq", path = "results", fields = ["talk_id", "content_type"], values = [["talk_6683", "sermon"], ["talk_6684", "sermon"], ["talk_6685", "sermon"], ["talk_6686", "sermon"]] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", values = ["talk_6683", "talk_6685", "talk_6686"] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+]
+
+[[scenario]]
+id = "search.generated_flags.kicker_generated.1991_October.saturday_morning"
+tool = "search"
+source = "core: the 7 talks of the October 1991 session 'Saturday Morning Session, 5 October 1991' (Saturday Morning); talk_generated flags and content_type (6 with kicker_generated, 1 with the Church's value)"
+args = { query = "", collection = "talks", year = 1991, season = "October", session = "Saturday Morning", limit = 20 }
+checks = [
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_5075", "talk_5076", "talk_5077", "talk_5078", "talk_5079", "talk_5080", "talk_5081"] },
+  { type = "set_eq", path = "results", fields = ["talk_id", "content_type"], values = [["talk_5075", "brief_remarks"], ["talk_5076", "sermon"], ["talk_5077", "sermon"], ["talk_5078", "sermon"], ["talk_5079", "sermon"], ["talk_5080", "sermon"], ["talk_5081", "sermon"]] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", values = ["talk_5075", "talk_5076", "talk_5077", "talk_5078", "talk_5079", "talk_5080", "talk_5081"] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", values = ["talk_5076", "talk_5077", "talk_5078", "talk_5079", "talk_5080", "talk_5081"] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+]
+
+[[scenario]]
+id = "search.generated_flags.topics_generated.2007_October.relief_society"
+tool = "search"
+source = "core: the 5 talks of the October 2007 session 'General Relief Society Meeting, 29 September 2007' (Relief Society); talk_generated flags and content_type (1 with topics_generated, 4 with the Church's value)"
+args = { query = "", collection = "talks", year = 2007, season = "October", session = "Relief Society", limit = 20 }
+checks = [
+  { type = "set_eq", path = "results[].talk_id", values = ["talk_7514", "talk_7515", "talk_7516", "talk_7517", "talk_7518"] },
+  { type = "set_eq", path = "results", fields = ["talk_id", "content_type"], values = [["talk_7514", "sermon"], ["talk_7515", "sermon"], ["talk_7516", "sermon"], ["talk_7517", "sermon"], ["talk_7518", "sermon"]] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", values = ["talk_7514", "talk_7515", "talk_7516", "talk_7517", "talk_7518"] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", values = ["talk_7518"] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", values = ["talk_7518"] },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
+  { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+]
+
+[[scenario]]
+id = "search.story_keyword.talk_7586_p6"
+tool = "search"
+source = "talk_generated story of talk 7586 (label unique among all story labels) pointing at paragraph 6, whose extractor text holds the story's quote"
+args = { query = "Jess standing alone at the leadership seminar", collection = "paragraphs", limit = 5, alpha = 0.0 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7586", k = 3, contains = { snippet = "A young man I know well was elected to be the student body president at a large university. The university sent him to a leadership seminar where student leaders from across the United States gathered in Chicago, Illinois, to be trained and educated. They participated in an initial game outdoors on the college campus so that they could become acquainted with each other. The students were presented with current issues facing today’s youth and were asked to take a position. In response to the issue presented, they were directed to run to several trees in the grassy area marked “strongly agree,” “partially agree,” “strongly disagree,” or “mildly disagree.”" } },
+]
+
+[[scenario]]
+id = "search.story_hybrid.talk_8772_p20"
+tool = "search"
+source = "talk_generated story of talk 8772 (label unique among all story labels) pointing at paragraph 20, whose extractor text holds the story's quote"
+args = { query = "great-grandfather helping at the Sweetwater crossing", collection = "paragraphs", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8772", k = 3, contains = { snippet = "That same day, the Martin company was still 325 miles (523 km) back on the trail, continuing to suffer from cold and inadequate food. A few days earlier, they had crossed the Sweetwater River to reach what is now called Martin’s Cove, where they hoped to find protection from the elements. One of the pioneers said, “It was the worst river crossing of the expedition.” Some of the rescuers—like my great-grandfather David Patten Kimball, who was just 17 years old, along with his young friends “George W. Grant, Allen Huntington, Stephen Taylor, and Ira Nebeker—spent hours in the frigid water,” heroically helping the company make the Sweetwater crossing." } },
+]
+
+[[scenario]]
+id = "search.story_keyword.talk_8235_p33"
+tool = "search"
+source = "talk_generated story of talk 8235 (label unique among all story labels) pointing at paragraph 33, whose extractor text holds the story's quote"
+args = { query = "father's navy shipmates Dale and Don", collection = "paragraphs", limit = 5, alpha = 0.0 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8235", k = 3, contains = { snippet = "When he was in the navy during World War II, there were those in the great and spacious building who made fun of his principles, but two of his shipmates, Dale Maddox and Don Davidson, took note and did not. They asked, “Sabin, why are you so different from everyone else? You have high morals and don’t drink, smoke, or swear, but you seem calm and happy.”" } },
+]
+
+[[scenario]]
+id = "search.story_hybrid.talk_8381_p12"
+tool = "search"
+source = "talk_generated story of talk 8381 (label unique among all story labels) pointing at paragraph 12, whose extractor text holds the story's quote"
+args = { query = "the scarlet dye that will not fade", collection = "paragraphs", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8381", k = 3, contains = { snippet = "The scarlet dye of the Old Testament was not only colorful but also colorfast, meaning that its vivid color stuck to the wool and would not fade no matter how many times it was washed. Satan wields this reasoning like a club: white wool stained scarlet can never go back to being white. But Jesus Christ declares, “My ways [are] higher than your ways,” and the miracle of His grace is that when we repent of our sins, His scarlet blood returns us to purity. It isn’t logical, but it is nevertheless true." } },
+]
+
+[[scenario]]
+id = "search.question_keyword.talk_1_p76"
+tool = "search"
+source = "talk_generated likely question of talk 1 with evidence paragraph 76 (USE_SPEC §5); the paragraph text from the extractor"
+known_fail = "a likely question reaches its evidence paragraph only when search is limited to likely_questions (search.question_property.talk_1_p76 passes, rank 1). Keyword search over all paragraph properties ranks talk 1 ¶76 8th for the exact question text (limit 20; not in the top 5): paragraphs whose long text shares its common words ('trust', 'church', 'leader', 'impossible') outscore the one-line question field. Hybrid and vector search don't have it in the top 20. USE_SPEC §5's example ('trusting a leader's promise' reaching talk 1 ¶76) doesn't hold on SCI 55 + sci55-pv1"
+args = { query = "How can I trust a promise from a Church leader when things look impossible?", collection = "paragraphs", alpha = 0.0, limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1", k = 3, contains = { snippet = "This was one of the greatest promises that was ever made, and I was able to fulfil that promise. Not for one moment did I have any fear that I would fail to get the money, because of the promise of that humble, inspired, wonderful man, Wilford Woodruff." } },
+]
+
+[[scenario]]
+id = "search.question_property.talk_1_p76"
+tool = "search"
+source = "talk_generated likely question of talk 1 with evidence paragraph 76: the loader puts it on that paragraph's likely_questions (USE_SPEC §5); no other question has this text"
+args = { query = "How can I trust a promise from a Church leader when things look impossible?", collection = "paragraphs", alpha = 0.0, query_properties = ["likely_questions"], limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1", k = 1, contains = { snippet = "This was one of the greatest promises that was ever made, and I was able to fulfil that promise. Not for one moment did I have any fear that I would fail to get the money, because of the promise of that humble, inspired, wonderful man, Wilford Woodruff." } },
+]
+
+[[scenario]]
 id = "search.error.unknown_collection"
 tool = "search"
 source = "collections: config"
@@ -339,6 +541,24 @@ source = "citations have no date field"
 args = { query = "", collection = "citations", sort_by = "date_desc" }
 checks = [
   { type = "error_message", contains = "sort_by" },
+]
+
+[[scenario]]
+id = "search.error.content_type_on_paragraphs"
+tool = "search"
+source = "docstring: content_type describes a whole talk, talks collection only"
+args = { query = "faith", content_type = "sermon" }
+checks = [
+  { type = "error_message", contains = ["content_type", "talks"] },
+]
+
+[[scenario]]
+id = "search.error.bad_content_type"
+tool = "search"
+source = "content types: sermon, brief_remarks, report, read_for_speaker, prayer, sustaining, other"
+args = { query = "faith", collection = "talks", content_type = "homily" }
+checks = [
+  { type = "error_message", contains = ["content_type", "homily"] },
 ]
 
 [[scenario]]
