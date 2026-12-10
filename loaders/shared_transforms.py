@@ -50,6 +50,20 @@ def rich_metadata(meta: dict[str, Any]) -> dict[str, Any]:
 # =============================================================================
 
 
+def talk_vector_text(title: str | None, preview: str | None, kicker: str | None, topics: list[str] | None) -> str:
+    """Text embedded as the talk vector (USE_SPEC §5): title, blank line, preview, kicker, topics. Empty parts are left out.
+
+    The loader and the search snippet both use it.
+    """
+    text = title or ""
+    body = [line for line in (preview, kicker) if line]
+    if topics:
+        body.append(f"Topics: {', '.join(topics)}")
+    if body:
+        text += "\n\n" + "\n".join(body)
+    return text
+
+
 def prepare_talk_record(
     metadata: TalkMetadata,
     annotation_texts: list[str],

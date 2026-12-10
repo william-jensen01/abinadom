@@ -69,3 +69,8 @@ CHROMADB_COLLECTION_NAMES = {
     "citations": "conference_talk_citations",
     "footnotes": "conference_talk_footnotes",
 }
+
+# --- Generated talk metadata (docs/talk-metadata/USE_SPEC.md) ---
+# Release talk-metadata-generated-sci<N>-pv<V>; V is pinned here. Installed under $SCI_DB_DIR/talk-metadata/<name>/.
+TALK_METADATA_PROMPT_VERSION = 1
+TALK_METADATA_RELEASE_PREFIX = "talk-metadata-generated"
