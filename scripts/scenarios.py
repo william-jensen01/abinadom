@@ -1,7 +1,7 @@
 """Run the scenario checks against a live MCP server: real tools, real data, expected values from the dbs.
 
     pipenv run python scripts/scenarios.py --target prod
-    pipenv run python scripts/scenarios.py --target replica --env-file .env.agent
+    pipenv run python scripts/scenarios.py --target replica --env-file PATH/.env.agent   # or SCI_REPLICA_ENV=PATH
     pipenv run python scripts/scenarios.py --target prod --only 'search*' --json /tmp/run.json
 
 Targets:
@@ -602,7 +602,10 @@ def run(target: str, env_file: str | Path | None = None, only: str | None = None
     if target == "prod":
         results = call_prod(scenarios, url or os.environ.get("SCI_SCENARIOS_URL", DEFAULT_PROD_URL))
     elif target == "replica":
-        results = call_replica(scenarios, env_file or ROOT / ".env.agent")
+        env_file = env_file or os.environ.get("SCI_REPLICA_ENV")
+        if not env_file:
+            raise SystemExit("replica: pass --env-file or set SCI_REPLICA_ENV (the replica's env file)")
+        results = call_replica(scenarios, env_file)
     else:
         raise SystemExit(f"unknown target {target!r} (prod or replica)")
     rows = evaluate(scenarios, results, target)
@@ -621,7 +624,7 @@ def run(target: str, env_file: str | Path | None = None, only: str | None = None
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--target", required=True, choices=("prod", "replica"))
-    ap.add_argument("--env-file", default=None, help="replica only (default: .env.agent)")
+    ap.add_argument("--env-file", default=None, help="replica only: its env file (default $SCI_REPLICA_ENV)")
     ap.add_argument("--url", default=None, help=f"prod MCP URL (default {DEFAULT_PROD_URL})")
     ap.add_argument("--only", default=None, help="comma-separated globs over scenario ids and tool names")
     ap.add_argument("--json", dest="json_out", default=None, help="also write the run to this file")
