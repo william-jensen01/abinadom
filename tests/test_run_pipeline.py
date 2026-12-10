@@ -7,6 +7,7 @@ unittest.mock.patch so no real database, embedding service or Weaviate is needed
 """
 
 import json
+from collections import Counter
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,6 +66,7 @@ def _run(
     validation=None,
     insert_failures=None,
     load_side_effect=None,
+    pointer_stats=None,
 ):
     """
     Run main() with everything external mocked.
@@ -80,6 +82,7 @@ def _run(
     loader.__enter__ = MagicMock(return_value=loader)
     loader.__exit__ = MagicMock(return_value=False)
     loader.existing_talk_ids.return_value = set(loaded_ids)
+    loader.pointer_stats = Counter(pointer_stats or {})
     loader.load.side_effect = load_side_effect
     pending = {}
     loader.flush.side_effect = lambda: pending.update(insert_failures or {})
@@ -227,6 +230,15 @@ def test_final_summary_printed(tmp_path, capsys):
     out = capsys.readouterr().out
     for label in ("Run complete", "Processed:", "Skipped", "Failed:", "Load failed:"):
         assert label in out
+    assert "on paragraphs" not in out  # nothing attached, nothing to report
+
+
+def test_summary_reports_story_and_question_attachment(tmp_path, capsys):
+    _run(tmp_path=tmp_path, all_ids=(1,),
+         pointer_stats={"stories_attached": 9, "stories_quote_not_found": 1, "questions_attached": 4})
+    out = capsys.readouterr().out
+    assert "Stories on paragraphs: 9 of 10 attached (talk only: quote not found 1)" in out
+    assert "Questions on paragraphs: 4 of 4 attached" in out
 
 
 # =============================================================================
@@ -386,7 +398,10 @@ def _real_loader(client=None, **kwargs):
 
     client = client or MagicMock()
     client.collections.exists.return_value = True
-    return WeaviateLoader(client=client, embed_fn=lambda t: [], **kwargs), client
+    loader = WeaviateLoader(client=client, embed_fn=lambda t: [], **kwargs)
+    # Forget the schema check's collections.use() calls (tests/test_loaders_weaviate.py covers it)
+    client.collections.use.reset_mock()
+    return loader, client
 
 
 def test_weaviate_loader_delete_talk_clears_all_collections():

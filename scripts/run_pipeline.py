@@ -50,6 +50,7 @@ from extractors.pipeline import process_talk_pipeline
 from extractors.citations import fetch_all_books
 from extractors.validation import validate_talk
 from config.weaviate_client import get_weaviate_client
+from loaders.shared_transforms import format_pointer_stats
 from loaders.weaviate_loader import WeaviateLoader
 
 logger = logging.getLogger(__name__)
@@ -401,6 +402,8 @@ def main() -> None:
     print(f"  Failed:            {failed_count}")
     print(f"  Validation failed: {validation_failed_count}")
     print(f"  Load failed:       {load_failed_count}")
+    for line in format_pointer_stats(loader.pointer_stats):
+        print(f"  {line}")
     if failed_talks:
         print(f"  Failed talks log:  {FAILED_TALKS_PATH}")
 

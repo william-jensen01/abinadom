@@ -193,6 +193,44 @@ TALK_METADATA_SCHEMA: Dict[str, Dict[str, Any]] = {
         "default": [],
         "description": "List of topic names from conference_topic table",
     },
+    # Generated talk metadata (talk_generated table, USE_SPEC §4)
+    **{
+        name: {"required": False, "type": bool, "default": False, "description": f"{what} came from the generated metadata"}
+        for name, what in [
+            ("title_generated", "title"),
+            ("preview_generated", "talk_preview"),
+            ("kicker_generated", "kicker"),
+            ("topics_generated", "topics"),
+        ]
+    },
+    "content_type": {
+        "required": False,
+        "type": str,
+        "default": None,
+        "description": "sermon, brief_remarks, report, read_for_speaker, prayer, sustaining or other",
+    },
+    **{
+        name: {"required": False, "type": str, "default": None, "description": f"The Church's {what}, kept beside the best value"}
+        for name, what in [("church_title", "title"), ("church_preview", "preview"), ("church_kicker", "kicker")]
+    },
+    "likely_questions": {
+        "required": False,
+        "type": list,
+        "default": [],
+        "description": 'Generated questions: [{"q", "evidence"}], evidence = paragraph_number',
+    },
+    "stories": {
+        "required": False,
+        "type": list,
+        "default": [],
+        "description": 'Generated stories: [{"label", "kind", "paragraph", "quote"}]',
+    },
+    "search_terms": {
+        "required": False,
+        "type": list,
+        "default": [],
+        "description": "Generated search terms",
+    },
     # Page numbers (for print editions)
     "start_page_num": {
         "required": False,

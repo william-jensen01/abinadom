@@ -73,10 +73,24 @@ class TalkMetadata:
     corpus: str = "E"
     speaker_role_id: Optional[int] = None
 
-    # Enriched metadata (from talk_metadata table)
+    # Enriched metadata: the best values (USE_SPEC §4). The Church's from talk_metadata,
+    # or generated ones from talk_generated, marked by the *_generated flags below.
     kicker: Optional[str] = None
     talk_preview: Optional[str] = None
     topics: List[str] = field(default_factory=list)
+
+    # Generated talk metadata (talk_generated). Defaults: no row for this talk.
+    title_generated: bool = False
+    preview_generated: bool = False
+    kicker_generated: bool = False
+    topics_generated: bool = False
+    content_type: Optional[str] = None
+    church_title: Optional[str] = None
+    church_preview: Optional[str] = None
+    church_kicker: Optional[str] = None
+    likely_questions: List[Dict[str, Any]] = field(default_factory=list)  # [{"q", "evidence"}]
+    stories: List[Dict[str, Any]] = field(default_factory=list)  # [{"label", "kind", "paragraph", "quote"}]
+    search_terms: List[str] = field(default_factory=list)
 
     start_page_num: Optional[int] = None
     end_page_num: Optional[int] = None
@@ -263,6 +277,17 @@ def create_talk_metadata_from_db_row(row: Dict[str, Any]) -> TalkMetadata:
         kicker=row.get("kicker"),
         talk_preview=row.get("talk_preview"),
         topics=row.get("topics", []),
+        title_generated=row.get("title_generated", False),
+        preview_generated=row.get("preview_generated", False),
+        kicker_generated=row.get("kicker_generated", False),
+        topics_generated=row.get("topics_generated", False),
+        content_type=row.get("content_type"),
+        church_title=row.get("church_title"),
+        church_preview=row.get("church_preview"),
+        church_kicker=row.get("church_kicker"),
+        likely_questions=row.get("likely_questions", []),
+        stories=row.get("stories", []),
+        search_terms=row.get("search_terms", []),
         start_page_num=row.get("start_page_num"),
         end_page_num=row.get("end_page_num"),
         # Extraction metadata (auto-populated)
