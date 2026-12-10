@@ -304,20 +304,49 @@ def check_text_contains(r: Result, value: str | list[str]):
 
 @check("talk_body")
 def check_talk_body(r: Result, count: int | None = None, first: str | None = None, last: str | None = None,
-                    header_lines: int = 4):
-    """get_talk's text: a header block, a blank line, then the paragraphs separated by blank lines."""
+                    header_lines: int = 4, stories: str | None = None, numbered: bool = False):
+    """get_talk's text: a header block, a blank line, an optional "Stories: ..." line and a blank line, then the
+    paragraphs separated by blank lines. `stories`: the expected Stories line, "" for none (unset: not checked).
+    `numbered`: every paragraph starts "¶<n> " and the numbers increase."""
     if r.is_error or r.is_json:
         raise CheckFailed(f"expected talk text, got {r.text[:200]!r}")
     parts = r.text.split("\n\n")
     head, paras = parts[0], parts[1:]
     if len(head.split("\n")) != header_lines:
         raise CheckFailed(f"header has {len(head.splitlines())} lines, expected {header_lines}: {head!r}")
+    story_line = paras[0] if paras and paras[0].startswith("Stories: ") else ""
+    if story_line:
+        paras = paras[1:]
+    if stories is not None and story_line != stories:
+        raise CheckFailed(f"stories line {_short(story_line, 160)!r}, expected {_short(stories, 160)!r}")
     if count is not None and len(paras) != count:
         raise CheckFailed(f"{len(paras)} paragraphs, expected {count}")
     if first is not None and (not paras or paras[0] != first):
         raise CheckFailed(f"first paragraph {_short(paras[:1], 160)}, expected {_short(first, 160)}")
     if last is not None and (not paras or paras[-1] != last):
         raise CheckFailed(f"last paragraph {_short(paras[-1:], 160)}, expected {_short(last, 160)}")
+    if numbered:
+        numbers = []
+        for p in paras:
+            m = re.match(r"¶(\d+) ", p)
+            if not m:
+                raise CheckFailed(f"paragraph without a '¶n ' number: {_short(p, 120)!r}")
+            numbers.append(int(m.group(1)))
+        if any(b <= a for a, b in zip(numbers, numbers[1:])):
+            raise CheckFailed(f"paragraph numbers do not increase: {_short(numbers, 160)}")
+
+
+@check("where")
+def check_where(r: Result, path: str, key: str, field: str, values: list, value: Any = True):
+    """The items at `path` whose `field` equals `value` (default true) are exactly those with item[key] in
+    `values` (e.g. the talk_ids flagged preview_generated). A missing field never equals `value`."""
+    _need_json(r)
+    items = jpath(r.data, path) or []
+    got = {_canon(x.get(key)) for x in items if isinstance(x, dict) and field in x and _canon(x[field]) == _canon(value)}
+    want = {_canon(v) for v in values}
+    if got != want:
+        raise CheckFailed(f"{path} with {field}={value!r}: missing {_short(sorted(want - got, key=str))}; "
+                          f"unexpected {_short(sorted(got - want, key=str))}")
 
 
 def run_checks(scenario: dict, r: Result) -> list[str]:
