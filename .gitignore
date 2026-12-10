@@ -19,8 +19,9 @@ infra/.env
 # Local agent notes
 tasks/lessons.md
 db/build_report.*.json
-# Downloaded SCI releases and the tools container's reports
+# Downloaded SCI and talk metadata releases and the tools container's reports
 db/sci/
+db/talk-metadata/
 db/reports/
 *.building
 

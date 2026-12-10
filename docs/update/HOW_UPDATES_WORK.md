@@ -11,15 +11,16 @@ The database is built from two sources:
 
 So the Church data normally comes first and SCI catches up later: the Church JSON committed in the repo is usually *ahead* of the newest SCI release, holding talks SCI doesn't have yet. Those talks simply wait for SCI. The case to watch is the reverse, an SCI release with talks the committed JSON doesn't know about (see "Reading the match report").
 
-Three commands keep them in step:
+Four commands keep them in step:
 
 | Command | What it does | Talks to the internet? |
 |---|---|---|
 | **`fetch`** | Downloads the Church's data and saves it as JSON files in the repo | Yes |
 | **`fetch_sci`** | Downloads an SCI release (`--version N`, or `--version latest` for the newest) and installs it in `db/sci/` | Yes |
+| **`fetch_talk_metadata`** | Downloads the generated talk metadata release for SCI N (`talk-metadata-generated-sci<N>-pv<V>`) from GitHub and installs it in `db/talk-metadata/` | Yes |
 | **`build`** | Takes a raw SCI release plus those JSON files and produces the finished database | No, it runs entirely offline |
 
-`setup_data.py talks --version N` (or `latest`) runs `fetch_sci` and then `build` for the release it got, and ends by printing the `SCI_DB_VERSION=N` line for `.env`. Its `--force` goes to `build` only.
+`setup_data.py talks --version N` (or `latest`) runs `fetch_sci`, `fetch_talk_metadata` and then `build` for the release it got, and ends by printing the `SCI_DB_VERSION=N` line for `.env`. Its `--force` goes to `build` only.
 
 ## What to run when
 
@@ -75,6 +76,8 @@ A typical cycle looks like this:
 - an SCI release that renumbers talks doesn't break anything.
 
 **The raw SCI release is kept untouched in `db/sci/`.** `fetch_sci` installs `core.N.db` and `content.N.db` there, plus the release's search index as `lucene.N/` (kept, but nothing reads it) and a download record `sci.N.json`. Re-running it downloads nothing unless the release changed on the site (it asks with the ETag saved in the record; `--force` downloads again), and a release you put there by hand, without a record, is left alone. A failed download or a bad zip leaves `db/sci/` as it was. `latest` starts from the newest release it knows and tries the next three numbers, so it steps over the missing 54. `build` works on a copy and only replaces the finished database at the very end. A failed build leaves nothing half-done, and you can always start over from the original.
+
+**The generated talk metadata is kept untouched in `db/talk-metadata/<name>/`.** `fetch_talk_metadata` checks the tarball against the release's `SHA256SUMS` and its manifest against N and the prompt version pinned in `config/pipeline_config.py`, and refuses unsafe paths, as `fetch_sci` does. A published release never changes, so an installed one is not downloaded again (`--force` does). Right after a new SCI release there is no metadata for it yet: the step installs the newest earlier release with the same prompt version, found in GitHub's public release list, and says so. With none at all, the build runs without generated metadata. A failed download or a bad tarball leaves `db/talk-metadata/` as it was.
 
 **SCI comes first; the Church data adds to it.** SCI is the backbone because it has what makes this project useful: the scripture citations. Church data adds official titles, callings, previews and topics. Where the Church has nothing, SCI's own data is kept. That covers pre-1971 talks and items the Church published only in the Ensign.
 
@@ -148,6 +151,6 @@ The same rules as for talks apply: only the fetch touches the network, and `buil
 | Church data | `db/one-off-migration/talk_metadata.json`, `talk_previews.json`, `conference_topics.json`, and `topics.json` |
 | Hand corrections | `db/one-off-migration/talk_corrections.json` |
 | Which version the app uses | `SCI_DB_VERSION` in `.env` (default in `db/__init__.py`) |
-| The commands | `scripts/fetch.py`, `scripts/fetch_sci.py`, `scripts/build.py`, `scripts/setup_data.py` |
+| The commands | `scripts/fetch.py`, `scripts/fetch_sci.py`, `scripts/fetch_talk_metadata.py`, `scripts/build.py`, `scripts/setup_data.py` |
 | Scripture store | `db/scripture.db` (raw pages and parsed tables) |
 | The scripture commands | `scripts/fetch_scriptures.py`, `scripts/build_scriptures.py`, `scripts/run_scripture_pipeline.py` |
