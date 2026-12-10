@@ -37,12 +37,14 @@ import backfill_talk_texts
 import backfill_talk_uri
 import backfill_topics
 import create_talk_metadata_table
+import talk_generated
 from create_talk_metadata_table import duplicate_uris, load_talk_uri_index
 
 # Finished dbs and the build report go to SCI_DB_DIR (a mounted data directory); unset or empty, db/.
 # The raw SCI release is read from its sci/ folder.
 DB_DIR = os.environ.get("SCI_DB_DIR") or os.path.join(ROOT_DIR, "db")
 RAW_DIR = os.path.join(DB_DIR, "sci")
+TALK_METADATA_DIR = os.path.join(DB_DIR, "talk-metadata")  # installed generated-metadata releases
 METADATA_PATH = os.path.join(MIGRATION_DIR, "talk_metadata.json")
 PREVIEWS_PATH = os.path.join(MIGRATION_DIR, "talk_previews.json")
 TOPICS_PATH = os.path.join(MIGRATION_DIR, "conference_topics.json")
@@ -227,7 +229,7 @@ def print_match_report(report: Dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Steps 10-11
+# Steps 10-12
 # ---------------------------------------------------------------------------
 def apply_title_corrections(core_db_path: str) -> int:
     db = Database(core_db_path, read_only=False)
@@ -347,7 +349,10 @@ def build(version: str, force: bool = False) -> Dict:
     step(10, "Title corrections")
     report["title_corrections"] = apply_title_corrections(core)
 
-    step(11, "Check")
+    step(11, "Generated talk metadata (talk_generated)")
+    report["talk_metadata"] = talk_generated.run(core, TALK_METADATA_DIR, version)
+
+    step(12, "Check")
     report["coverage"] = check(core, content)
 
     finalize(core, out_core)
