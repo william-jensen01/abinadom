@@ -12,6 +12,7 @@ Key implementation notes:
 """
 import logging
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Callable
 
@@ -19,7 +20,7 @@ sys.path.append(str(Path(__file__).parent.parent))
 
 import weaviate
 import weaviate.classes as wvc
-from weaviate.classes.config import DataType, Property
+from weaviate.classes.config import DataType, Property, Tokenization
 from weaviate.classes.data import DataObject
 from weaviate.classes.query import Filter
 from weaviate.util import generate_uuid5
@@ -59,10 +60,18 @@ class WeaviateLoader(BaseLoader):
         }
         self._buffer_talk_count: int = 0
         self._insert_failures: dict[int, str] = {}
+        # Story/question attachment counts over every talk loaded (attach_talk_pointers)
+        self.pointer_stats: Counter = Counter()
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:
-        """Create Weaviate collections if they don't exist (idempotent)."""
+        """Create Weaviate collections if they don't exist (idempotent).
+
+        An existing collection gets any property it is missing, with that property's
+        index settings, so a collection made by an older version takes the new
+        properties without being dropped. Its objects only get values for them when
+        they are written again: run_pipeline.py --force.
+        """
         props_map = {
             "talks": self._talk_properties(),
             "paragraphs": self._paragraph_properties(),
@@ -76,6 +85,13 @@ class WeaviateLoader(BaseLoader):
                     vector_config=wvc.config.Configure.Vectors.self_provided(),
                     properties=props_map[key],
                 )
+                continue
+            col = self._client.collections.use(name)
+            existing = {p.name for p in col.config.get().properties}
+            for prop in props_map[key]:
+                if prop.name not in existing:
+                    col.config.add_property(prop)
+                    logger.warning("Weaviate: added property %s.%s; reload with --force to fill it", name, prop.name)
 
     def _talk_properties(self) -> list:
         """Property schema for talks collection — covers all TalkMetadata fields."""
@@ -108,6 +124,26 @@ class WeaviateLoader(BaseLoader):
             Property(name="kicker", data_type=DataType.TEXT),
             Property(name="talk_preview", data_type=DataType.TEXT),
             Property(name="topics", data_type=DataType.TEXT_ARRAY),
+            # Generated talk metadata (USE_SPEC §5); title/talk_preview/kicker/topics hold the best values
+            Property(name="title_generated", data_type=DataType.BOOL),
+            Property(name="preview_generated", data_type=DataType.BOOL),
+            Property(name="kicker_generated", data_type=DataType.BOOL),
+            Property(name="topics_generated", data_type=DataType.BOOL),
+            Property(
+                name="content_type",
+                data_type=DataType.TEXT,
+                tokenization=Tokenization.FIELD,
+                index_filterable=True,
+                index_searchable=False,
+            ),
+            Property(name="likely_questions", data_type=DataType.TEXT_ARRAY),
+            Property(name="stories", data_type=DataType.TEXT_ARRAY),
+            Property(name="search_terms", data_type=DataType.TEXT_ARRAY),
+            Property(name="story_paragraphs", data_type=DataType.INT_ARRAY, index_filterable=False),
+            *[
+                Property(name=name, data_type=DataType.TEXT, index_filterable=False, index_searchable=False)
+                for name in ("church_title", "church_preview", "church_kicker")
+            ],
             Property(name="start_page_num", data_type=DataType.INT),
             Property(name="end_page_num", data_type=DataType.INT),
             Property(name="extraction_timestamp", data_type=DataType.TEXT),
@@ -137,6 +173,9 @@ class WeaviateLoader(BaseLoader):
             Property(name="title", data_type=DataType.TEXT),
             Property(name="conference_year", data_type=DataType.INT),
             Property(name="conference_month", data_type=DataType.TEXT),
+            # The talk's generated stories and questions that point here (attach_talk_pointers)
+            Property(name="stories", data_type=DataType.TEXT_ARRAY),
+            Property(name="likely_questions", data_type=DataType.TEXT_ARRAY),
             Property(name="doc_id_str", data_type=DataType.TEXT),
         ]
 
@@ -197,7 +236,7 @@ class WeaviateLoader(BaseLoader):
         flush when any reaches batch_size (see _flush_if_needed); in unbuffered
         mode (default) each call flushes immediately, matching per-talk inserts.
         """
-        records = prepare_talk_bundle(*bundle, embed_fn=self.embed_fn)
+        records = prepare_talk_bundle(*bundle, embed_fn=self.embed_fn, pointer_stats=self.pointer_stats)
 
         any_buffered = False
         for key in WEAVIATE_COLLECTION_NAMES:
