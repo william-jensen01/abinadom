@@ -12,3 +12,7 @@ pipenv run python server.py                                        # needs Weavi
 
 - Docker installs from `requirements.txt`; after dependency changes run `pipenv requirements > requirements.txt`.
 - Open database files only through `scripts/db_schema_extractor.py` with specific arguments.
+- Scenarios: a change to `server.py`, the pipeline, loaders or data runs `scripts/scenarios.py --target prod` when
+  code-only, or `--target replica` against a replica from `/srv/projects/agent-replica` (`replica.py up` … `down`)
+  when it changes what's in Weaviate. Prod Weaviate is only read. Never loosen a check; add `known_fail` with the
+  reason instead (docs/SCENARIOS.md).

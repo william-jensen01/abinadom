@@ -27,5 +27,11 @@ db/reports/
 # Unused 165 MB debug dump (purged from history; over GitHub limit)
 talkbody_decoded.txt
 
+# Agent replica env (holds the real EMBEDDING_URL)
+.env.agent
+
+# scenario run results (scripts/scenarios.py)
+scenarios/.runs/
+
 # Weaviate filesystem backups (docker-compose.yml, WEAVIATE_BACKUP_DIR)
 weaviate-backups/
