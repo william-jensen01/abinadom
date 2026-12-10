@@ -34,6 +34,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.error
+import zlib
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -60,6 +61,14 @@ def release_name(n: int, pv: int = TALK_METADATA_PROMPT_VERSION) -> str:
 
 def installed(dest: Path) -> bool:
     return (dest / "manifest.json").is_file()
+
+
+def installed_earlier(root: Path, n: int, pv: int):
+    """The name of the newest installed release for an SCI version below n with prompt version pv, or None."""
+    pattern = re.compile(rf"{re.escape(TALK_METADATA_RELEASE_PREFIX)}-sci(\d+)-pv{pv}")
+    found = [(int(m.group(1)), d.name) for d in root.glob("*") if (m := pattern.fullmatch(d.name)) and installed(d)]
+    found = [f for f in found if f[0] < n]
+    return max(found)[1] if found else None
 
 
 def get(url: str):
@@ -153,9 +162,12 @@ def unpack(tar_path: Path, name: str, n: int, pv: int, stage: Path) -> Path:
             if m.isdir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with tf.extractfile(m) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out)
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tf.extractfile(m) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+            except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+                raise FetchError(f"{name}.tar.gz could not be unpacked at {m.name!r}: {e}")
     try:
         manifest = json.loads((root / "manifest.json").read_text())
     except FileNotFoundError:
@@ -218,12 +230,21 @@ def run(base: str, api: str, root: Path, n: int, force: bool, pv: int = TALK_MET
     if not force and installed(root / name):
         print(f"{name} is already installed in {root}; nothing downloaded.")
         return
-    sums = get(asset_url(base, name, "SHA256SUMS"))
+    try:
+        sums = get(asset_url(base, name, "SHA256SUMS"))
+        if sums is None:
+            print(f"No release {name} yet; looking for the newest earlier one with prompt version {pv}.")
+            earlier = earlier_release(api, n, pv)
+    except FetchError as e:
+        fallback = installed_earlier(root, n, pv)
+        if fallback is None:
+            raise
+        print(f"Warning: {e}\nCould not check GitHub for {name} or a newer earlier release; "
+              f"the build will use the installed {fallback}.", file=sys.stderr)
+        return
     if sums is not None:
         fetch_release(base, root, n, pv, name, sums)
         return
-    print(f"No release {name} yet; looking for the newest earlier one with prompt version {pv}.")
-    earlier = earlier_release(api, n, pv)
     if earlier is None:
         print(f"No talk metadata release with prompt version {pv} for SCI {n} or earlier; "
               "the build will run without generated metadata.")

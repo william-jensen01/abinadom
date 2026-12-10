@@ -88,6 +88,7 @@ def bad_releases():
         "outside the release folder": (make_tar({**files, "other/x.json": b"x"}, dirs=d), None),
         "no manifest": (make_tar({k: v for k, v in files.items() if not k.endswith("manifest.json")}, dirs=d), None),
         "not a tarball": (b"not a tarball at all", None),
+        "a file where a folder goes": (make_tar({f"{name}/talks": b"x", **files}, dirs=(f"{name}/",)), None),
     }
 
 
@@ -155,6 +156,26 @@ def test_network_error_fails_and_leaves_folder(vol, capsys):
     dead = closed_port_url()
     code = fetch_talk_metadata.main(["--version", "55", "--force", "--base-url", dead, "--api-url", dead])
     assert code == 1 and meta(vol) == before
+    assert "could not reach" in capsys.readouterr().err
+
+
+def test_offline_with_earlier_release_installed_warns_and_keeps_it(vol, capsys):
+    with TalkMetaServer({N55: release_tar(55, PV)}) as s:
+        assert fetch(s, "--version", 55) == 0
+    before = meta(vol)
+    dead = closed_port_url()
+    code = fetch_talk_metadata.main(["--version", "56", "--base-url", dead, "--api-url", dead])
+    assert code == 0 and meta(vol) == before
+    err = capsys.readouterr().err
+    assert "could not reach" in err and N55 in err, err
+
+
+def test_offline_with_only_a_later_or_other_release_installed_fails(vol, capsys):
+    with TalkMetaServer({name_for(57, PV): release_tar(57, PV), name_for(55, PV + 1): release_tar(55, PV + 1)}) as s:
+        assert fetch(s, "--version", 57) == 0
+    dead = closed_port_url()
+    code = fetch_talk_metadata.main(["--version", "56", "--base-url", dead, "--api-url", dead])
+    assert code == 1
     assert "could not reach" in capsys.readouterr().err
 
 
