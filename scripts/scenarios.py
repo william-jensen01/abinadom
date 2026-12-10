@@ -1,0 +1,625 @@
+"""Run the scenario checks against a live MCP server: real tools, real data, expected values from the dbs.
+
+    pipenv run python scripts/scenarios.py --target prod
+    pipenv run python scripts/scenarios.py --target replica --env-file .env.agent
+    pipenv run python scripts/scenarios.py --target prod --only 'search*' --json /tmp/run.json
+
+Targets:
+  prod     the running server over MCP HTTP (SCI_SCENARIOS_URL, default http://127.0.0.1:7363/mcp).
+  replica  server.py in this process (fastmcp in-memory client), with the env file's variables
+           (WEAVIATE_HOST/PORT/GRPC_PORT, EMBEDDING_URL, SCI_DB_DIR) set before it is imported.
+
+Scenarios are read from scenarios/generated/*.toml, scenarios/handwritten.toml and scenarios/from_experience.toml
+(see docs/SCENARIOS.md). Each run is saved to scenarios/.runs/<target>-<UTC time>.json and compared with the
+previous run of the same target: DRIFT (result order, totals, output changed) is reported but never fails the run.
+Exit status: 0 when every scenario passed or is known_fail; 1 on any other failure.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+ROOT = Path(__file__).resolve().parent.parent
+SCENARIO_DIR = ROOT / "scenarios"
+RUNS_DIR = SCENARIO_DIR / ".runs"
+DEFAULT_PROD_URL = "http://127.0.0.1:7363/mcp"
+
+
+# ---------------------------------------------------------------------------
+# Tool results
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Result:
+    """One tool call's outcome: the raw text, the parsed JSON (None when the text is not JSON) and is_error."""
+    text: str
+    data: Any = None
+    is_json: bool = False
+    is_error: bool = False
+
+    @classmethod
+    def from_text(cls, text: str, is_error: bool = False) -> "Result":
+        try:
+            return cls(text, json.loads(text), True, is_error)
+        except (ValueError, TypeError):
+            return cls(text, None, False, is_error)
+
+
+def _tool_text(result) -> str:
+    parts = [t for t in (getattr(c, "text", None) for c in (getattr(result, "content", None) or [])) if t is not None]
+    if not parts and getattr(result, "data", None) is not None:
+        d = result.data
+        return d if isinstance(d, str) else json.dumps(d)
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Check registry
+# ---------------------------------------------------------------------------
+
+class CheckFailed(Exception):
+    pass
+
+
+CHECKS: dict[str, Callable[..., None]] = {}
+
+
+def check(name: str):
+    """Register a check type. A check takes (result, **params) and raises CheckFailed (or returns None on pass)."""
+    def deco(fn):
+        CHECKS[name] = fn
+        return fn
+    return deco
+
+
+_TRACE_MARKERS = ("Traceback (most recent call last)", "TOOL ERROR", "Error calling tool", "Error executing tool")
+
+
+def norm(s: Any) -> str:
+    """Case-, punctuation- and whitespace-insensitive form of a text: lowercase words joined by single spaces."""
+    return " ".join(re.findall(r"[a-z0-9]+", str(s).lower()))
+
+
+def _num(v):
+    """1976.0 -> 1976, so Weaviate's float group values compare equal to the db's ints."""
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    return v
+
+
+def _canon(v):
+    if isinstance(v, list):
+        return tuple(_canon(x) for x in v)
+    return _num(v)
+
+
+def jpath(data: Any, path: str) -> Any:
+    """A tiny path language: "results[].talk_id", "verses[0].text", "groups[]", "" (the whole value).
+
+    `[]` maps the rest of the path over a list; `[n]` indexes; a missing key is None.
+    """
+    if not path:
+        return data
+    tokens = re.findall(r"\[\d*\]|[^.\[\]]+", path)
+
+    def walk(v, toks):
+        if not toks:
+            return v
+        t, rest = toks[0], toks[1:]
+        if t == "[]":
+            if not isinstance(v, list):
+                raise CheckFailed(f"path {path!r}: expected a list, got {type(v).__name__}")
+            return [walk(x, rest) for x in v]
+        if t.startswith("["):
+            i = int(t[1:-1])
+            if not isinstance(v, list) or i >= len(v):
+                raise CheckFailed(f"path {path!r}: no item {i}")
+            return walk(v[i], rest)
+        if not isinstance(v, dict):
+            raise CheckFailed(f"path {path!r}: expected an object at {t!r}, got {type(v).__name__}")
+        return walk(v.get(t), rest)
+
+    return walk(data, tokens)
+
+
+def _need_json(r: Result):
+    if r.is_error or not r.is_json:
+        raise CheckFailed(f"expected JSON, got: {r.text[:300]!r}")
+
+
+def _pick(items: list, fields: list[str] | None):
+    if fields is None:
+        return [_canon(x) for x in items]
+    return [tuple(_num(x.get(f)) if isinstance(x, dict) else None for f in fields) for x in items]
+
+
+def _short(v, n=300) -> str:
+    s = json.dumps(v, ensure_ascii=False, default=str) if not isinstance(v, str) else v
+    return s if len(s) <= n else s[:n] + "…"
+
+
+@check("error_message")
+def check_error_message(r: Result, contains: str | list[str] = ()):
+    """A clean refusal: plain text (not JSON, not is_error), naming the problem, with no traceback."""
+    if any(m in r.text for m in _TRACE_MARKERS):
+        raise CheckFailed(f"traceback / tool error in output: {r.text[:300]!r}")
+    if r.is_error:
+        raise CheckFailed(f"tool raised (is_error): {r.text[:300]!r}")
+    if r.is_json and isinstance(r.data, (dict, list)):
+        raise CheckFailed(f"expected an error message, got JSON: {r.text[:200]!r}")
+    for c in [contains] if isinstance(contains, str) else contains:
+        if c.lower() not in r.text.lower():
+            raise CheckFailed(f"message lacks {c!r}: {r.text[:300]!r}")
+
+
+@check("eq")
+def check_eq(r: Result, path: str, value: Any):
+    _need_json(r)
+    got = jpath(r.data, path)
+    if _canon(got) != _canon(value):
+        raise CheckFailed(f"{path}: expected {_short(value)}, got {_short(got)}")
+
+
+@check("eq_null")
+def check_eq_null(r: Result, path: str):
+    """The value at `path` is JSON null (TOML has no null, so `eq` cannot say it)."""
+    _need_json(r)
+    got = jpath(r.data, path)
+    if got is not None:
+        raise CheckFailed(f"{path}: expected null, got {_short(got)}")
+
+
+@check("set_eq")
+def check_set_eq(r: Result, path: str, values: list, fields: list[str] | None = None):
+    """The items at `path` (a list), or their `fields` tuples, equal `values` as a set."""
+    _need_json(r)
+    got = set(_pick(jpath(r.data, path) or [], fields))
+    want = set(_pick(values, None) if fields is None else [_canon(v) for v in values])
+    if got != want:
+        raise CheckFailed(f"{path}: missing {_short(sorted(want - got, key=str))}; "
+                          f"unexpected {_short(sorted(got - want, key=str))}")
+
+
+@check("subset")
+def check_subset(r: Result, path: str, values: list, fields: list[str] | None = None):
+    """Every expected value is among the items at `path`."""
+    _need_json(r)
+    got = set(_pick(jpath(r.data, path) or [], fields))
+    want = set(_canon(v) for v in values)
+    if not want <= got:
+        raise CheckFailed(f"{path}: missing {_short(sorted(want - got, key=str))}")
+
+
+@check("within")
+def check_within(r: Result, path: str, values: list, fields: list[str] | None = None):
+    """Every item at `path` is one of `values` (the result never names anything the data does not)."""
+    _need_json(r)
+    got = set(_pick(jpath(r.data, path) or [], fields))
+    allowed = set(_canon(v) for v in values)
+    if not got <= allowed:
+        raise CheckFailed(f"{path}: not in the data: {_short(sorted(got - allowed, key=str))}")
+
+
+@check("len")
+def check_len(r: Result, path: str, eq: int | None = None, le: int | None = None, ge: int | None = None):
+    _need_json(r)
+    v = jpath(r.data, path)
+    n = len(v) if isinstance(v, (list, dict, str)) else None
+    if n is None:
+        raise CheckFailed(f"{path}: no length ({_short(v)})")
+    if eq is not None and n != eq:
+        raise CheckFailed(f"len({path}) = {n}, expected {eq}")
+    if le is not None and n > le:
+        raise CheckFailed(f"len({path}) = {n}, expected <= {le}")
+    if ge is not None and n < ge:
+        raise CheckFailed(f"len({path}) = {n}, expected >= {ge}")
+
+
+@check("num")
+def check_num(r: Result, path: str, eq=None, le=None, ge=None):
+    _need_json(r)
+    v = jpath(r.data, path)
+    if not isinstance(v, (int, float)):
+        raise CheckFailed(f"{path}: not a number ({_short(v)})")
+    if eq is not None and v != eq:
+        raise CheckFailed(f"{path} = {v}, expected {eq}")
+    if le is not None and v > le:
+        raise CheckFailed(f"{path} = {v}, expected <= {le}")
+    if ge is not None and v < ge:
+        raise CheckFailed(f"{path} = {v}, expected >= {ge}")
+
+
+_OPS = {
+    "eq": lambda a, b: _canon(a) == _canon(b),
+    "contains": lambda a, b: isinstance(a, str) and b in a,
+    "startswith": lambda a, b: isinstance(a, str) and a.startswith(b),
+    "ge": lambda a, b: a is not None and a >= b,
+    "le": lambda a, b: a is not None and a <= b,
+    "in": lambda a, b: _canon(a) in {_canon(x) for x in b},
+}
+
+
+@check("all")
+def check_all(r: Result, path: str, op: str, value: Any, min_items: int = 1):
+    """Every item at `path` satisfies `op value` (eq, contains, startswith, ge, le, in); at least min_items items."""
+    _need_json(r)
+    items = jpath(r.data, path) or []
+    if len(items) < min_items:
+        raise CheckFailed(f"{path}: {len(items)} items, expected at least {min_items}")
+    bad = [x for x in items if not _OPS[op](x, value)]
+    if bad:
+        raise CheckFailed(f"{path}: {len(bad)}/{len(items)} fail {op} {_short(value, 80)}: {_short(bad[:3])}")
+
+
+@check("in_top")
+def check_in_top(r: Result, path: str, key: str, value: Any, k: int, contains: dict | None = None):
+    """An item of the list at `path` with item[key] == value is among the first k; with `contains`
+    ({field: text}), that same item's field also contains the text (case/punctuation-insensitive)."""
+    _need_json(r)
+    items = jpath(r.data, path) or []
+    seen = []
+    for rank, item in enumerate(items[:k], 1):
+        if _canon(item.get(key)) != _canon(value):
+            seen.append(item.get(key))
+            continue
+        if contains and not all(norm(t) in norm(item.get(f, "")) for f, t in contains.items()):
+            seen.append(f"{item.get(key)} (text differs)")
+            continue
+        return
+    raise CheckFailed(f"{key}={value!r} not in top {k}; top {k}: {_short(seen)}")
+
+
+@check("sorted")
+def check_sorted(r: Result, path: str, order: str = "asc"):
+    _need_json(r)
+    v = [x for x in (jpath(r.data, path) or [])]
+    want = sorted(v, reverse=order == "desc")
+    if v != want:
+        raise CheckFailed(f"{path} not sorted {order}: {_short(v)}")
+
+
+@check("text_startswith")
+def check_text_startswith(r: Result, value: str):
+    if not r.text.startswith(value):
+        raise CheckFailed(f"text starts {r.text[:len(value) + 40]!r}, expected {value!r}")
+
+
+@check("text_contains")
+def check_text_contains(r: Result, value: str | list[str]):
+    for v in [value] if isinstance(value, str) else value:
+        if v not in r.text:
+            raise CheckFailed(f"text lacks {v!r}")
+
+
+@check("talk_body")
+def check_talk_body(r: Result, count: int | None = None, first: str | None = None, last: str | None = None,
+                    header_lines: int = 4):
+    """get_talk's text: a header block, a blank line, then the paragraphs separated by blank lines."""
+    if r.is_error or r.is_json:
+        raise CheckFailed(f"expected talk text, got {r.text[:200]!r}")
+    parts = r.text.split("\n\n")
+    head, paras = parts[0], parts[1:]
+    if len(head.split("\n")) != header_lines:
+        raise CheckFailed(f"header has {len(head.splitlines())} lines, expected {header_lines}: {head!r}")
+    if count is not None and len(paras) != count:
+        raise CheckFailed(f"{len(paras)} paragraphs, expected {count}")
+    if first is not None and (not paras or paras[0] != first):
+        raise CheckFailed(f"first paragraph {_short(paras[:1], 160)}, expected {_short(first, 160)}")
+    if last is not None and (not paras or paras[-1] != last):
+        raise CheckFailed(f"last paragraph {_short(paras[-1:], 160)}, expected {_short(last, 160)}")
+
+
+def run_checks(scenario: dict, r: Result) -> list[str]:
+    """The failure messages of a scenario's checks (empty: passed)."""
+    failures = []
+    for c in scenario.get("checks", []):
+        params = {k: v for k, v in c.items() if k != "type"}
+        fn = CHECKS.get(c.get("type"))
+        if fn is None:
+            failures.append(f"unknown check type {c.get('type')!r}")
+            continue
+        try:
+            fn(r, **params)
+        except CheckFailed as e:
+            failures.append(f"{c['type']}: {e}")
+        except Exception as e:  # noqa: BLE001 — a broken check is a failure, never a crash of the run
+            failures.append(f"{c['type']}: check crashed: {type(e).__name__}: {e}")
+    return failures
+
+
+# ---------------------------------------------------------------------------
+# Observations and drift
+# ---------------------------------------------------------------------------
+
+_VOLATILE = {"relevance", "distance"}
+
+
+def _is_groups(v) -> bool:
+    return isinstance(v, list) and bool(v) and all(isinstance(x, dict) and {"value", "count"} <= x.keys() for x in v)
+
+
+def _canon_groups(v: list) -> list:
+    """corpus_stats groups in a stable order: Weaviate returns groups with equal counts in any order."""
+    return sorted(v, key=lambda x: (-(x["count"] or 0), str(_num(x["value"]))))
+
+
+def _strip_volatile(v):
+    if isinstance(v, dict):
+        return {k: _strip_volatile(x) for k, x in v.items() if k not in _VOLATILE}
+    if isinstance(v, list):
+        return [_strip_volatile(x) for x in (_canon_groups(v) if _is_groups(v) else v)]
+    return _num(v)
+
+
+def _item_id(x):
+    if isinstance(x, dict):
+        for k in ("talk_id", "reference", "value"):
+            if k in x:
+                return str(_num(x[k]))
+    return None
+
+
+def observe(r: Result) -> dict:
+    """What a later run is compared with: an ordered id list (search hits, citing talks, groups), totals,
+    lengths and a hash of the output without scores."""
+    obs: dict = {"hash": hashlib.sha256(json.dumps(_strip_volatile(r.data), sort_keys=True).encode()
+                                        if r.is_json else r.text.encode()).hexdigest()[:16]}
+    d = r.data
+    if isinstance(d, dict):
+        for key in ("results", "groups", "citing_talks", "verses", "incoming", "outgoing"):
+            if isinstance(d.get(key), list):
+                items = _canon_groups(d[key]) if _is_groups(d[key]) else d[key]
+                obs["ids"] = [_item_id(x) for x in items]
+                obs["count"] = len(d[key])
+                break
+        for key in ("total", "citing_talks_count", "verse_count"):
+            if isinstance(d.get(key), (int, float)):
+                obs[key] = d[key]
+    elif isinstance(d, list):
+        obs["ids"] = [_item_id(x) for x in d]
+        obs["count"] = len(d)
+    elif not r.is_json:
+        obs["length"] = len(r.text)
+    return obs
+
+
+def drift(prev: dict, cur: dict) -> list[str]:
+    out = []
+    for key in ("total", "citing_talks_count", "verse_count", "count", "length"):
+        if key in prev and key in cur and prev[key] != cur[key]:
+            out.append(f"{key} {prev[key]} -> {cur[key]}")
+    p, c = prev.get("ids"), cur.get("ids")
+    if p is not None and c is not None and p != c:
+        moved = []
+        for i, x in enumerate(c):
+            if x in p and p.index(x) != i:
+                moved.append(f"{x} rank {p.index(x) + 1}->{i + 1}")
+            elif x not in p:
+                moved.append(f"{x} new at {i + 1}")
+        moved += [f"{x} gone (was {p.index(x) + 1})" for x in p if x not in c]
+        out.append("order: " + ", ".join(moved[:6]) + (" …" if len(moved) > 6 else ""))
+    if not out and prev.get("hash") != cur.get("hash"):
+        out.append("output changed")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Loading scenarios
+# ---------------------------------------------------------------------------
+
+def scenario_files(base: Path = SCENARIO_DIR) -> list[Path]:
+    files = sorted((base / "generated").glob("*.toml"))
+    files += [p for p in (base / "handwritten.toml", base / "from_experience.toml") if p.exists()]
+    return files
+
+
+def load_scenarios(files: list[Path] | None = None) -> list[dict]:
+    out, seen = [], set()
+    for f in files if files is not None else scenario_files():
+        with open(f, "rb") as fh:
+            for s in tomllib.load(fh).get("scenario", []):
+                for req in ("id", "tool", "checks"):
+                    if req not in s:
+                        raise ValueError(f"{f.name}: scenario {s.get('id', '?')!r} has no {req!r}")
+                if s["id"] in seen:
+                    raise ValueError(f"{f.name}: duplicate scenario id {s['id']!r}")
+                seen.add(s["id"])
+                s.setdefault("args", {})
+                s["file"] = f.name
+                out.append(s)
+    return out
+
+
+def select(scenarios: list[dict], only: str | None) -> list[dict]:
+    if not only:
+        return scenarios
+    pats = [p.strip() for p in only.split(",") if p.strip()]
+    return [s for s in scenarios if any(fnmatch.fnmatchcase(s["id"], p) or fnmatch.fnmatchcase(s["tool"], p)
+                                        for p in pats)]
+
+
+# ---------------------------------------------------------------------------
+# Targets
+# ---------------------------------------------------------------------------
+
+def read_env_file(path: str | Path) -> dict:
+    env = {}
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+async def _call_all(client, scenarios: list[dict]) -> list[tuple[Result, float]]:
+    out = []
+    async with client as c:
+        for s in scenarios:
+            t0 = time.monotonic()
+            try:
+                res = await c.call_tool(s["tool"], s["args"], raise_on_error=False)
+                r = Result.from_text(_tool_text(res), bool(getattr(res, "is_error", False)))
+            except Exception as e:  # noqa: BLE001 — a transport/tool exception is a result to check
+                r = Result(f"TOOL ERROR: {type(e).__name__}: {e}", None, False, True)
+            out.append((r, time.monotonic() - t0))
+    return out
+
+
+def call_prod(scenarios: list[dict], url: str) -> list[tuple[Result, float]]:
+    from fastmcp import Client
+    return asyncio.run(_call_all(Client(url, timeout=120), scenarios))
+
+
+def call_replica(scenarios: list[dict], env_file: str | Path) -> list[tuple[Result, float]]:
+    """server.py in this process, its env from `env_file` (set before `db`/`server` are imported: they read
+    SCI_DB_DIR and the Weaviate/embedding settings at import time)."""
+    env = read_env_file(env_file)
+    missing = [k for k in ("WEAVIATE_HOST", "WEAVIATE_PORT", "EMBEDDING_URL", "SCI_DB_DIR") if not env.get(k)]
+    if missing:
+        raise SystemExit(f"{env_file}: missing {', '.join(missing)}")
+    for k in ("SCALEKIT_ENVIRONMENT_URL", "SCALEKIT_RESOURCE_ID", "MCP_BASE_URL"):
+        os.environ.pop(k, None)     # in-process: never the hosted auth mode
+    os.environ.update(env)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    for mod in [m for m in sys.modules if m == "db" or m.startswith("db.") or m == "server"]:
+        del sys.modules[mod]        # re-read SCI_DB_DIR
+    import server
+    from fastmcp import Client
+    try:
+        return asyncio.run(_call_all(Client(server.mcp), scenarios))
+    except (SystemExit, BaseExceptionGroup) as e:     # server startup exits when Weaviate is down or empty
+        raise SystemExit(f"replica: server.py did not start with {env_file} "
+                         f"(WEAVIATE {env['WEAVIATE_HOST']}:{env['WEAVIATE_PORT']}); see its log above ({e!r})")
+
+
+# ---------------------------------------------------------------------------
+# Running
+# ---------------------------------------------------------------------------
+
+def known_fail(scenario: dict, target: str) -> str | None:
+    """The scenario's known_fail reason on this target (known_fail_targets limits it to some targets)."""
+    targets = scenario.get("known_fail_targets")
+    return scenario.get("known_fail") if not targets or target in targets else None
+
+
+def evaluate(scenarios: list[dict], results: list[tuple[Result, float]], target: str = "") -> list[dict]:
+    rows = []
+    for s, (r, secs) in zip(scenarios, results):
+        failures = run_checks(s, r)
+        known = known_fail(s, target)
+        if not failures:
+            status = "xpass" if known else "pass"
+        else:
+            status = "known_fail" if known else "fail"
+        rows.append({"id": s["id"], "tool": s["tool"], "status": status, "failures": failures,
+                     "known_fail": known, "looser": bool(s.get("looser")), "seconds": round(secs, 2),
+                     "observed": observe(r), "output_head": r.text[:400]})
+    return rows
+
+
+def previous_run(target: str, runs_dir: Path = RUNS_DIR) -> dict | None:
+    runs = sorted(runs_dir.glob(f"{target}-*.json"))
+    if not runs:
+        return None
+    try:
+        return json.loads(runs[-1].read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def summarize(rows: list[dict]) -> dict:
+    out: dict = {}
+    for row in rows:
+        out[row["status"]] = out.get(row["status"], 0) + 1
+    return out
+
+
+def report(rows: list[dict], prev: dict | None, out=sys.stdout) -> list[str]:
+    w = max((len(r["id"]) for r in rows), default=10)
+    for r in rows:
+        mark = {"pass": "ok", "fail": "FAIL", "known_fail": "known", "xpass": "XPASS"}[r["status"]]
+        note = ""
+        if r["status"] == "fail":
+            note = r["failures"][0]
+        elif r["status"] == "known_fail":
+            note = r["known_fail"]
+        elif r["status"] == "xpass":
+            note = f"known_fail no longer fails ({r['known_fail']}); remove known_fail?"
+        print(f"{mark:6} {r['id']:{w}}  {r['seconds']:6.2f}s  {note}"[:220], file=out)
+        for extra in r["failures"][1:] if r["status"] == "fail" else []:
+            print(f"{'':6} {'':{w}}           {extra}"[:220], file=out)
+    drifts = []
+    if prev:
+        before = {r["id"]: r for r in prev.get("rows", [])}
+        for r in rows:
+            p = before.get(r["id"])
+            if p is None:
+                continue
+            for d in drift(p.get("observed", {}), r["observed"]):
+                drifts.append(f"{r['id']}: {d}")
+            if p.get("status") != r["status"]:
+                drifts.append(f"{r['id']}: status {p.get('status')} -> {r['status']}")
+    print(f"\nDRIFT vs previous run ({prev.get('started') if prev else 'none'}): "
+          f"{len(drifts) if prev else 'n/a'}", file=out)
+    for d in drifts:
+        print(f"  {d}"[:220], file=out)
+    s = summarize(rows)
+    print("\n" + "  ".join(f"{k}={s.get(k, 0)}" for k in ("pass", "known_fail", "fail", "xpass")), file=out)
+    return drifts
+
+
+def run(target: str, env_file: str | Path | None = None, only: str | None = None, url: str | None = None,
+        scenarios: list[dict] | None = None, save: bool = True, json_out: str | Path | None = None,
+        out=sys.stdout) -> dict:
+    scenarios = select(scenarios if scenarios is not None else load_scenarios(), only)
+    if not scenarios:
+        raise SystemExit(f"no scenarios match {only!r}")
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    if target == "prod":
+        results = call_prod(scenarios, url or os.environ.get("SCI_SCENARIOS_URL", DEFAULT_PROD_URL))
+    elif target == "replica":
+        results = call_replica(scenarios, env_file or ROOT / ".env.agent")
+    else:
+        raise SystemExit(f"unknown target {target!r} (prod or replica)")
+    rows = evaluate(scenarios, results, target)
+    prev = previous_run(target) if save else None
+    drifts = report(rows, prev, out)
+    doc = {"target": target, "started": started, "only": only, "summary": summarize(rows), "drift": drifts,
+           "rows": rows}
+    if save and not only:      # a filtered run is not a baseline for the next full one
+        RUNS_DIR.mkdir(parents=True, exist_ok=True)
+        (RUNS_DIR / f"{target}-{started.replace(':', '')}.json").write_text(json.dumps(doc, indent=1))
+    if json_out:
+        Path(json_out).write_text(json.dumps(doc, indent=1))
+    return doc
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--target", required=True, choices=("prod", "replica"))
+    ap.add_argument("--env-file", default=None, help="replica only (default: .env.agent)")
+    ap.add_argument("--url", default=None, help=f"prod MCP URL (default {DEFAULT_PROD_URL})")
+    ap.add_argument("--only", default=None, help="comma-separated globs over scenario ids and tool names")
+    ap.add_argument("--json", dest="json_out", default=None, help="also write the run to this file")
+    ap.add_argument("--no-save", action="store_true", help="don't record the run in scenarios/.runs/")
+    a = ap.parse_args(argv)
+    doc = run(a.target, a.env_file, a.only, a.url, save=not a.no_save, json_out=a.json_out)
+    return 1 if doc["summary"].get("fail") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

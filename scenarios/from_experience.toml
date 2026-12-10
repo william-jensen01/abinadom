@@ -1,0 +1,16 @@
+# Scenarios from real use: a question you asked an agent, and what the data says the answer must contain.
+# Add one [[scenario]] per case. Expected values must come from the data (a talk id, a verse, a count you looked up in
+# core.55.db / content.55.db / scripture.db), never from what search returned when you tried it.
+# Run just yours with:  pipenv run python scripts/scenarios.py --target prod --only 'experience.*'
+#
+# Example (commented out):
+#
+# [[scenario]]
+# id = "experience.quote_check_fourth_floor"
+# tool = "search"
+# source = "asked an agent to verify an Uchtdorf quote; core talk 8188 has it (content talkbody 8188)"
+# args = { query = "Sisters, don't give up. Seek God with all your heart.", collection = "paragraphs", alpha = 0.0, limit = 5 }
+# checks = [
+#   { type = "in_top", path = "results", key = "talk_id", value = "talk_8188", k = 3 },
+# ]
+# # known_fail = "why it fails today (a bug to fix); the run reports it but does not fail"
