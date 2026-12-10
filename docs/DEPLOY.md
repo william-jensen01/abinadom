@@ -86,6 +86,10 @@ Two override files change that. Add them to `COMPOSE_FILE` in `.env` (colon-sepa
   ```
   Passing `-f` replaces `COMPOSE_FILE`, so list every file you want (add `-f docker-compose.proxy.yml` if you use it).
 
+### Weaviate backups
+
+Weaviate runs the `backup-filesystem` module. A backup is written to the host directory `WEAVIATE_BACKUP_DIR` (set it in `.env`; default `./weaviate-backups` next to the compose file, gitignored), mounted at `/var/lib/weaviate-backups`. Nothing creates backups on a schedule. Create one with `curl -X POST localhost:8080/v1/backups/filesystem -H 'Content-Type: application/json' -d '{"id":"<id>"}'` from inside the network (or through `docker-compose.weaviate-ports.yml`). The files belong to root (Weaviate's user), so delete an old backup from a container, for example `docker compose exec weaviate rm -rf /var/lib/weaviate-backups/<id>`. On the maintainer's host, the agent replica (`/srv/projects/agent-replica`) mounts the same directory and restores prod into a throwaway Weaviate from a temporary backup there.
+
 ---
 
 ## Step 3: Produce the Database Files

@@ -26,3 +26,6 @@ db/reports/
 
 # Unused 165 MB debug dump (purged from history; over GitHub limit)
 talkbody_decoded.txt
+
+# Weaviate filesystem backups (docker-compose.yml, WEAVIATE_BACKUP_DIR)
+weaviate-backups/

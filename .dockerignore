@@ -37,3 +37,4 @@ benchmark/
 scripts/verify_chromadb_pipeline.py
 **/.env
 **/.env.*
+weaviate-backups/
