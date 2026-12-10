@@ -45,8 +45,9 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
         "data gap as corpus_stats.citations_total"),
     "find_by_scripture.unnamed_verse_in_span": (
         "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, "
-        "so a citation of scattered verses is reported for verses it does not name (D&C 138:18,31,42 is returned for "
-        "138:19: talks 3523, 7616, 7725). The citation's own verse list (core citation_verse) should decide"),
+        "so a citation of scattered verses is reported for verses it does not name: for D&C 138:19 it adds talks 7725 "
+        "(cites 18,31,42), 3523 (11-12,14,18,20,30-32) and 7616 (1,6,11,29). The citation's own verse list "
+        "(core citation_verse) should decide"),
     "find_by_scripture.abbreviation": (
         "the prod image (built 2026-11-16) predates 8b17a11 (2026-11-19), which resolves abbreviations like 'D&C' "
         "and '1 Ne.' to core book ids; on prod they return 'No talks found citing that scripture.'", ["prod"]),
@@ -596,14 +597,16 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
             if v not in named:
                 gaps.append((r["BookID"], r["Chapter"], v))
                 break
+    if all(d.touches_gap(*g) for g in gaps):
+        raise SystemExit("every scattered-verse span touches the citation gap; no unnamed_verse_in_span scenario")
     bid, ch, v = rng.choice(gaps)
-    while d.touches_gap(bid, ch, v):
+    while d.touches_gap(bid, ch, v):    # redraw only when needed, so the pick (named in KNOWN_FAIL) stays put
         bid, ch, v = rng.choice(gaps)
     b = bk[bid]
     exact = verse_talks(bid, ch, v)
     out.append(sc("find_by_scripture.unnamed_verse_in_span",
                   "find_by_scripture", {"book": b["name"], "chapter": ch, "verse_start": v, "limit": 100}, [
-        {"type": "within", "path": "[].talk_id", "values": sorted(f"talk_{t}" for t in exact)},
+        {"type": "set_eq", "path": "[].talk_id", "values": sorted(f"talk_{t}" for t in exact)},
     ], f"core citation_verse rows for BookID {bid} {ch}:{v} (conference talks); some citation in this chapter names "
        f"scattered verses spanning {v} without naming it ({b['cite_abbr']} {ch}:{v}); no unloaded citation there"))
     # a whole chapter cited by few talks

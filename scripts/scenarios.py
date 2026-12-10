@@ -490,20 +490,30 @@ def call_replica(scenarios: list[dict], env_file: str | Path) -> list[tuple[Resu
     missing = [k for k in ("WEAVIATE_HOST", "WEAVIATE_PORT", "EMBEDDING_URL", "SCI_DB_DIR") if not env.get(k)]
     if missing:
         raise SystemExit(f"{env_file}: missing {', '.join(missing)}")
+    saved_env = dict(os.environ)
+    def ours(m):
+        return m == "db" or m.startswith("db.") or m == "server"
+    saved_mods = {m: mod for m, mod in sys.modules.items() if ours(m)}
     for k in ("SCALEKIT_ENVIRONMENT_URL", "SCALEKIT_RESOURCE_ID", "MCP_BASE_URL"):
         os.environ.pop(k, None)     # in-process: never the hosted auth mode
     os.environ.update(env)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    for mod in [m for m in sys.modules if m == "db" or m.startswith("db.") or m == "server"]:
+    for mod in saved_mods:
         del sys.modules[mod]        # re-read SCI_DB_DIR
-    import server
-    from fastmcp import Client
     try:
+        import server
+        from fastmcp import Client
         return asyncio.run(_call_all(Client(server.mcp), scenarios))
     except (SystemExit, BaseExceptionGroup) as e:     # server startup exits when Weaviate is down or empty
         raise SystemExit(f"replica: server.py did not start with {env_file} "
                          f"(WEAVIATE {env['WEAVIATE_HOST']}:{env['WEAVIATE_PORT']}); see its log above ({e!r})")
+    finally:                        # leave the process (e.g. a pytest session) as it was
+        os.environ.clear()
+        os.environ.update(saved_env)
+        for m in [m for m in sys.modules if ours(m)]:
+            del sys.modules[m]
+        sys.modules.update(saved_mods)
 
 
 # ---------------------------------------------------------------------------
@@ -596,7 +606,7 @@ def run(target: str, env_file: str | Path | None = None, only: str | None = None
     else:
         raise SystemExit(f"unknown target {target!r} (prod or replica)")
     rows = evaluate(scenarios, results, target)
-    prev = previous_run(target) if save else None
+    prev = previous_run(target)
     drifts = report(rows, prev, out)
     doc = {"target": target, "started": started, "only": only, "summary": summarize(rows), "drift": drifts,
            "rows": rows}

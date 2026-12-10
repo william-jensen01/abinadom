@@ -265,9 +265,12 @@ def _filesystem():
     return BackupStorage.FILESYSTEM
 
 
+COMPOSE_PROJECT = "lds-sci-agent"   # explicit: COMPOSE_PROJECT_NAME in the environment would otherwise win over the file's `name:`
+
+
 def _drop_backup_dir(backup_id: str) -> None:
     """The filesystem backend keeps each backup in BACKUPS_PATH/<id>; Weaviate has no API to delete a finished one."""
-    r = subprocess.run(["docker", "compose", "-f", str(COMPOSE_FILE), "exec", "-T", "weaviate",
+    r = subprocess.run(["docker", "compose", "-p", COMPOSE_PROJECT, "-f", str(COMPOSE_FILE), "exec", "-T", "weaviate",
                         "rm", "-rf", f"{BACKUPS_PATH}/{backup_id}"], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"could not remove old backup {backup_id}: {r.stderr.strip()}")

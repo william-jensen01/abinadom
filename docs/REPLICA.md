@@ -11,9 +11,9 @@ UUIDs). Agents own it: they may drop, reload and reset it freely. Nothing that r
 ## Start and stop
 
 ```bash
-docker compose -f docker-compose.agent.yml up -d     # restart: unless-stopped, so it comes back after a reboot
-docker compose -f docker-compose.agent.yml down      # stops it; the data and backup volumes stay
-docker compose -f docker-compose.agent.yml down -v   # also deletes the replica's data and its golden backup
+docker compose -p lds-sci-agent -f docker-compose.agent.yml up -d     # restart: unless-stopped, so it comes back after a reboot
+docker compose -p lds-sci-agent -f docker-compose.agent.yml down      # stops it; the data and backup volumes stay
+docker compose -p lds-sci-agent -f docker-compose.agent.yml down -v   # also deletes the replica's data and its golden backup
 ```
 
 ## Env file
@@ -41,7 +41,7 @@ pipenv run python scripts/replica.py reset                  # drop every replica
   `--replace`. `--collections A B` copies only those.
 - **snapshot** makes a backup `golden-<UTC timestamp>` and, once it has succeeded, removes the previous golden
   (Weaviate has no API to delete a finished filesystem backup, so it removes the directory with
-  `docker compose -f docker-compose.agent.yml exec weaviate rm -rf`).
+  `docker compose -p lds-sci-agent -f docker-compose.agent.yml exec weaviate rm -rf`).
 - **reset** restores the newest golden after dropping every replica collection.
 
 ### Seeding from production

@@ -43,10 +43,10 @@ checks = [
 id = "find_by_scripture.unnamed_verse_in_span"
 tool = "find_by_scripture"
 source = "core citation_verse rows for BookID 302 138:19 (conference talks); some citation in this chapter names scattered verses spanning 19 without naming it (D&C 138:19); no unloaded citation there"
-known_fail = "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, so a citation of scattered verses is reported for verses it does not name (D&C 138:18,31,42 is returned for 138:19: talks 3523, 7616, 7725). The citation's own verse list (core citation_verse) should decide"
+known_fail = "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, so a citation of scattered verses is reported for verses it does not name: for D&C 138:19 it adds talks 7725 (cites 18,31,42), 3523 (11-12,14,18,20,30-32) and 7616 (1,6,11,29). The citation's own verse list (core citation_verse) should decide"
 args = { book = "Sections", chapter = 138, verse_start = 19, limit = 100 }
 checks = [
-  { type = "within", path = "[].talk_id", values = ["talk_168", "talk_3899", "talk_4181", "talk_4401", "talk_4776", "talk_4951", "talk_5387", "talk_5554", "talk_5682", "talk_6060", "talk_6379", "talk_6427", "talk_7122", "talk_7195", "talk_7406", "talk_7408", "talk_7433", "talk_7873", "talk_8003", "talk_8028", "talk_8031", "talk_8183", "talk_8348", "talk_8399", "talk_8677", "talk_8750", "talk_8866"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_168", "talk_3899", "talk_4181", "talk_4401", "talk_4776", "talk_4951", "talk_5387", "talk_5554", "talk_5682", "talk_6060", "talk_6379", "talk_6427", "talk_7122", "talk_7195", "talk_7406", "talk_7408", "talk_7433", "talk_7873", "talk_8003", "talk_8028", "talk_8031", "talk_8183", "talk_8348", "talk_8399", "talk_8677", "talk_8750", "talk_8866"] },
 ]
 
 [[scenario]]

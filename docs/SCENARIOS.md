@@ -103,7 +103,7 @@ pass. If the server or the data is wrong, keep the check and add the id to `KNOW
 
 | Scenario | Reason |
 |---|---|
-| `find_by_scripture.unnamed_verse_in_span` | find_by_scripture matches on a citation's verse_start..verse_end (MinVerse..MaxVerse) span. A citation of D&C 138:18,31,42 is therefore returned for 138:19 (talks 3523, 7616, 7725). The citation's own verse list should decide. Main has the same logic. |
+| `find_by_scripture.unnamed_verse_in_span` | find_by_scripture matches on a citation's verse_start..verse_end (MinVerse..MaxVerse) span. For D&C 138:19 it therefore adds talks 7725 (cites 18,31,42), 3523 (11-12,14,18,20,30-32) and 7616 (1,6,11,29). The citation's own verse list should decide. Main has the same logic. |
 | `corpus_stats.citations_total` | 71 core.db citations across 35 conference talks have no anchor in the talk HTML, so no citation record is loaded for them (the pipeline warns "citation IDs in DB but not in HTML"). For example, talk 2723 has 13 citations in core.db and get_talk_citations returns none. find_by_scripture misses these talks; get_citing_talks has them. |
 | `get_talk_citations.unloaded` | Same data gap, seen through the tool. The generator picks the gap talk with the most citations where none of them is loaded. Today that is talk 2723: core.db has 13 citations for it, and get_talk_citations returns "No citations found". |
 | `search.phrase_hybrid.talk_2921` | Default hybrid search (alpha 0.7) misses an exact sentence that sits in a long paragraph. Keyword search ranks it first, but the vector side ranks unrelated paragraphs higher. The server's instructions tell agents to check quotes with this default. |
