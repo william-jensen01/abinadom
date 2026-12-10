@@ -26,3 +26,6 @@ db/reports/
 
 # Unused 165 MB debug dump (purged from history; over GitHub limit)
 talkbody_decoded.txt
+
+# scenario run results (scripts/scenarios.py)
+scenarios/.runs/
