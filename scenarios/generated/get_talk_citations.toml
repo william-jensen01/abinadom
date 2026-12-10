@@ -4,7 +4,7 @@
 [[scenario]]
 id = "get_talk_citations.talk_514"
 tool = "get_talk_citations"
-source = "core citation rows of talk 514 (1951), book.FullName"
+source = "core citation rows of talk 514 (1951), book.FullName; all have an anchor in the talk HTML"
 args = { talk_id = "talk_514" }
 checks = [
   { type = "len", path = "", eq = 4 },
@@ -15,7 +15,7 @@ checks = [
 [[scenario]]
 id = "get_talk_citations.talk_3363"
 tool = "get_talk_citations"
-source = "core citation rows of talk 3363 (1980), book.FullName"
+source = "core citation rows of talk 3363 (1980), book.FullName; all have an anchor in the talk HTML"
 args = { talk_id = "talk_3363" }
 checks = [
   { type = "len", path = "", eq = 9 },
@@ -24,14 +24,25 @@ checks = [
 ]
 
 [[scenario]]
-id = "get_talk_citations.talk_7729"
+id = "get_talk_citations.talk_7730"
 tool = "get_talk_citations"
-source = "core citation rows of talk 7729 (2010), book.FullName"
-args = { talk_id = "talk_7729" }
+source = "core citation rows of talk 7730 (2010), book.FullName; all have an anchor in the talk HTML"
+args = { talk_id = "talk_7730" }
 checks = [
-  { type = "len", path = "", eq = 6 },
-  { type = "set_eq", path = "", fields = ["book", "chapter", "verses"], values = [["First Nephi", 2, "20"], ["John", 11, "20-27"], ["John", 14, "27"], ["Luke", 10, "40-42"], ["Matthew", 7, "1"], ["Matthew", 7, "1"]] },
+  { type = "len", path = "", eq = 17 },
+  { type = "set_eq", path = "", fields = ["book", "chapter", "verses"], values = [["Alma", 21, "23"], ["Alma", 23, "6"], ["Alma", 24, "30"], ["Alma", 28, "12"], ["Alma", 28, "4"], ["Alma", 35, "16"], ["Alma", 40, "26"], ["First Nephi", 15, "33"], ["Helaman", 14, "18"], ["Mosiah", 18, "9"], ["Mosiah", 23, "18"], ["Mosiah", 27, "25"], ["Sections", 11, "13-14"], ["Sections", 27, "16"], ["Sections", 59, "23"], ["Sections", 88, "88-90"], ["Sections", 88, "91"]] },
   { type = "sorted", path = "[].paragraph_number", order = "asc" },
+]
+
+[[scenario]]
+id = "get_talk_citations.unloaded"
+tool = "get_talk_citations"
+source = "core citation rows of talk 2723 (1975); none has an anchor in the talk HTML (citation_gap)"
+known_fail = "every core.db citation of this talk lacks an anchor in the talk's HTML, so the pipeline loads none of them (it warns 'citation IDs in DB but not in HTML') and get_talk_citations returns 'No citations found'. Same data gap as corpus_stats.citations_total"
+args = { talk_id = "talk_2723" }
+checks = [
+  { type = "len", path = "", eq = 13 },
+  { type = "set_eq", path = "", fields = ["book", "chapter", "verses"], values = [["Fourth Nephi", 1, "1,3"], ["Genesis", 3, "19"], ["Jacob", 2, "18-19"], ["Malachi", 3, "10"], ["Mark", 12, "31"], ["Sections", 104, "18"], ["Sections", 105, "1-6"], ["Sections", 38, "27"], ["Sections", 42, "1-93"], ["Sections", 42, "31"], ["Sections", 44, "6"], ["Sections", 78, "13-14"], ["The Book of Moses", 7, "16-18"]] },
 ]
 
 [[scenario]]

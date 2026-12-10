@@ -221,7 +221,7 @@ checks = [
 [[scenario]]
 id = "search.filter_cites_scripture.1990"
 tool = "search"
-source = "core: 1990 conference talks with at least one citation row"
+source = "core: 1990 conference talks with at least one loaded citation row (one with an anchor in the HTML)"
 args = { query = "prayer", year = 1990, cites_scripture = true, limit = 10 }
 checks = [
   { type = "within", path = "results[].talk_id", values = ["talk_4850", "talk_4851", "talk_4853", "talk_4854", "talk_4855", "talk_4856", "talk_4857", "talk_4858", "talk_4859", "talk_4860", "talk_4861", "talk_4862", "talk_4863", "talk_4864", "talk_4865", "talk_4866", "talk_4867", "talk_4868", "talk_4869", "talk_4870", "talk_4871", "talk_4872", "talk_4873", "talk_4874", "talk_4875", "talk_4876", "talk_4877", "talk_4878", "talk_4879", "talk_4880", "talk_4881", "talk_4882", "talk_4883", "talk_4884", "talk_4885", "talk_4886", "talk_4926", "talk_4927", "talk_4928", "talk_4929", "talk_4930", "talk_4931", "talk_4932", "talk_4933", "talk_4934", "talk_4935", "talk_4936", "talk_4937", "talk_4938", "talk_4939", "talk_4940", "talk_4942", "talk_4943", "talk_4944", "talk_4945", "talk_4946", "talk_4947", "talk_4948", "talk_4949", "talk_4950", "talk_4951", "talk_4952", "talk_4953", "talk_4954", "talk_4955", "talk_4956", "talk_4957", "talk_4958", "talk_4959", "talk_4960", "talk_4961"] },

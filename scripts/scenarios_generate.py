@@ -6,7 +6,8 @@ Writes scenarios/generated/<tool>.toml (one file per tool, replaced on every run
 fixed seed) and spread over decades, speakers and books. Each scenario's `source` says which rows its expected
 values came from. Paragraphs are not stored in the dbs: they are what the pipeline's extractor
 (extractors/paragraphs.process_talk_paragraphs) makes of talkbody.TextRaw, minus annotation paragraphs, as the
-loader does.
+loader does. Citation records likewise: core citations with no anchor in the talk HTML are never loaded
+(Data.citation_gap), and scenarios built from Weaviate's citation records leave them out.
 
 Opens the dbs read-only (sqlite `mode=ro`). Hand-written scenarios live in scenarios/handwritten.toml and
 scenarios/from_experience.toml; known_fail markers are kept in KNOWN_FAIL below so regeneration keeps them.
@@ -36,7 +37,12 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
     "corpus_stats.citations_total": (
         "71 core.db citations of 35 conference talks have no anchor in the talk's HTML, so the pipeline loads no "
         "citation record for them (it warns 'citation IDs in DB but not in HTML'); e.g. talk 2723 has 13 in core.db "
-        "and get_talk_citations returns none. find_by_scripture misses those talks; get_citing_talks (core.db) has them"),
+        "and get_talk_citations returns none. find_by_scripture misses those talks; get_citing_talks (core.db) has them. "
+        "Other citation scenarios leave these citations out (Data.citation_gap)"),
+    "get_talk_citations.unloaded": (
+        "every core.db citation of this talk lacks an anchor in the talk's HTML, so the pipeline loads none of them "
+        "(it warns 'citation IDs in DB but not in HTML') and get_talk_citations returns 'No citations found'. Same "
+        "data gap as corpus_stats.citations_total"),
     "find_by_scripture.unnamed_verse_in_span": (
         "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, "
         "so a citation of scattered verses is reported for verses it does not name (D&C 138:18,31,42 is returned for "
@@ -70,6 +76,46 @@ def span(a, b) -> str:
     return str(a) if b is None or b == a else f"{a}–{b}"
 
 
+_GAP: dict = {}
+
+
+def _gap_init(db_dir: str) -> None:
+    logging.disable(logging.WARNING)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from db import Database
+    from extractors.citations import fetch_all_books
+    _GAP["content"] = Database(str(Path(db_dir) / f"content.{VERSION}.db"))
+    _GAP["core"] = Database(str(Path(db_dir) / f"core.{VERSION}.db"))
+    _GAP["books"] = fetch_all_books(_GAP["core"])
+
+
+def _gap_worker(talk_ids: list[int]) -> dict[int, set[int]]:
+    """The pipeline's paragraphs -> contexts -> citations steps (extractors/pipeline.process_talk_pipeline) for each
+    talk; returns the talks with core citation ids that yield no loaded citation."""
+    from config.schemas import PARAGRAPH_CONFIG
+    from extractors.citations import fetch_citations_for_talk, process_talk_citations
+    from extractors.html_parsing_utils import ParagraphHTMLContext
+    from extractors.paragraphs import process_talk_paragraphs
+    content, core, books = _GAP["content"], _GAP["core"], _GAP["books"]
+    parser = PARAGRAPH_CONFIG.get("html_parser", "html.parser")
+    out = {}
+    for tid in talk_ids:
+        db_ids = {r["ID"] for r in fetch_citations_for_talk(core, tid)}
+        tp, _ = process_talk_paragraphs(content, tid, PARAGRAPH_CONFIG)
+        loaded: set[int] = set()
+        if tp is not None:
+            ctx = {p.paragraph_id: ParagraphHTMLContext(p.text_raw, parser) for p in tp.paragraphs if p.text_raw}
+            try:
+                tc, _ = process_talk_citations(core, tid, tp.paragraphs, books, PARAGRAPH_CONFIG, contexts=ctx)
+                loaded = {c.citation_id for c in tc.citations}
+            except Exception:       # the pipeline loads no citations for the talk then
+                pass
+        if db_ids - loaded:
+            out[tid] = db_ids - loaded
+    return out
+
+
 class Data:
     def __init__(self, db_dir: Path):
         self.core = ro(db_dir / f"core.{VERSION}.db")
@@ -79,6 +125,7 @@ class Data:
         self._paras: dict[int, list[str]] = {}
         self._minimal: dict[int, str] | None = None
         self._df: Counter | None = None
+        self._gap: dict[int, set[int]] | None = None
 
     def q(self, conn, sql, *args):
         return conn.execute(sql, args).fetchall()
@@ -111,6 +158,46 @@ class Data:
                                             PARAGRAPH_CONFIG)
             self._paras[talk_id] = [p.text for p in (tp.paragraphs if tp else []) if p.source_type != "annotation"]
         return self._paras[talk_id]
+
+    def citation_gap(self) -> dict[int, set[int]]:
+        """{conference talk id: core citation ids the pipeline loads no record for}. Decided as the pipeline decides:
+        extractors.citations.process_talk_citations over the extractor's paragraphs (annotation paragraphs included,
+        as the loader keeps their citations); a core citation row it returns no CitationData for is not loaded (it
+        warns 'citation IDs in DB but not in HTML'). Talks run in parallel; the result is cached for the run."""
+        if self._gap is None:
+            ids = [r[0] for r in self.q(self.core, "SELECT DISTINCT c.TalkID FROM citation c JOIN conference_talk ct "
+                                                   "ON ct.TalkID = c.TalkID ORDER BY 1")]
+            from concurrent.futures import ProcessPoolExecutor
+            chunks = [ids[i::32] for i in range(32)]
+            self._gap = {}
+            with ProcessPoolExecutor(min(8, os.cpu_count() or 1), initializer=_gap_init,
+                                     initargs=(str(self.db_dir),)) as ex:
+                for part in ex.map(_gap_worker, chunks):
+                    self._gap.update(part)
+        return self._gap
+
+    def gap_citations(self) -> set[int]:
+        return set().union(*self.citation_gap().values())
+
+    def touches_gap(self, core_book_id: int, chapter: int, verse: int | None = None) -> bool:
+        """Whether an unloaded citation (citation_gap) is in this chapter and, given a verse, names it or spans it
+        (MinVerse..MaxVerse; no verses = the whole chapter): expected values there would count a citation the
+        server has no record of."""
+        if not hasattr(self, "_gap_rows"):
+            ids = sorted(self.gap_citations())
+            rows = self.q(self.core, f"SELECT ID, BookID, Chapter, MinVerse, MaxVerse FROM citation WHERE ID IN "
+                                     f"({','.join('?' * len(ids))})", *ids) if ids else []
+            named = defaultdict(set)
+            for cid, v in (self.q(self.core, f"SELECT CitationID, Verse FROM citation_verse WHERE CitationID IN "
+                                             f"({','.join('?' * len(ids))})", *ids) if ids else []):
+                named[cid].add(v)
+            self._gap_rows = [(r["BookID"], r["Chapter"], r["MinVerse"], r["MaxVerse"], named[r["ID"]]) for r in rows]
+        for b, ch, lo, hi, named in self._gap_rows:
+            if b != core_book_id or ch != chapter:
+                continue
+            if verse is None or verse in named or lo is None or hi is None or lo <= verse <= hi:
+                return True
+        return False
 
     def minimal_texts(self) -> dict[int, str]:
         if self._minimal is None:
@@ -350,14 +437,15 @@ def gen_search(d: Data, rng, talks) -> list:
                   f"extractor paragraphs (annotations dropped) of the {sum(r['Year'] == y for r in talks)} "
                   f"conference talks of {y}"))
     # cites_scripture=True: each hit's talk has citations in core
-    cited = {r[0] for r in d.q(d.core, "SELECT DISTINCT TalkID FROM citation")}
+    unloaded = d.gap_citations()
+    cited = {r[1] for r in d.q(d.core, "SELECT ID, TalkID FROM citation") if r[0] not in unloaded}
     out.append(sc("search.filter_cites_scripture.1990", "search",
                   {"query": "prayer", "year": 1990, "cites_scripture": True, "limit": 10}, [
         {"type": "within", "path": "results[].talk_id", "values": sorted(f"talk_{t}" for t in cited
                                                                          if any(r["ID"] == t and r["Year"] == 1990
                                                                                 for r in talks))},
         {"type": "all", "path": "results[].conference_year", "op": "eq", "value": 1990},
-    ], "core: 1990 conference talks with at least one citation row"))
+    ], "core: 1990 conference talks with at least one loaded citation row (one with an anchor in the HTML)"))
     # sort_by on the talks collection: first is the earliest / latest talk date
     dates = sorted({r["Date"] for r in talks})
     for order, dt in (("date_asc", dates[0]), ("date_desc", dates[-1])):
@@ -423,7 +511,8 @@ def gen_search(d: Data, rng, talks) -> list:
 def gen_get_talk_citations(d: Data, rng, talks) -> list:
     out = []
     counts = {r[0]: r[1] for r in d.q(d.core, "SELECT TalkID, COUNT(*) FROM citation GROUP BY TalkID")}
-    cands = [r for r in talks if 3 <= counts.get(r["ID"], 0) <= 40]
+    gap = d.citation_gap()
+    cands = [r for r in talks if 3 <= counts.get(r["ID"], 0) <= 40 and r["ID"] not in gap]
     for r in by_decade(cands, rng, decades=(1950, 1980, 2010)):
         rows = d.q(d.core, "SELECT b.FullName, c.Chapter, c.Verses FROM citation c JOIN book b ON b.ID = c.BookID "
                            "WHERE c.TalkID = ?", r["ID"])
@@ -432,7 +521,17 @@ def gen_get_talk_citations(d: Data, rng, talks) -> list:
             {"type": "set_eq", "path": "", "fields": ["book", "chapter", "verses"],
              "values": sorted([[x["FullName"], x["Chapter"], x["Verses"]] for x in rows], key=str)},
             {"type": "sorted", "path": "[].paragraph_number", "order": "asc"},
-        ], f"core citation rows of talk {r['ID']} ({r['Year']}), book.FullName"))
+        ], f"core citation rows of talk {r['ID']} ({r['Year']}), book.FullName; all have an anchor in the talk HTML"))
+    # the citation gap itself: the gap talk with the most citations, every one unloaded
+    conf = {r["ID"]: r for r in talks}
+    tid = max((t for t, ids in gap.items() if len(ids) == counts[t]), key=lambda t: (counts[t], -t))
+    rows = d.q(d.core, "SELECT b.FullName, c.Chapter, c.Verses FROM citation c JOIN book b ON b.ID = c.BookID "
+                       "WHERE c.TalkID = ?", tid)
+    out.append(sc("get_talk_citations.unloaded", "get_talk_citations", {"talk_id": f"talk_{tid}"}, [
+        {"type": "len", "path": "", "eq": len(rows)},
+        {"type": "set_eq", "path": "", "fields": ["book", "chapter", "verses"],
+         "values": sorted([[x["FullName"], x["Chapter"], x["Verses"]] for x in rows], key=str)},
+    ], f"core citation rows of talk {tid} ({conf[tid]['Year']}); none has an anchor in the talk HTML (citation_gap)"))
     none = [r for r in talks if r["ID"] not in counts and r["Year"] >= 1960]
     r = rng.choice(none)
     out += [
@@ -472,6 +571,8 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
                             "GROUP BY 1, 2 HAVING n BETWEEN 3 AND 30 ORDER BY 1, 2", b["core_book_id"])
         rng.shuffle(cands)
         for ch, v, _ in cands:
+            if d.touches_gap(b["core_book_id"], ch, v):
+                continue
             exact = verse_talks(b["core_book_id"], ch, v)
             if exact == overlap_talks(b["core_book_id"], ch, v):
                 id_ = ("find_by_scripture.abbreviation" if label == "abbreviation"
@@ -479,14 +580,16 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
                 out.append(sc(id_, "find_by_scripture",
                               {"book": name, "chapter": ch, "verse_start": v, "limit": 100}, [
                     {"type": "set_eq", "path": "[].talk_id", "values": sorted(f"talk_{t}" for t in exact)},
-                ], f"core citation_verse rows for BookID {b['core_book_id']} {ch}:{v}, conference talks only"))
+                ], f"core citation_verse rows for BookID {b['core_book_id']} {ch}:{v}, conference talks only; no "
+                   f"unloaded citation (citation_gap) names or spans it"))
                 break
     # the false-overlap case: a citation of scattered verses (e.g. 3,5,29,35) spans a verse it does not name
     bk = {r["core_book_id"]: r for r in d.q(d.scr, "SELECT * FROM book WHERE core_book_id IS NOT NULL")}
     gaps = []
+    unloaded = d.gap_citations()
     for r in d.q(d.core, "SELECT c.ID, c.BookID, c.Chapter, c.MinVerse, c.MaxVerse FROM citation c JOIN conference_talk ct "
                          "ON ct.TalkID = c.TalkID WHERE c.Verses LIKE '%,%' AND c.MaxVerse - c.MinVerse >= 6 ORDER BY c.ID"):
-        if r["BookID"] not in bk or full_name[r["BookID"]] != bk[r["BookID"]]["name"]:
+        if r["ID"] in unloaded or r["BookID"] not in bk or full_name[r["BookID"]] != bk[r["BookID"]]["name"]:
             continue
         named = {x[0] for x in d.q(d.core, "SELECT Verse FROM citation_verse WHERE CitationID = ?", r["ID"])}
         for v in range(r["MinVerse"] + 1, r["MaxVerse"]):
@@ -494,24 +597,27 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
                 gaps.append((r["BookID"], r["Chapter"], v))
                 break
     bid, ch, v = rng.choice(gaps)
+    while d.touches_gap(bid, ch, v):
+        bid, ch, v = rng.choice(gaps)
     b = bk[bid]
     exact = verse_talks(bid, ch, v)
     out.append(sc("find_by_scripture.unnamed_verse_in_span",
                   "find_by_scripture", {"book": b["name"], "chapter": ch, "verse_start": v, "limit": 100}, [
         {"type": "within", "path": "[].talk_id", "values": sorted(f"talk_{t}" for t in exact)},
     ], f"core citation_verse rows for BookID {bid} {ch}:{v} (conference talks); some citation in this chapter names "
-       f"scattered verses spanning {v} without naming it ({b['cite_abbr']} {ch}:{v})"))
+       f"scattered verses spanning {v} without naming it ({b['cite_abbr']} {ch}:{v}); no unloaded citation there"))
     # a whole chapter cited by few talks
     b = d.book("Alma")
     chs = d.q(d.core, "SELECT c.Chapter, COUNT(*) n FROM citation c JOIN conference_talk ct ON ct.TalkID = c.TalkID "
                       "WHERE c.BookID = ? GROUP BY 1 HAVING n BETWEEN 5 AND 40 ORDER BY 1", b["core_book_id"])
-    ch = rng.choice(chs)[0]
+    ch = rng.choice([c for c in chs if not d.touches_gap(b["core_book_id"], c[0])])[0]
     tl = {r[0] for r in d.q(d.core, "SELECT DISTINCT TalkID FROM citation WHERE BookID = ? AND Chapter = ?",
                             b["core_book_id"], ch) if r[0] in conf}
     out.append(sc(f"find_by_scripture.chapter.alma_{ch}", "find_by_scripture", {"book": "Alma", "chapter": ch,
                                                                                  "limit": 100}, [
         {"type": "set_eq", "path": "[].talk_id", "values": sorted(f"talk_{t}" for t in tl)},
-    ], f"core citation rows for BookID {b['core_book_id']} chapter {ch}, conference talks only"))
+    ], f"core citation rows for BookID {b['core_book_id']} chapter {ch}, conference talks only; no unloaded "
+       f"citation in the chapter"))
     out.append(sc("find_by_scripture.error.unknown_book", "find_by_scripture", {"book": "Hezekiah", "chapter": 1},
                   [{"type": "error_message", "contains": "No talks found"}], "no book 'Hezekiah' in scripture.db or core"))
     return out

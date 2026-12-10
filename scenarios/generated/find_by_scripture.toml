@@ -4,7 +4,7 @@
 [[scenario]]
 id = "find_by_scripture.verse.mosiah_1_6"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 212 1:6, conference talks only"
+source = "core citation_verse rows for BookID 212 1:6, conference talks only; no unloaded citation (citation_gap) names or spans it"
 args = { book = "Mosiah", chapter = 1, verse_start = 6, limit = 100 }
 checks = [
   { type = "set_eq", path = "[].talk_id", values = ["talk_4187", "talk_4700", "talk_4807", "talk_8880"] },
@@ -13,7 +13,7 @@ checks = [
 [[scenario]]
 id = "find_by_scripture.verse.matt_6_1"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 140 6:1, conference talks only"
+source = "core citation_verse rows for BookID 140 6:1, conference talks only; no unloaded citation (citation_gap) names or spans it"
 args = { book = "Matthew", chapter = 6, verse_start = 1, limit = 100 }
 checks = [
   { type = "set_eq", path = "[].talk_id", values = ["talk_3818", "talk_3901", "talk_4028", "talk_6901", "talk_8017", "talk_8062", "talk_8153", "talk_8242", "talk_8342", "talk_8725", "talk_8783"] },
@@ -22,7 +22,7 @@ checks = [
 [[scenario]]
 id = "find_by_scripture.verse.ether_12_12"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 218 12:12, conference talks only"
+source = "core citation_verse rows for BookID 218 12:12, conference talks only; no unloaded citation (citation_gap) names or spans it"
 args = { book = "Ether", chapter = 12, verse_start = 12, limit = 100 }
 checks = [
   { type = "set_eq", path = "[].talk_id", values = ["talk_2681", "talk_2708", "talk_3582", "talk_607", "talk_6748", "talk_7111", "talk_7577", "talk_7713", "talk_7916", "talk_8257", "talk_8523", "talk_8799", "talk_8858"] },
@@ -31,18 +31,18 @@ checks = [
 [[scenario]]
 id = "find_by_scripture.abbreviation"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 302 42:93, conference talks only"
+source = "core citation_verse rows for BookID 302 133:56, conference talks only; no unloaded citation (citation_gap) names or spans it"
 known_fail = "the prod image (built 2026-11-16) predates 8b17a11 (2026-11-19), which resolves abbreviations like 'D&C' and '1 Ne.' to core book ids; on prod they return 'No talks found citing that scripture.'"
 known_fail_targets = ["prod"]
-args = { book = "D&C", chapter = 42, verse_start = 93, limit = 100 }
+args = { book = "D&C", chapter = 133, verse_start = 56, limit = 100 }
 checks = [
-  { type = "set_eq", path = "[].talk_id", values = ["talk_1022", "talk_1183", "talk_1536", "talk_2723", "talk_3441", "talk_43", "talk_5087", "talk_5702", "talk_734", "talk_7433"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_2259", "talk_7177", "talk_7433", "talk_8388"] },
 ]
 
 [[scenario]]
 id = "find_by_scripture.unnamed_verse_in_span"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 302 138:19 (conference talks); some citation in this chapter names scattered verses spanning 19 without naming it (D&C 138:19)"
+source = "core citation_verse rows for BookID 302 138:19 (conference talks); some citation in this chapter names scattered verses spanning 19 without naming it (D&C 138:19); no unloaded citation there"
 known_fail = "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, so a citation of scattered verses is reported for verses it does not name (D&C 138:18,31,42 is returned for 138:19: talks 3523, 7616, 7725). The citation's own verse list (core citation_verse) should decide"
 args = { book = "Sections", chapter = 138, verse_start = 19, limit = 100 }
 checks = [
@@ -52,7 +52,7 @@ checks = [
 [[scenario]]
 id = "find_by_scripture.chapter.alma_9"
 tool = "find_by_scripture"
-source = "core citation rows for BookID 213 chapter 9, conference talks only"
+source = "core citation rows for BookID 213 chapter 9, conference talks only; no unloaded citation in the chapter"
 args = { book = "Alma", chapter = 9, limit = 100 }
 checks = [
   { type = "set_eq", path = "[].talk_id", values = ["talk_107", "talk_1204", "talk_1319", "talk_3443", "talk_4102", "talk_4127", "talk_4257", "talk_4343", "talk_5006", "talk_5308", "talk_5378", "talk_5842", "talk_6736", "talk_7195", "talk_7252", "talk_7571", "talk_7828", "talk_7986", "talk_8090", "talk_8204", "talk_8254", "talk_8327", "talk_8390", "talk_8489"] },

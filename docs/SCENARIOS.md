@@ -14,7 +14,13 @@ would lock in today's behaviour, bugs included. Examples:
 - **Filters:** every result satisfies the filter, and `total` equals the db count.
 - **Text:** get_talk's header, paragraph count and first and last paragraph equal the data. Verse text, footnote
   markers, chapter summaries and cross-references equal scripture.db.
-- **Citations:** the talk sets and counts must match core.db's `citation` and `citation_verse` rows.
+- **Citations:** the talk sets and counts must match core.db's `citation` and `citation_verse` rows. Some core.db
+  citations have no anchor in the talk HTML, so the pipeline loads no record for them. The generator works out which
+  ones by running the pipeline's own citation step (`extractors/citations.process_talk_citations` over the
+  extractor's paragraphs; `Data.citation_gap`). Scenarios whose expected values come from Weaviate's citation records
+  (find_by_scripture, get_talk_citations, search `cites_scripture`) skip any verse, chapter or talk that one of these
+  citations touches. Only `corpus_stats.citations_total` and `get_talk_citations.unloaded` test the gap itself.
+  get_citing_talks and get_verse's citing counts read core.db, so they keep every citation.
 - **Refusals:** a bad id, an unknown book or an out-of-range verse gets a clean message, never a traceback.
 
 The dbs store no paragraphs. "The data" for paragraphs is what the pipeline's extractor
@@ -45,6 +51,9 @@ pipenv run python scripts/scenarios.py --target prod --only 'get_verse,search.fi
 SCI_SCENARIOS_TARGET=prod pipenv run python -m pytest tests/test_scenarios.py
 SCI_DB_DIR=/srv/projects/lds-sci-mcp/db pipenv run python scripts/scenarios_generate.py --db-dir /srv/projects/lds-sci-mcp/db
 ```
+
+The generator takes about 3 minutes. Most of that is the citation gap: it runs the pipeline's paragraph and citation
+extractors over every conference talk that has citations.
 
 - **`prod`** talks MCP over HTTP to the running server. Set `--url` or `SCI_SCENARIOS_URL` to use another address.
 - **`replica`** imports `server.py` into the runner's own process and talks to it through fastmcp's in-memory
@@ -96,6 +105,7 @@ pass. If the server or the data is wrong, keep the check and add the id to `KNOW
 |---|---|
 | `find_by_scripture.unnamed_verse_in_span` | find_by_scripture matches on a citation's verse_start..verse_end (MinVerse..MaxVerse) span. A citation of D&C 138:18,31,42 is therefore returned for 138:19 (talks 3523, 7616, 7725). The citation's own verse list should decide. Main has the same logic. |
 | `corpus_stats.citations_total` | 71 core.db citations across 35 conference talks have no anchor in the talk HTML, so no citation record is loaded for them (the pipeline warns "citation IDs in DB but not in HTML"). For example, talk 2723 has 13 citations in core.db and get_talk_citations returns none. find_by_scripture misses these talks; get_citing_talks has them. |
+| `get_talk_citations.unloaded` | Same data gap, seen through the tool. The generator picks the gap talk with the most citations where none of them is loaded. Today that is talk 2723: core.db has 13 citations for it, and get_talk_citations returns "No citations found". |
 | `search.phrase_hybrid.talk_2921` | Default hybrid search (alpha 0.7) misses an exact sentence that sits in a long paragraph. Keyword search ranks it first, but the vector side ranks unrelated paragraphs higher. The server's instructions tell agents to check quotes with this default. |
 | `search.phrase_grouped.talk_451` | `group_by_talk` is vector-only, so an exact sentence inside a long paragraph doesn't reach the top 5 talks. |
 | `find_by_scripture.abbreviation` (prod only) | The prod image was built 2026-11-16, before 8b17a11 (2026-11-19) made "D&C" and "1 Ne." resolve. On prod those return "No talks found". |

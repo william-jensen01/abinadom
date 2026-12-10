@@ -33,7 +33,7 @@ checks = [
 id = "corpus_stats.citations_total"
 tool = "corpus_stats"
 source = "core: citation rows of conference talks"
-known_fail = "71 core.db citations of 35 conference talks have no anchor in the talk's HTML, so the pipeline loads no citation record for them (it warns 'citation IDs in DB but not in HTML'); e.g. talk 2723 has 13 in core.db and get_talk_citations returns none. find_by_scripture misses those talks; get_citing_talks (core.db) has them"
+known_fail = "71 core.db citations of 35 conference talks have no anchor in the talk's HTML, so the pipeline loads no citation record for them (it warns 'citation IDs in DB but not in HTML'); e.g. talk 2723 has 13 in core.db and get_talk_citations returns none. find_by_scripture misses those talks; get_citing_talks (core.db) has them. Other citation scenarios leave these citations out (Data.citation_gap)"
 args = { collection = "citations" }
 checks = [
   { type = "num", path = "total", eq = 68642 },
