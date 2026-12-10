@@ -2,36 +2,36 @@
 # generator. Expected values come from the dbs; see each scenario's `source`.
 
 [[scenario]]
-id = "find_cross_references.prov_24_10"
+id = "find_cross_references.prov_20_1"
 tool = "find_cross_references"
-source = "scripture verse 17090: its footnotes with a non-study-help ref (outgoing); footnote_ref rows of other verses targeting it, by verse range or whole chapter (incoming)"
-args = { book = "Prov.", chapter = 24, verse = 10 }
+source = "scripture verse 16956: its footnotes with a non-study-help ref (outgoing); footnote_ref rows of other verses targeting it, by verse range or whole chapter (incoming)"
+args = { book = "Prov.", chapter = 20, verse = 1 }
 checks = [
-  { type = "eq", path = "reference", value = "Prov. 24:10" },
-  { type = "eq", path = "outgoing[].marker", value = ["10a"] },
-  { type = "set_eq", path = "incoming[].reference", values = ["1 Ne. 4:2", "D&C 89:20"] },
+  { type = "eq", path = "reference", value = "Prov. 20:1" },
+  { type = "eq", path = "outgoing[].marker", value = [] },
+  { type = "set_eq", path = "incoming[].reference", values = ["Alma 55:13", "D&C 89:7"] },
 ]
 
 [[scenario]]
-id = "find_cross_references.2_ne_1_17"
+id = "find_cross_references.2_ne_13_12"
 tool = "find_cross_references"
-source = "scripture verse 31737: its footnotes with a non-study-help ref (outgoing); footnote_ref rows of other verses targeting it, by verse range or whole chapter (incoming)"
-args = { book = "2 Ne.", chapter = 1, verse = 17 }
+source = "scripture verse 32051: its footnotes with a non-study-help ref (outgoing); footnote_ref rows of other verses targeting it, by verse range or whole chapter (incoming)"
+args = { book = "2 Ne.", chapter = 13, verse = 12 }
 checks = [
-  { type = "eq", path = "reference", value = "2 Ne. 1:17" },
-  { type = "eq", path = "outgoing[].marker", value = ["17a", "17b"] },
-  { type = "set_eq", path = "incoming[].reference", values = ["2 Ne. 5:10", "3 Ne. 9:9", "Ezek. 20:11", "Gen. 6:13", "Moses 1:12"] },
+  { type = "eq", path = "reference", value = "2 Ne. 13:12" },
+  { type = "eq", path = "outgoing[].marker", value = ["12a"] },
+  { type = "set_eq", path = "incoming[].reference", values = ["Isa. 3:1"] },
 ]
 
 [[scenario]]
-id = "find_cross_references.d_c_69_1"
+id = "find_cross_references.d_c_109_31"
 tool = "find_cross_references"
-source = "scripture verse 39299: its footnotes with a non-study-help ref (outgoing); footnote_ref rows of other verses targeting it, by verse range or whole chapter (incoming)"
-args = { book = "D&C", chapter = 69, verse = 1 }
+source = "scripture verse 40616: its footnotes with a non-study-help ref (outgoing); footnote_ref rows of other verses targeting it, by verse range or whole chapter (incoming)"
+args = { book = "D&C", chapter = 109, verse = 31 }
 checks = [
-  { type = "eq", path = "reference", value = "D&C 69:1" },
-  { type = "eq", path = "outgoing[].marker", value = ["1a"] },
-  { type = "set_eq", path = "incoming[].reference", values = ["D&C 68:32"] },
+  { type = "eq", path = "reference", value = "D&C 109:31" },
+  { type = "eq", path = "outgoing[].marker", value = ["31a"] },
+  { type = "set_eq", path = "incoming[].reference", values = ["1 Kgs. 8:23", "1 Kgs. 8:54", "1 Kgs. 9:1"] },
 ]
 
 [[scenario]]

@@ -9,7 +9,9 @@ derives each answer from the SQLite dbs (`core`, `content`, `scripture.db`) and 
 
 ## Layout
 
-- `scripts/scenarios_generate.py`: writes `scenarios/generated/<tool>.toml` (fixed seed); holds `KNOWN_FAIL`.
+- `scripts/scenarios_generate.py`: writes `scenarios/generated/<tool>.toml`; holds `KNOWN_FAIL`. Picks are stable
+  across releases: candidates are ranked by a hash of their stable id (talk id, book/chapter/verse), so a talk or
+  verse picked from release N is picked from N+1 while it still qualifies and no new candidate outranks it.
   Don't edit the generated files; rerun it (`--db-dir <db dir>`, ~3 minutes).
 - `scenarios/handwritten.toml` (paraphrases, `looser = true`), `scenarios/from_experience.toml` (your cases).
 - `scripts/scenarios.py`: the runner and the check types (`CHECKS`; a new one is a `@check("name")` function).
@@ -37,6 +39,18 @@ Add a `[[scenario]]` to `scenarios/from_experience.toml` (its commented example 
 
 Each full run is compared with the previous one of the same target: rank moves, changed totals, changed output
 (scores and tied-group order ignored). Drift is reported, never a failure.
+
+## New SCI release
+
+1. Load the new release into a replica (`/srv/projects/agent-replica`, `replica.py up`).
+2. Run the **old** scenarios against it (`--target replica`). Expect only totals to move (`corpus_stats.*`,
+   `search.sort.date_desc`, a verse or speaker the new talks cite); any other failure is a release or pipeline change
+   to investigate before going on.
+3. Regenerate (`scripts/scenarios_generate.py`), rerun on the replica, and review `git diff scenarios/` in the PR:
+   changes should be the new talks' and totals'. Checked by regenerating from a db copy without the latest
+   conference (37 talks): no pick moved; 10 of 98 scenarios changed, each a total or an expected set holding one of
+   those talks.
+4. Deploy, then run `--target prod`.
 
 ## known_fail
 

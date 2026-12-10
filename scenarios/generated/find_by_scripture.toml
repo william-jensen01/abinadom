@@ -2,60 +2,60 @@
 # generator. Expected values come from the dbs; see each scenario's `source`.
 
 [[scenario]]
-id = "find_by_scripture.verse.mosiah_1_6"
+id = "find_by_scripture.verse.mosiah_4_28"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 212 1:6, conference talks only; no unloaded citation (citation_gap) names or spans it"
-args = { book = "Mosiah", chapter = 1, verse_start = 6, limit = 100 }
+source = "core citation_verse rows for BookID 212 4:28, conference talks only; no unloaded citation (citation_gap) names or spans it"
+args = { book = "Mosiah", chapter = 4, verse_start = 28, limit = 100 }
 checks = [
-  { type = "set_eq", path = "[].talk_id", values = ["talk_4187", "talk_4700", "talk_4807", "talk_8880"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_1531", "talk_4859", "talk_6877", "talk_8295"] },
 ]
 
 [[scenario]]
-id = "find_by_scripture.verse.matt_6_1"
+id = "find_by_scripture.verse.matt_7_16"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 140 6:1, conference talks only; no unloaded citation (citation_gap) names or spans it"
-args = { book = "Matthew", chapter = 6, verse_start = 1, limit = 100 }
+source = "core citation_verse rows for BookID 140 7:16, conference talks only; no unloaded citation (citation_gap) names or spans it"
+args = { book = "Matthew", chapter = 7, verse_start = 16, limit = 100 }
 checks = [
-  { type = "set_eq", path = "[].talk_id", values = ["talk_3818", "talk_3901", "talk_4028", "talk_6901", "talk_8017", "talk_8062", "talk_8153", "talk_8242", "talk_8342", "talk_8725", "talk_8783"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_1279", "talk_1300", "talk_1319", "talk_1449", "talk_193", "talk_198", "talk_235", "talk_238", "talk_292", "talk_368", "talk_3903", "talk_4048", "talk_4196", "talk_5022", "talk_5750", "talk_5904", "talk_6053", "talk_6901", "talk_773", "talk_7950", "talk_8181", "talk_8425", "talk_8519", "talk_8663", "talk_8725", "talk_8783", "talk_8873"] },
 ]
 
 [[scenario]]
-id = "find_by_scripture.verse.ether_12_12"
+id = "find_by_scripture.verse.ether_12_36"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 218 12:12, conference talks only; no unloaded citation (citation_gap) names or spans it"
-args = { book = "Ether", chapter = 12, verse_start = 12, limit = 100 }
+source = "core citation_verse rows for BookID 218 12:36, conference talks only; no unloaded citation (citation_gap) names or spans it"
+args = { book = "Ether", chapter = 12, verse_start = 36, limit = 100 }
 checks = [
-  { type = "set_eq", path = "[].talk_id", values = ["talk_2681", "talk_2708", "talk_3582", "talk_607", "talk_6748", "talk_7111", "talk_7577", "talk_7713", "talk_7916", "talk_8257", "talk_8523", "talk_8799", "talk_8858"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_4637", "talk_5676", "talk_8551"] },
 ]
 
 [[scenario]]
 id = "find_by_scripture.abbreviation"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 302 133:56, conference talks only; no unloaded citation (citation_gap) names or spans it"
+source = "core citation_verse rows for BookID 302 20:21, conference talks only; no unloaded citation (citation_gap) names or spans it"
 known_fail = "the prod image (built 2026-11-16) predates 8b17a11 (2026-11-19), which resolves abbreviations like 'D&C' and '1 Ne.' to core book ids; on prod they return 'No talks found citing that scripture.'"
 known_fail_targets = ["prod"]
-args = { book = "D&C", chapter = 133, verse_start = 56, limit = 100 }
+args = { book = "D&C", chapter = 20, verse_start = 21, limit = 100 }
 checks = [
-  { type = "set_eq", path = "[].talk_id", values = ["talk_2259", "talk_7177", "talk_7433", "talk_8388"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_1545", "talk_3444", "talk_3900", "talk_4026", "talk_4101", "talk_4494", "talk_4654", "talk_5836", "talk_7433", "talk_7481", "talk_7795", "talk_8570", "talk_8691", "talk_8697", "talk_8715", "talk_8896"] },
 ]
 
 [[scenario]]
 id = "find_by_scripture.unnamed_verse_in_span"
 tool = "find_by_scripture"
-source = "core citation_verse rows for BookID 302 138:19 (conference talks); some citation in this chapter names scattered verses spanning 19 without naming it (D&C 138:19); no unloaded citation there"
-known_fail = "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, so a citation of scattered verses is reported for verses it does not name: for D&C 138:19 it adds talks 7725 (cites 18,31,42), 3523 (11-12,14,18,20,30-32) and 7616 (1,6,11,29). The citation's own verse list (core citation_verse) should decide"
-args = { book = "Sections", chapter = 138, verse_start = 19, limit = 100 }
+source = "core citation_verse rows for BookID 405 1:11 (conference talks); some citation in this chapter names scattered verses spanning 11 without naming it (JS—H 1:11); no unloaded citation there"
+known_fail = "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, so a citation of scattered verses is reported for verses it does not name: for JS—H 1:11 it adds talks 1352 (cites 10,13), 7576 (6,12) and 7577 (10,18). The citation's own verse list (core citation_verse) should decide"
+args = { book = "Joseph Smith—History", chapter = 1, verse_start = 11, limit = 100 }
 checks = [
-  { type = "set_eq", path = "[].talk_id", values = ["talk_168", "talk_3899", "talk_4181", "talk_4401", "talk_4776", "talk_4951", "talk_5387", "talk_5554", "talk_5682", "talk_6060", "talk_6379", "talk_6427", "talk_7122", "talk_7195", "talk_7406", "talk_7408", "talk_7433", "talk_7873", "talk_8003", "talk_8028", "talk_8031", "talk_8183", "talk_8348", "talk_8399", "talk_8677", "talk_8750", "talk_8866"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_1228", "talk_1272", "talk_1409", "talk_1519", "talk_1752", "talk_188", "talk_2604", "talk_4636", "talk_4645", "talk_5389", "talk_557", "talk_5918", "talk_6359", "talk_6579", "talk_6676", "talk_678", "talk_6882", "talk_7113", "talk_7194", "talk_7201", "talk_7604", "talk_7759", "talk_7760", "talk_8045", "talk_8065", "talk_8421", "talk_8428", "talk_8430", "talk_8599", "talk_8611", "talk_8697", "talk_8705", "talk_875", "talk_8787"] },
 ]
 
 [[scenario]]
-id = "find_by_scripture.chapter.alma_9"
+id = "find_by_scripture.chapter.alma_61"
 tool = "find_by_scripture"
-source = "core citation rows for BookID 213 chapter 9, conference talks only; no unloaded citation in the chapter"
-args = { book = "Alma", chapter = 9, limit = 100 }
+source = "core citation rows for BookID 213 chapter 61, conference talks only; no unloaded citation in the chapter"
+args = { book = "Alma", chapter = 61, limit = 100 }
 checks = [
-  { type = "set_eq", path = "[].talk_id", values = ["talk_107", "talk_1204", "talk_1319", "talk_3443", "talk_4102", "talk_4127", "talk_4257", "talk_4343", "talk_5006", "talk_5308", "talk_5378", "talk_5842", "talk_6736", "talk_7195", "talk_7252", "talk_7571", "talk_7828", "talk_7986", "talk_8090", "talk_8204", "talk_8254", "talk_8327", "talk_8390", "talk_8489"] },
+  { type = "set_eq", path = "[].talk_id", values = ["talk_1481", "talk_1611", "talk_2827", "talk_4047", "talk_7356", "talk_8300"] },
 ]
 
 [[scenario]]

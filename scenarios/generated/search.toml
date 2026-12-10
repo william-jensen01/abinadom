@@ -2,190 +2,182 @@
 # generator. Expected values come from the dbs; see each scenario's `source`.
 
 [[scenario]]
-id = "search.phrase_keyword.talk_249"
+id = "search.phrase_keyword.talk_766"
 tool = "search"
-source = "sentence of talk 249 (1946) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "It is not a thing by itself to be picked up casually; but it is the fruit of something precedent.", collection = "paragraphs", limit = 5, alpha = 0.0 }
+source = "sentence of talk 766 (1955) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+args = { query = "He raised his club and drove the ball way down the fairway, and when he finally found it, it was in the center of a large anthill.", collection = "paragraphs", limit = 5, alpha = 0.0 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_249", k = 3, contains = { snippet = "It is not a thing by itself to be picked up casually; but it is the fruit of something precedent." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_766", k = 3, contains = { snippet = "He raised his club and drove the ball way down the fairway, and when he finally found it, it was in the center of a large anthill." } },
 ]
 
 [[scenario]]
-id = "search.phrase_hybrid.talk_451"
+id = "search.phrase_hybrid.talk_1317"
 tool = "search"
-source = "sentence of talk 451 (1950) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "I do not know what degree of repentance would be required of us to avert some of the things that might be imminent or at least remote possibilities.", collection = "paragraphs", limit = 5 }
+source = "sentence of talk 1317 (1964) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+known_fail = "default hybrid search (alpha 0.7) misses an exact sentence of talk 1317 (in an 855-char paragraph; the talk's average is 322): keyword search (alpha 0) ranks it first, the vector side (alpha 1) ranks unrelated paragraphs higher. The server's instructions tell agents to check a quote by searching paragraphs, which uses this default"
+args = { query = "While this story is only a fantasy, it contains the germ of a great possibility.", collection = "paragraphs", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_451", k = 3, contains = { snippet = "I do not know what degree of repentance would be required of us to avert some of the things that might be imminent or at least remote possibilities." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1317", k = 3, contains = { snippet = "While this story is only a fantasy, it contains the germ of a great possibility." } },
 ]
 
 [[scenario]]
-id = "search.phrase_keyword.talk_1634"
+id = "search.phrase_keyword.talk_2846"
 tool = "search"
-source = "sentence of talk 1634 (1968) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "But the philosopher, is correct in assessing it treason to do the right thing for the wrong reason because it is an essential betrayal to the security of the soul.", collection = "paragraphs", limit = 5, alpha = 0.0 }
+source = "sentence of talk 2846 (1976) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+args = { query = "It is a love that forgives and forgets, a love that lifts and blesses.", collection = "paragraphs", limit = 5, alpha = 0.0 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_1634", k = 3, contains = { snippet = "But the philosopher, is correct in assessing it treason to do the right thing for the wrong reason because it is an essential betrayal to the security of the soul." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_2846", k = 3, contains = { snippet = "It is a love that forgives and forgets, a love that lifts and blesses." } },
 ]
 
 [[scenario]]
-id = "search.phrase_hybrid.talk_2921"
+id = "search.phrase_hybrid.talk_3456"
 tool = "search"
-source = "sentence of talk 2921 (1977) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-known_fail = "default hybrid search (alpha 0.7) misses an exact sentence of talk 2921 (in a long paragraph): keyword search (alpha 0) ranks it first, the vector side ranks unrelated paragraphs higher. The server's instructions tell agents to check a quote by searching paragraphs, which uses this default"
-args = { query = "One day we succeeded, but we soon found that we had on the end of the rope a bundle of fury that we couldn’t manage.", collection = "paragraphs", limit = 5 }
+source = "sentence of talk 3456 (1980) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+known_fail = "default hybrid search (alpha 0.7) ranks an exact sentence of talk 3456 (in a 679-char paragraph) 4th: keyword search (alpha 0) ranks it first, the vector side (alpha 1) puts talks 2525, 3125 and 2600 ahead. Same weakness as search.phrase_hybrid.talk_1317"
+args = { query = "Are there old dilapidated barns and outbuildings, or are the properties neatly maintained and fenced?", collection = "paragraphs", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_2921", k = 3, contains = { snippet = "One day we succeeded, but we soon found that we had on the end of the rope a bundle of fury that we couldn’t manage." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3456", k = 3, contains = { snippet = "Are there old dilapidated barns and outbuildings, or are the properties neatly maintained and fenced?" } },
 ]
 
 [[scenario]]
-id = "search.phrase_keyword.talk_3510"
+id = "search.phrase_keyword.talk_6147"
 tool = "search"
-source = "sentence of talk 3510 (1981) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "And you remember how Moses’ mother saved his life by making a basket of bulrushes and putting him in the river and how Pharaoh’s daughter took him out and cared for him.", collection = "paragraphs", limit = 5, alpha = 0.0 }
+source = "sentence of talk 6147 (1998) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+args = { query = "In a society of unstable values and confusing voices, testimony can be the means by which parents give children an anchor for their faith.", collection = "paragraphs", limit = 5, alpha = 0.0 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_3510", k = 3, contains = { snippet = "And you remember how Moses’ mother saved his life by making a basket of bulrushes and putting him in the river and how Pharaoh’s daughter took him out and cared for him." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6147", k = 3, contains = { snippet = "In a society of unstable values and confusing voices, testimony can be the means by which parents give children an anchor for their faith." } },
 ]
 
 [[scenario]]
-id = "search.phrase_hybrid.talk_4870"
+id = "search.phrase_hybrid.talk_6810"
 tool = "search"
-source = "sentence of talk 4870 (1990) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "However, she said, “You don’t often meet someone of the caliber of Elder Wilson.”", collection = "paragraphs", limit = 5 }
+source = "sentence of talk 6810 (2003) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+args = { query = "Professional advancement, increased income, bigger homes, or newer cars and recreational equipment do not bring lasting peace and happiness.", collection = "paragraphs", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_4870", k = 3, contains = { snippet = "However, she said, “You don’t often meet someone of the caliber of Elder Wilson.”" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6810", k = 3, contains = { snippet = "Professional advancement, increased income, bigger homes, or newer cars and recreational equipment do not bring lasting peace and happiness." } },
 ]
 
 [[scenario]]
-id = "search.phrase_keyword.talk_6972"
+id = "search.phrase_keyword.talk_7741"
 tool = "search"
-source = "sentence of talk 6972 (2004) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "Now they were devoting their considerable gifts to planning dinner that evening and sharing housekeeping ideas.", collection = "paragraphs", limit = 5, alpha = 0.0 }
+source = "sentence of talk 7741 (2010) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+args = { query = "An elderly Danish brother was called to teach a class of rowdy boys.", collection = "paragraphs", limit = 5, alpha = 0.0 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_6972", k = 3, contains = { snippet = "Now they were devoting their considerable gifts to planning dinner that evening and sharing housekeeping ideas." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7741", k = 3, contains = { snippet = "An elderly Danish brother was called to teach a class of rowdy boys." } },
 ]
 
 [[scenario]]
-id = "search.phrase_hybrid.talk_7725"
+id = "search.phrase_hybrid.talk_8822"
 tool = "search"
-source = "sentence of talk 7725 (2010) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "The new FamilySearch system enables a consultant to perform all needed computer functions for you, including preparing names for the temple.", collection = "paragraphs", limit = 5 }
+source = "sentence of talk 8822 (2025) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
+args = { query = "Many of them, either personally or through their loved ones, had endured indescribable trials, including kidnappings, homicides, and other heartbreaking tragedies.", collection = "paragraphs", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7725", k = 3, contains = { snippet = "The new FamilySearch system enables a consultant to perform all needed computer functions for you, including preparing names for the temple." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8822", k = 3, contains = { snippet = "Many of them, either personally or through their loved ones, had endured indescribable trials, including kidnappings, homicides, and other heartbreaking tragedies." } },
 ]
 
 [[scenario]]
-id = "search.phrase_keyword.talk_8589"
+id = "search.phrase_grouped.talk_1317"
 tool = "search"
-source = "sentence of talk 8589 (2022) paragraph text (extractor over content talkbody); its wording occurs in no other talkbody.TextMinimal"
-args = { query = "As the great Mediator and Advocate with the Father, Christ sanctifies and restores broken relationships—most important, our relationship with God.", collection = "paragraphs", limit = 5, alpha = 0.0 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_8589", k = 3, contains = { snippet = "As the great Mediator and Advocate with the Father, Christ sanctifies and restores broken relationships—most important, our relationship with God." } },
-]
-
-[[scenario]]
-id = "search.phrase_grouped.talk_451"
-tool = "search"
-source = "sentence of talk 451 paragraph text; occurs in no other talk"
-known_fail = "group_by_talk is vector-only: an exact sentence of talk 451, inside a long paragraph, is not in the top 5 talks (keyword search ranks it first)"
+source = "sentence of talk 1317 paragraph text; occurs in no other talk"
+known_fail = "group_by_talk is vector-only: an exact sentence of talk 1317, inside a long paragraph, is not in the top 5 talks (keyword search ranks it first)"
 looser = true
-args = { query = "I do not know what degree of repentance would be required of us to avert some of the things that might be imminent or at least remote possibilities.", collection = "paragraphs", group_by_talk = true, limit = 5 }
+args = { query = "While this story is only a fantasy, it contains the germ of a great possibility.", collection = "paragraphs", group_by_talk = true, limit = 5 }
 checks = [
-  { type = "in_top", path = "groups", key = "talk_id", value = "talk_451", k = 5 },
+  { type = "in_top", path = "groups", key = "talk_id", value = "talk_1317", k = 5 },
 ]
 
 [[scenario]]
-id = "search.title.talk_1722"
+id = "search.title.talk_1670"
 tool = "search"
-source = "core talk 1722 title; no other conference talk has this title"
-args = { query = "Godless Forces Threaten Us", collection = "talks", alpha = 0.0, query_properties = ["title"], limit = 5 }
+source = "core talk 1670 title; no other conference talk has this title"
+args = { query = "Our Path in Today's World", collection = "talks", alpha = 0.0, query_properties = ["title"], limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_1722", k = 3 },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1670", k = 3 },
 ]
 
 [[scenario]]
-id = "search.title.talk_7921"
+id = "search.title.talk_8381"
 tool = "search"
-source = "core talk 7921 title; no other conference talk has this title"
-args = { query = "Is Faith in the Atonement of Jesus Christ Written in Our Hearts?", collection = "talks", alpha = 0.0, query_properties = ["title"], limit = 5 }
+source = "core talk 8381 title; no other conference talk has this title"
+args = { query = "Christ: The Light That Shines in Darkness", collection = "talks", alpha = 0.0, query_properties = ["title"], limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7921", k = 3 },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8381", k = 3 },
 ]
 
 [[scenario]]
-id = "search.filter_speaker.moyle"
+id = "search.filter_speaker.clark_jr"
 tool = "search"
-source = "core: 35 conference talks by speaker 'Henry D. Moyle'; no other speaker's name contains 'Moyle'"
-args = { query = "", collection = "talks", speaker = "Moyle", limit = 20 }
+source = "core: 69 conference talks by speaker 'J. Reuben Clark, Jr.'; no other speaker's name contains 'Clark, Jr.'"
+args = { query = "", collection = "talks", speaker = "Clark, Jr.", limit = 20 }
 checks = [
-  { type = "num", path = "total", eq = 35 },
-  { type = "all", path = "results[].speaker_name", op = "eq", value = "Henry D. Moyle" },
+  { type = "num", path = "total", eq = 69 },
+  { type = "all", path = "results[].speaker_name", op = "eq", value = "J. Reuben Clark, Jr." },
   { type = "len", path = "results", eq = 20 },
 ]
 
 [[scenario]]
-id = "search.filter_speaker_query.moyle"
+id = "search.filter_speaker_query.clark_jr"
 tool = "search"
-source = "core: the 35 conference talks by 'Henry D. Moyle'"
-args = { query = "the Savior's love", collection = "paragraphs", speaker = "Moyle", limit = 10 }
+source = "core: the 69 conference talks by 'J. Reuben Clark, Jr.'"
+args = { query = "the Savior's love", collection = "paragraphs", speaker = "Clark, Jr.", limit = 10 }
 checks = [
-  { type = "all", path = "results[].speaker_name", op = "eq", value = "Henry D. Moyle" },
-  { type = "within", path = "results[].talk_id", values = ["talk_294", "talk_302", "talk_320", "talk_354", "talk_387", "talk_433", "talk_459", "talk_482", "talk_532", "talk_573", "talk_614", "talk_651", "talk_676", "talk_725", "talk_769", "talk_825", "talk_874", "talk_888", "talk_928", "talk_957", "talk_1007", "talk_1036", "talk_1039", "talk_1051", "talk_1062", "talk_1087", "talk_1106", "talk_1140", "talk_1158", "talk_1204", "talk_1207", "talk_1236", "talk_1238", "talk_1260", "talk_1269"] },
+  { type = "all", path = "results[].speaker_name", op = "eq", value = "J. Reuben Clark, Jr." },
+  { type = "within", path = "results[].talk_id", values = ["talk_43", "talk_68", "talk_73", "talk_100", "talk_117", "talk_127", "talk_129", "talk_155", "talk_157", "talk_164", "talk_176", "talk_187", "talk_190", "talk_208", "talk_217", "talk_229", "talk_237", "talk_262", "talk_283", "talk_318", "talk_339", "talk_347", "talk_361", "talk_375", "talk_401", "talk_404", "talk_426", "talk_437", "talk_453", "talk_464", "talk_467", "talk_483", "talk_495", "talk_510", "talk_522", "talk_528", "talk_540", "talk_562", "talk_584", "talk_586", "talk_606", "talk_616", "talk_634", "talk_636", "talk_665", "talk_688", "talk_693", "talk_726", "talk_749", "talk_756", "talk_789", "talk_801", "talk_818", "talk_831", "talk_867", "talk_869", "talk_889", "talk_899", "talk_923", "talk_934", "talk_958", "talk_968", "talk_980", "talk_992", "talk_1026", "talk_1037", "talk_1052", "talk_1058", "talk_1107"] },
 ]
 
 [[scenario]]
-id = "search.filter_speaker.uchtdorf"
+id = "search.filter_speaker.dalton"
 tool = "search"
-source = "core: 75 conference talks by speaker 'Dieter F. Uchtdorf'; no other speaker's name contains 'Uchtdorf'"
-args = { query = "", collection = "talks", speaker = "Uchtdorf", limit = 20 }
+source = "core: 16 conference talks by speaker 'Elaine S. Dalton'; no other speaker's name contains 'Dalton'"
+args = { query = "", collection = "talks", speaker = "Dalton", limit = 20 }
 checks = [
-  { type = "num", path = "total", eq = 75 },
-  { type = "all", path = "results[].speaker_name", op = "eq", value = "Dieter F. Uchtdorf" },
-  { type = "len", path = "results", eq = 20 },
+  { type = "num", path = "total", eq = 16 },
+  { type = "all", path = "results[].speaker_name", op = "eq", value = "Elaine S. Dalton" },
+  { type = "len", path = "results", eq = 16 },
 ]
 
 [[scenario]]
-id = "search.filter_speaker_query.uchtdorf"
+id = "search.filter_speaker_query.dalton"
 tool = "search"
-source = "core: the 75 conference talks by 'Dieter F. Uchtdorf'"
-args = { query = "the Savior's love", collection = "paragraphs", speaker = "Uchtdorf", limit = 10 }
+source = "core: the 16 conference talks by 'Elaine S. Dalton'"
+args = { query = "the Savior's love", collection = "paragraphs", speaker = "Dalton", limit = 10 }
 checks = [
-  { type = "all", path = "results[].speaker_name", op = "eq", value = "Dieter F. Uchtdorf" },
-  { type = "within", path = "results[].talk_id", values = ["talk_5540", "talk_6727", "talk_7046", "talk_7110", "talk_7206", "talk_7264", "talk_7339", "talk_7432", "talk_7481", "talk_7567", "talk_7570", "talk_7595", "talk_7605", "talk_7624", "talk_7642", "talk_7645", "talk_7668", "talk_7679", "talk_7716", "talk_7719", "talk_7736", "talk_7743", "talk_7754", "talk_7795", "talk_7798", "talk_7815", "talk_7822", "talk_7833", "talk_7866", "talk_7869", "talk_7893", "talk_7904", "talk_7941", "talk_7944", "talk_7961", "talk_7968", "talk_7979", "talk_8016", "talk_8019", "talk_8043", "talk_8054", "talk_8074", "talk_8094", "talk_8103", "talk_8114", "talk_8115", "talk_8131", "talk_8169", "talk_8177", "talk_8188", "talk_8189", "talk_8204", "talk_8242", "talk_8250", "talk_8261", "talk_8262", "talk_8277", "talk_8325", "talk_8341", "talk_8365", "talk_8416", "talk_8456", "talk_8473", "talk_8495", "talk_8553", "talk_8601", "talk_8604", "talk_8651", "talk_8693", "talk_8720", "talk_8762", "talk_8781", "talk_8807", "talk_8852", "talk_8897"] },
+  { type = "all", path = "results[].speaker_name", op = "eq", value = "Elaine S. Dalton" },
+  { type = "within", path = "results[].talk_id", values = ["talk_6833", "talk_6984", "talk_7051", "talk_7133", "talk_7285", "talk_7336", "talk_7437", "talk_7586", "talk_7611", "talk_7660", "talk_7735", "talk_7777", "talk_7839", "talk_7885", "talk_7928", "talk_7960"] },
 ]
 
 [[scenario]]
-id = "search.filter_conference.1959_October"
+id = "search.filter_conference.1960_April"
 tool = "search"
-source = "core: 33 conference_talk rows in the October 1959 conference (Annual S)"
-args = { query = "", collection = "talks", year = 1959, season = "October", limit = 20 }
-checks = [
-  { type = "num", path = "total", eq = 33 },
-  { type = "all", path = "results[].conference_year", op = "eq", value = 1959 },
-  { type = "all", path = "results[].conference_month", op = "eq", value = "October" },
-  { type = "within", path = "results[].talk_id", values = ["talk_1018", "talk_1019", "talk_1020", "talk_1021", "talk_1022", "talk_1023", "talk_1024", "talk_1025", "talk_1026", "talk_1027", "talk_1028", "talk_1029", "talk_1030", "talk_1031", "talk_1032", "talk_1033", "talk_1034", "talk_1035", "talk_1036", "talk_1037", "talk_1038", "talk_1039", "talk_1040", "talk_1041", "talk_1042", "talk_1043", "talk_1044", "talk_1045", "talk_1046", "talk_1047", "talk_1048", "talk_1049", "talk_1050"] },
-]
-
-[[scenario]]
-id = "search.filter_conference.2023_October"
-tool = "search"
-source = "core: 32 conference_talk rows in the October 2023 conference (Annual S)"
-args = { query = "", collection = "talks", year = 2023, season = "October", limit = 20 }
+source = "core: 32 conference_talk rows in the April 1960 conference (Annual A)"
+args = { query = "", collection = "talks", year = 1960, season = "April", limit = 20 }
 checks = [
   { type = "num", path = "total", eq = 32 },
-  { type = "all", path = "results[].conference_year", op = "eq", value = 2023 },
-  { type = "all", path = "results[].conference_month", op = "eq", value = "October" },
-  { type = "within", path = "results[].talk_id", values = ["talk_8671", "talk_8672", "talk_8673", "talk_8674", "talk_8675", "talk_8676", "talk_8677", "talk_8678", "talk_8679", "talk_8680", "talk_8681", "talk_8682", "talk_8683", "talk_8684", "talk_8685", "talk_8686", "talk_8687", "talk_8688", "talk_8689", "talk_8690", "talk_8691", "talk_8692", "talk_8693", "talk_8694", "talk_8695", "talk_8696", "talk_8697", "talk_8698", "talk_8699", "talk_8700", "talk_8701", "talk_8702"] },
+  { type = "all", path = "results[].conference_year", op = "eq", value = 1960 },
+  { type = "all", path = "results[].conference_month", op = "eq", value = "April" },
+  { type = "within", path = "results[].talk_id", values = ["talk_1051", "talk_1052", "talk_1053", "talk_1054", "talk_1055", "talk_1056", "talk_1057", "talk_1058", "talk_1059", "talk_1060", "talk_1061", "talk_1062", "talk_1063", "talk_1064", "talk_1065", "talk_1066", "talk_1067", "talk_1068", "talk_1069", "talk_1070", "talk_1071", "talk_1072", "talk_1073", "talk_1074", "talk_1075", "talk_1076", "talk_1077", "talk_1078", "talk_1079", "talk_1080", "talk_1081", "talk_1082"] },
 ]
 
 [[scenario]]
-id = "search.filter_session.1989.priesthood"
+id = "search.filter_conference.2003_April"
 tool = "search"
-source = "core: 11 conference talks in 1989 sessions with conf_session.Abbr 'Priesthood'"
-args = { query = "", collection = "talks", year = 1989, session = "Priesthood", limit = 20 }
+source = "core: 39 conference_talk rows in the April 2003 conference (Annual A)"
+args = { query = "", collection = "talks", year = 2003, season = "April", limit = 20 }
 checks = [
-  { type = "num", path = "total", eq = 11 },
-  { type = "within", path = "results[].talk_id", values = ["talk_4710", "talk_4711", "talk_4712", "talk_4713", "talk_4714", "talk_4787", "talk_4788", "talk_4789", "talk_4790", "talk_4791", "talk_4792"] },
+  { type = "num", path = "total", eq = 39 },
+  { type = "all", path = "results[].conference_year", op = "eq", value = 2003 },
+  { type = "all", path = "results[].conference_month", op = "eq", value = "April" },
+  { type = "within", path = "results[].talk_id", values = ["talk_6800", "talk_6801", "talk_6802", "talk_6803", "talk_6804", "talk_6805", "talk_6806", "talk_6807", "talk_6808", "talk_6809", "talk_6810", "talk_6811", "talk_6812", "talk_6813", "talk_6814", "talk_6815", "talk_6816", "talk_6817", "talk_6818", "talk_6819", "talk_6820", "talk_6821", "talk_6822", "talk_6823", "talk_6824", "talk_6825", "talk_6826", "talk_6827", "talk_6828", "talk_6829", "talk_6830", "talk_6831", "talk_6832", "talk_6833", "talk_6834", "talk_6835", "talk_6836", "talk_6837", "talk_6838"] },
+]
+
+[[scenario]]
+id = "search.filter_session.2014.priesthood_session"
+tool = "search"
+source = "core: 12 conference talks in 2014 sessions with conf_session.Abbr 'Priesthood Session'"
+args = { query = "", collection = "talks", year = 2014, session = "Priesthood Session", limit = 20 }
+checks = [
+  { type = "num", path = "total", eq = 12 },
+  { type = "within", path = "results[].talk_id", values = ["talk_8013", "talk_8014", "talk_8015", "talk_8016", "talk_8017", "talk_8018", "talk_8051", "talk_8052", "talk_8053", "talk_8054", "talk_8055", "talk_8056"] },
 ]
 
 [[scenario]]
@@ -249,48 +241,48 @@ checks = [
 ]
 
 [[scenario]]
-id = "search.verse_text.luke_21_25"
+id = "search.verse_text.luke_17_14"
 tool = "search"
-source = "scripture verse 25852 (Luke 21:25) text; no other verse has the same text"
-args = { query = "And there shall be signs in the sun, and in the moon, and in the stars; and upon the earth distress of nations, with perplexity; the sea and the waves roaring;", collection = "scripture_verses", alpha = 0.0, limit = 5 }
+source = "scripture verse 25666 (Luke 17:14) text; no other verse has the same text"
+args = { query = "And when he saw them, he said unto them, Go shew yourselves unto the priests. And it came to pass, that, as they went, they were cleansed.", collection = "scripture_verses", alpha = 0.0, limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "reference", value = "Luke 21:25", k = 3, contains = { snippet = "And there shall be signs in the sun, and in the moon, and in the stars; and upon the earth distress of nations, with perplexity; the sea and the waves roaring;" } },
+  { type = "in_top", path = "results", key = "reference", value = "Luke 17:14", k = 3, contains = { snippet = "And when he saw them, he said unto them, Go shew yourselves unto the priests. And it came to pass, that, as they went, they were cleansed." } },
 ]
 
 [[scenario]]
-id = "search.verse_text.alma_32_32"
+id = "search.verse_text.alma_52_21"
 tool = "search"
-source = "scripture verse 34572 (Alma 32:32) text; no other verse has the same text"
-args = { query = "Therefore, if a seed groweth it is good, but if it groweth not, behold it is not good, therefore it is cast away.", collection = "scripture_verses", alpha = 0.0, limit = 5 }
+source = "scripture verse 35178 (Alma 52:21) text; no other verse has the same text"
+args = { query = "And it came to pass that Moroni, having no hopes of meeting them upon fair grounds, therefore, he resolved upon a plan that he might decoy the Lamanites out of their strongholds.", collection = "scripture_verses", alpha = 0.0, limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "reference", value = "Alma 32:32", k = 3, contains = { snippet = "Therefore, if a seed groweth it is good, but if it groweth not, behold it is not good, therefore it is cast away." } },
+  { type = "in_top", path = "results", key = "reference", value = "Alma 52:21", k = 3, contains = { snippet = "And it came to pass that Moroni, having no hopes of meeting them upon fair grounds, therefore, he resolved upon a plan that he might decoy the Lamanites out of their strongholds." } },
 ]
 
 [[scenario]]
-id = "search.verse_text.d_c_52_4"
+id = "search.verse_text.d_c_124_4"
 tool = "search"
-source = "scripture verse 38868 (D&C 52:4) text; no other verse has the same text"
-args = { query = "And inasmuch as they are faithful unto me, it shall be made known unto them what they shall do;", collection = "scripture_verses", alpha = 0.0, limit = 5 }
+source = "scripture verse 40864 (D&C 124:4) text; no other verse has the same text"
+args = { query = "Let it be written in the spirit of meekness and by the power of the Holy Ghost, which shall be in you at the time of the writing of the same;", collection = "scripture_verses", alpha = 0.0, limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "reference", value = "D&C 52:4", k = 3, contains = { snippet = "And inasmuch as they are faithful unto me, it shall be made known unto them what they shall do;" } },
+  { type = "in_top", path = "results", key = "reference", value = "D&C 124:4", k = 3, contains = { snippet = "Let it be written in the spirit of meekness and by the power of the Holy Ghost, which shall be in you at the time of the writing of the same;" } },
 ]
 
 [[scenario]]
-id = "search.chapter_summary.jer_49"
+id = "search.chapter_summary.3_ne_16"
 tool = "search"
-source = "scripture chapter 796 (Jer. 49) summary, first clause; unique among chapter summaries"
-args = { query = "Judgment and destruction will come upon the people of Ammon, Edom, Kedar, Hazor, and Elam.", collection = "scripture_chapters", alpha = 0.0, limit = 5 }
+source = "scripture chapter 1390 (3 Ne. 16) summary, first clause; unique among chapter summaries"
+args = { query = "Jesus will visit others of the lost sheep of Israel", collection = "scripture_chapters", alpha = 0.0, limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "reference", value = "Jer. 49", k = 3 },
+  { type = "in_top", path = "results", key = "reference", value = "3 Ne. 16", k = 3 },
 ]
 
 [[scenario]]
-id = "search.chapter_summary.3_ne_14"
+id = "search.chapter_summary.ps_18"
 tool = "search"
-source = "scripture chapter 1388 (3 Ne. 14) summary, first clause; unique among chapter summaries"
-args = { query = "Jesus commands: Judge not; ask of God; beware of false prophets", collection = "scripture_chapters", alpha = 0.0, limit = 5 }
+source = "scripture chapter 498 (Ps. 18) summary, first clause; unique among chapter summaries"
+args = { query = "David praises the Lord for His greatness and preserving care", collection = "scripture_chapters", alpha = 0.0, limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "reference", value = "3 Ne. 14", k = 3 },
+  { type = "in_top", path = "results", key = "reference", value = "Ps. 18", k = 3 },
 ]
 
 [[scenario]]

@@ -2,8 +2,10 @@
 
     pipenv run python scripts/scenarios_generate.py [--db-dir /srv/projects/lds-sci-mcp/db] [--seed 55]
 
-Writes scenarios/generated/<tool>.toml (one file per tool, replaced on every run). Sampling is deterministic (a
-fixed seed) and spread over decades, speakers and books. Each scenario's `source` says which rows its expected
+Writes scenarios/generated/<tool>.toml (one file per tool, replaced on every run). Sampling is spread over decades,
+speakers and books and stable across SCI releases: candidates are ranked by a hash of the seed and their stable id
+(talk id, book/chapter/verse; see Pick), never by list position, so an item picked from one release is picked from
+the next too while it still qualifies and no new item outranks it. Each scenario's `source` says which rows its expected
 values came from. Paragraphs are not stored in the dbs: they are what the pipeline's extractor
 (extractors/paragraphs.process_talk_paragraphs) makes of talkbody.TextRaw, minus annotation paragraphs, as the
 loader does. Citation records likewise: core citations with no anchor in the talk HTML are never loaded
@@ -18,7 +20,7 @@ import argparse
 import json
 import logging
 import os
-import random
+import hashlib
 import re
 import sqlite3
 import sys
@@ -45,18 +47,23 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
         "data gap as corpus_stats.citations_total"),
     "find_by_scripture.unnamed_verse_in_span": (
         "find_by_scripture matches a citation whose verse_start..verse_end (core MinVerse..MaxVerse) spans the verse, "
-        "so a citation of scattered verses is reported for verses it does not name: for D&C 138:19 it adds talks 7725 "
-        "(cites 18,31,42), 3523 (11-12,14,18,20,30-32) and 7616 (1,6,11,29). The citation's own verse list "
-        "(core citation_verse) should decide"),
+        "so a citation of scattered verses is reported for verses it does not name: for JS—H 1:11 it adds talks 1352 "
+        "(cites 10,13), 7576 (6,12) and 7577 (10,18). The citation's own verse list (core citation_verse) should "
+        "decide"),
     "find_by_scripture.abbreviation": (
         "the prod image (built 2026-11-16) predates 8b17a11 (2026-11-19), which resolves abbreviations like 'D&C' "
         "and '1 Ne.' to core book ids; on prod they return 'No talks found citing that scripture.'", ["prod"]),
-    "search.phrase_hybrid.talk_2921": (
-        "default hybrid search (alpha 0.7) misses an exact sentence of talk 2921 (in a long paragraph): keyword "
-        "search (alpha 0) ranks it first, the vector side ranks unrelated paragraphs higher. The server's "
-        "instructions tell agents to check a quote by searching paragraphs, which uses this default"),
-    "search.phrase_grouped.talk_451": (
-        "group_by_talk is vector-only: an exact sentence of talk 451, inside a long paragraph, is not in the top 5 "
+    "search.phrase_hybrid.talk_1317": (
+        "default hybrid search (alpha 0.7) misses an exact sentence of talk 1317 (in an 855-char paragraph; the "
+        "talk's average is 322): keyword search (alpha 0) ranks it first, the vector side (alpha 1) ranks unrelated "
+        "paragraphs higher. The server's instructions tell agents to check a quote by searching paragraphs, which "
+        "uses this default"),
+    "search.phrase_hybrid.talk_3456": (
+        "default hybrid search (alpha 0.7) ranks an exact sentence of talk 3456 (in a 679-char paragraph) 4th: "
+        "keyword search (alpha 0) ranks it first, the vector side (alpha 1) puts talks 2525, 3125 and 2600 ahead. "
+        "Same weakness as search.phrase_hybrid.talk_1317"),
+    "search.phrase_grouped.talk_1317": (
+        "group_by_talk is vector-only: an exact sentence of talk 1317, inside a long paragraph, is not in the top 5 "
         "talks (keyword search ranks it first)"),
 }
 
@@ -262,19 +269,44 @@ def sc(id_, tool, args, checks, source, **extra):
     return s
 
 
-def by_decade(talks, rng, per=1, decades=range(1940, 2030, 10), pred=lambda r: True):
+class Pick:
+    """Stable sampling: candidates are ranked by sha256(seed, label, the candidate's stable id) and the lowest wins.
+    A release that adds rows changes a pick only if a new candidate outranks it or it stops qualifying; list order
+    and pool size don't matter (a seeded RNG over list positions would reshuffle every pick when rows are added).
+    `key` must give an id that names the item across releases (talk id, book/chapter/verse), never a count."""
+
+    def __init__(self, seed: str):
+        self.seed = seed
+
+    def order(self, items, key, label: str) -> list:
+        h = lambda x: hashlib.sha256(f"{self.seed}:{label}:{key(x)!r}".encode()).digest()
+        return sorted(items, key=h)
+
+    def one(self, items, key, label: str):
+        items = list(items)
+        if not items:
+            raise SystemExit(f"no candidates for {label}")
+        return self.order(items, key, label)[0]
+
+    def some(self, items, n: int, key, label: str) -> list:
+        return self.order(items, key, label)[:n]
+
+
+TALK = lambda r: r["ID"]
+
+
+def by_decade(talks, pick: Pick, label: str, per=1, decades=range(1940, 2030, 10), pred=lambda r: True):
     buckets = defaultdict(list)
     for r in talks:
         if pred(r):
             buckets[r["Year"] // 10 * 10].append(r)
     out = []
     for d in decades:
-        if buckets[d]:
-            out += rng.sample(buckets[d], min(per, len(buckets[d])))
+        out += pick.some(buckets[d], per, TALK, f"{label}:{d}")
     return out
 
 
-def distinctive_sentence(d: Data, talk_id: int, rng) -> str | None:
+def distinctive_sentence(d: Data, talk_id: int, pick: Pick) -> str | None:
     """A sentence of the talk (60–170 chars) whose wording occurs in no other talk body and that has at least two
     rare words (4+ letters, in at most 1% of talk bodies): keyword search ranks by words, not phrases, so a sentence of
     only common words is not a fair lookup."""
@@ -287,7 +319,7 @@ def distinctive_sentence(d: Data, talk_id: int, rng) -> str | None:
             if (60 <= len(s) <= 170 and len(norm(s).split()) >= 10 and s[:1].isupper()
                     and not re.search(r"[\d()\[\]]", s)):
                 cands.append(s)
-    rng.shuffle(cands)
+    cands = pick.order(cands, lambda s: s, f"sentence:{talk_id}")
     df, n_docs = d.doc_freq(), len(d.minimal_texts())
     cands = [s for s in cands if sum(len(w) >= 4 and w.isalpha() and df[w] <= 0.01 * n_docs
                                      for w in set(norm(s).split())) >= 2]
@@ -297,9 +329,9 @@ def distinctive_sentence(d: Data, talk_id: int, rng) -> str | None:
     return None
 
 
-def gen_get_talk(d: Data, rng, talks) -> list:
+def gen_get_talk(d: Data, pick: Pick, talks) -> list:
     out = []
-    picks = by_decade(talks, rng, decades=(1940, 1960, 1980, 2000, 2020))
+    picks = by_decade(talks, pick, "talk", decades=(1940, 1960, 1980, 2000, 2020))
     for r in picks:
         paras = d.paragraphs(r["ID"])
         if not paras or any("\n\n" in p for p in paras):
@@ -318,7 +350,7 @@ def gen_get_talk(d: Data, rng, talks) -> list:
                   f"core talk {r['ID']}; the docstring accepts '8820' as well as 'talk_8820'"))
     non_conf = d.q(d.core, "SELECT ID FROM talk WHERE ID NOT IN (SELECT TalkID FROM conference_talk) "
                            "AND Title != '' ORDER BY ID")
-    nc = rng.choice(non_conf)["ID"]
+    nc = pick.one(non_conf, TALK, "non_conference")["ID"]
     max_id = d.q(d.core, "SELECT MAX(ID) FROM talk")[0][0]
     out += [
         sc("get_talk.error.bad_format", "get_talk", {"talk_id": "abc"},
@@ -332,13 +364,13 @@ def gen_get_talk(d: Data, rng, talks) -> list:
     return out
 
 
-def gen_search(d: Data, rng, talks) -> list:
+def gen_search(d: Data, pick: Pick, talks) -> list:
     out = []
     # --- phrase lookups: a sentence found in exactly one talk body ---
-    phrase_talks = by_decade(talks, rng, per=1, decades=(1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020))
+    phrase_talks = by_decade(talks, pick, "phrase", per=1, decades=(1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020))
     found = []
     for r in phrase_talks:
-        s = distinctive_sentence(d, r["ID"], rng)
+        s = distinctive_sentence(d, r["ID"], pick)
         if s:
             found.append((r, s))
     for i, (r, s) in enumerate(found):
@@ -361,7 +393,7 @@ def gen_search(d: Data, rng, talks) -> list:
     # --- title lookup on the talks collection ---
     titles = Counter(norm(r["Title"]) for r in talks)
     tcands = [r for r in talks if titles[norm(r["Title"])] == 1 and len(norm(r["Title"]).split()) >= 4]
-    for r in by_decade(tcands, rng, decades=(1960, 2010)):
+    for r in by_decade(tcands, pick, "title", decades=(1960, 2010)):
         out.append(sc(f"search.title.talk_{r['ID']}", "search",
                       {"query": r["Title"], "collection": "talks", "alpha": 0.0, "query_properties": ["title"],
                        "limit": 5},
@@ -376,10 +408,13 @@ def gen_search(d: Data, rng, talks) -> list:
     scands = []
     for name, rs in by_speaker.items():
         last = (rs[0]["LastNames"] or "").strip()
-        if 15 <= len(rs) <= 80 and last and sum(last in n for n in names) == 1:
+        # speakers whose last talk is before 2016: a new release adds none of their talks
+        if 15 <= len(rs) <= 80 and last and sum(last in n for n in names) == 1 and max(r["Year"] for r in rs) < 2016:
             scands.append((name, last, rs))
-    scands.sort(key=lambda x: min(r["Year"] for r in x[2]))
-    for name, last, rs in [scands[len(scands) // 5], scands[4 * len(scands) // 5]]:
+    first = lambda x: min(r["Year"] for r in x[2])
+    spk = lambda x: x[0]
+    for name, last, rs in [pick.one([x for x in scands if first(x) < 1960], spk, "speaker_early"),
+                           pick.one([x for x in scands if first(x) >= 1980], spk, "speaker_late")]:
         out.append(sc(f"search.filter_speaker.{norm(last).replace(' ', '_')}", "search",
                       {"query": "", "collection": "talks", "speaker": last, "limit": 20}, [
             {"type": "num", "path": "total", "eq": len(rs)},
@@ -395,7 +430,9 @@ def gen_search(d: Data, rng, talks) -> list:
     conf = defaultdict(list)
     for r in talks:
         conf[(r["Year"], d.month(r))].append(r)
-    for (y, m) in [rng.choice([k for k in conf if k[0] < 1970]), rng.choice([k for k in conf if k[0] >= 1990])]:
+    ym = lambda k: k
+    for (y, m) in [pick.one([k for k in conf if k[0] < 1970], ym, "conf_early"),
+                   pick.one([k for k in conf if 1990 <= k[0] < 2020], ym, "conf_late")]:
         rs = conf[(y, m)]
         out.append(sc(f"search.filter_conference.{y}_{m}", "search",
                       {"query": "", "collection": "talks", "year": y, "season": m, "limit": 20}, [
@@ -405,7 +442,7 @@ def gen_search(d: Data, rng, talks) -> list:
             {"type": "within", "path": "results[].talk_id", "values": [f"talk_{r['ID']}" for r in rs]},
         ], f"core: {len(rs)} conference_talk rows in the {m} {y} conference (Annual {'A' if m == 'April' else 'S'})"))
     # session (exact session abbr) within one year
-    y, m = rng.choice([k for k in conf if k[0] >= 1980])
+    y, m = pick.one([k for k in conf if 1980 <= k[0] < 2020], ym, "session")
     sess = Counter(r["sess_abbr"] for r in conf[(y, m)])
     abbr = sorted(sess)[0]
     rs_all = [r for r in talks if r["Year"] == y and r["sess_abbr"] == abbr]
@@ -463,7 +500,8 @@ def gen_search(d: Data, rng, talks) -> list:
     for vol in [vols[1], vols[2], vols[3]]:
         cands = d.q(d.scr, "SELECT v.*, b.cite_abbr FROM verse v JOIN book b ON b.book_id = v.book_id WHERE "
                            "b.volume_id = ? AND length(v.text) BETWEEN 90 AND 220 ORDER BY v.verse_id", vol[0])
-        v = rng.choice([c for c in cands if all_verse_norm[norm(c["text"])] == 1])
+        v = pick.one([c for c in cands if all_verse_norm[norm(c["text"])] == 1], lambda c: c["verse_id"],
+                     f"verse_text:{vol[0]}")
         ref = f"{v['cite_abbr']} {v['chapter']}:{v['verse']}"
         out.append(sc(f"search.verse_text.{norm(ref).replace(' ', '_')}", "search",
                       {"query": v["text"], "collection": "scripture_verses", "alpha": 0.0, "limit": 5}, [
@@ -475,7 +513,7 @@ def gen_search(d: Data, rng, talks) -> list:
     first_clause = Counter(norm(c["summary"].split("—")[0]) for c in summaries)
     sc_cands = [c for c in summaries if first_clause[norm(c["summary"].split("—")[0])] == 1
                 and 40 <= len(c["summary"].split("—")[0]) <= 120]
-    for c in [rng.choice(sc_cands) for _ in range(2)]:
+    for c in pick.some(sc_cands, 2, lambda c: c["chapter_id"], "chapter_summary"):
         ref = f"{c['cite_abbr']} {c['number']}"
         clause = c["summary"].split("—")[0]
         out.append(sc(f"search.chapter_summary.{norm(ref).replace(' ', '_')}", "search",
@@ -509,12 +547,12 @@ def gen_search(d: Data, rng, talks) -> list:
     return out
 
 
-def gen_get_talk_citations(d: Data, rng, talks) -> list:
+def gen_get_talk_citations(d: Data, pick: Pick, talks) -> list:
     out = []
     counts = {r[0]: r[1] for r in d.q(d.core, "SELECT TalkID, COUNT(*) FROM citation GROUP BY TalkID")}
     gap = d.citation_gap()
     cands = [r for r in talks if 3 <= counts.get(r["ID"], 0) <= 40 and r["ID"] not in gap]
-    for r in by_decade(cands, rng, decades=(1950, 1980, 2010)):
+    for r in by_decade(cands, pick, "citations", decades=(1950, 1980, 2010)):
         rows = d.q(d.core, "SELECT b.FullName, c.Chapter, c.Verses FROM citation c JOIN book b ON b.ID = c.BookID "
                            "WHERE c.TalkID = ?", r["ID"])
         out.append(sc(f"get_talk_citations.talk_{r['ID']}", "get_talk_citations", {"talk_id": f"talk_{r['ID']}"}, [
@@ -533,8 +571,8 @@ def gen_get_talk_citations(d: Data, rng, talks) -> list:
         {"type": "set_eq", "path": "", "fields": ["book", "chapter", "verses"],
          "values": sorted([[x["FullName"], x["Chapter"], x["Verses"]] for x in rows], key=str)},
     ], f"core citation rows of talk {tid} ({conf[tid]['Year']}); none has an anchor in the talk HTML (citation_gap)"))
-    none = [r for r in talks if r["ID"] not in counts and r["Year"] >= 1960]
-    r = rng.choice(none)
+    none = [r for r in talks if r["ID"] not in counts and 1960 <= r["Year"] < 2020]
+    r = pick.one(none, TALK, "no_citations")
     out += [
         sc(f"get_talk_citations.none.talk_{r['ID']}", "get_talk_citations", {"talk_id": f"talk_{r['ID']}"},
            [{"type": "error_message", "contains": "No citations found"}], f"core: talk {r['ID']} has no citation rows"),
@@ -544,7 +582,7 @@ def gen_get_talk_citations(d: Data, rng, talks) -> list:
     return out
 
 
-def gen_find_by_scripture(d: Data, rng, talks) -> list:
+def gen_find_by_scripture(d: Data, pick: Pick, talks) -> list:
     out = []
     conf = {r["ID"]: r for r in talks}
 
@@ -570,7 +608,7 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
         cands = d.q(d.core, "SELECT c.Chapter, cv.Verse, COUNT(DISTINCT c.TalkID) n FROM citation c JOIN citation_verse "
                             "cv ON cv.CitationID = c.ID JOIN conference_talk ct ON ct.TalkID = c.TalkID WHERE c.BookID = ? "
                             "GROUP BY 1, 2 HAVING n BETWEEN 3 AND 30 ORDER BY 1, 2", b["core_book_id"])
-        rng.shuffle(cands)
+        cands = pick.order(cands, lambda c: (c[0], c[1]), f"verse:{abbr}")
         for ch, v, _ in cands:
             if d.touches_gap(b["core_book_id"], ch, v):
                 continue
@@ -597,11 +635,7 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
             if v not in named:
                 gaps.append((r["BookID"], r["Chapter"], v))
                 break
-    if all(d.touches_gap(*g) for g in gaps):
-        raise SystemExit("every scattered-verse span touches the citation gap; no unnamed_verse_in_span scenario")
-    bid, ch, v = rng.choice(gaps)
-    while d.touches_gap(bid, ch, v):    # redraw only when needed, so the pick (named in KNOWN_FAIL) stays put
-        bid, ch, v = rng.choice(gaps)
+    bid, ch, v = pick.one([g for g in gaps if not d.touches_gap(*g)], lambda g: g, "unnamed_verse")
     b = bk[bid]
     exact = verse_talks(bid, ch, v)
     out.append(sc("find_by_scripture.unnamed_verse_in_span",
@@ -613,7 +647,7 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
     b = d.book("Alma")
     chs = d.q(d.core, "SELECT c.Chapter, COUNT(*) n FROM citation c JOIN conference_talk ct ON ct.TalkID = c.TalkID "
                       "WHERE c.BookID = ? GROUP BY 1 HAVING n BETWEEN 5 AND 40 ORDER BY 1", b["core_book_id"])
-    ch = rng.choice([c for c in chs if not d.touches_gap(b["core_book_id"], c[0])])[0]
+    ch = pick.one([c for c in chs if not d.touches_gap(b["core_book_id"], c[0])], lambda c: c[0], "chapter")[0]
     tl = {r[0] for r in d.q(d.core, "SELECT DISTINCT TalkID FROM citation WHERE BookID = ? AND Chapter = ?",
                             b["core_book_id"], ch) if r[0] in conf}
     out.append(sc(f"find_by_scripture.chapter.alma_{ch}", "find_by_scripture", {"book": "Alma", "chapter": ch,
@@ -626,7 +660,7 @@ def gen_find_by_scripture(d: Data, rng, talks) -> list:
     return out
 
 
-def gen_get_citing_talks(d: Data, rng, talks) -> list:
+def gen_get_citing_talks(d: Data, pick_: Pick, talks) -> list:
     out = []
 
     def pick(abbr, lo, hi, bible=False):
@@ -634,7 +668,7 @@ def gen_get_citing_talks(d: Data, rng, talks) -> list:
         cands = d.q(d.core, "SELECT c.Chapter, cv.Verse, COUNT(DISTINCT c.TalkID) n FROM citation c JOIN citation_verse cv "
                             "ON cv.CitationID = c.ID WHERE c.BookID = ? GROUP BY 1, 2 HAVING n BETWEEN ? AND ? ORDER BY 1, 2",
                     b["core_book_id"], lo, hi)
-        rng.shuffle(cands)
+        cands = pick_.order(cands, lambda c: (c[0], c[1]), f"citing:{abbr}")
         for ch, v, _ in cands:
             if bible and d.has_jst_links(b["book_id"], ch, v):
                 continue
@@ -701,12 +735,13 @@ def gen_get_citing_talks(d: Data, rng, talks) -> list:
     return out
 
 
-def gen_get_verse(d: Data, rng) -> list:
+def gen_get_verse(d: Data, pick: Pick) -> list:
     out = []
     for abbr in ("Gen.", "Luke", "Hel.", "D&C", "Abr."):
         b = d.book(abbr)
-        v = rng.choice(d.q(d.scr, "SELECT v.*, c.summary FROM verse v JOIN chapter c ON c.chapter_id = v.chapter_id "
-                                  "WHERE v.book_id = ? ORDER BY v.verse_id", b["book_id"]))
+        v = pick.one(d.q(d.scr, "SELECT v.*, c.summary FROM verse v JOIN chapter c ON c.chapter_id = v.chapter_id "
+                                "WHERE v.book_id = ? ORDER BY v.verse_id", b["book_id"]),
+                     lambda v: (v["chapter"], v["verse"]), f"verse:{abbr}")
         ref = f"{abbr} {v['chapter']}:{v['verse']}"
         markers = [r[0] for r in d.q(d.scr, "SELECT marker FROM footnote WHERE verse_id = ? ORDER BY footnote_id",
                                      v["verse_id"])]
@@ -723,7 +758,7 @@ def gen_get_verse(d: Data, rng) -> list:
                       f"scripture verse {v['verse_id']}, its chapter summary and footnote rows"))
     # a range, by abbreviation
     b = d.book("Mosiah")
-    ch = rng.randint(1, b["num_chapters"])
+    ch = pick.one(range(1, b["num_chapters"] + 1), lambda c: c, "range")
     vs = d.q(d.scr, "SELECT verse, text FROM verse WHERE book_id = ? AND chapter = ? AND verse BETWEEN 3 AND 7 "
                     "ORDER BY verse", b["book_id"], ch)
     out.append(sc(f"get_verse.range.mosiah_{ch}_3_7", "get_verse", {"book": "Mosiah", "chapter": ch, "verse_start": 3,
@@ -734,7 +769,7 @@ def gen_get_verse(d: Data, rng) -> list:
     ], f"scripture verse rows Mosiah {ch}:3–7"))
     # whole chapter
     b = d.book("Ps.")
-    ch = rng.randint(1, 150)
+    ch = pick.one(range(1, 151), lambda c: c, "psalm")
     n = d.q(d.scr, "SELECT COUNT(*) FROM verse WHERE book_id = ? AND chapter = ?", b["book_id"], ch)[0][0]
     out.append(sc(f"get_verse.chapter.ps_{ch}", "get_verse", {"book": "Psalms", "chapter": ch, "include_footnotes": False}, [
         {"type": "len", "path": "verses", "eq": n},
@@ -747,7 +782,8 @@ def gen_get_verse(d: Data, rng) -> list:
         {"type": "eq", "path": "verses[0].text", "value": v["text"]},
     ], f"scripture verse {v['verse_id']} (Jude has one chapter; docstring: ('Jude', 3) means Jude 1:3)"))
     # JST numbering
-    j = rng.choice(d.q(d.scr, "SELECT * FROM jst_verse WHERE core_book_id = 101 AND source_flag = 'F' ORDER BY jst_verse_id"))
+    j = pick.one(d.q(d.scr, "SELECT * FROM jst_verse WHERE core_book_id = 101 AND source_flag = 'F' ORDER BY jst_verse_id"),
+                 lambda j: (j["chapter"], j["verse"]), "jst")
     out.append(sc(f"get_verse.jst.gen_{j['chapter']}_{j['verse']}", "get_verse",
                   {"book": "JST Genesis", "chapter": j["chapter"], "verse_start": j["verse"]}, [
         {"type": "eq", "path": "verses[0].text", "value": j["text"]},
@@ -758,7 +794,7 @@ def gen_get_verse(d: Data, rng) -> list:
     cands = d.q(d.core, "SELECT c.Chapter, cv.Verse FROM citation c JOIN citation_verse cv ON cv.CitationID = c.ID "
                         "WHERE c.BookID = ? GROUP BY 1, 2 HAVING COUNT(DISTINCT c.TalkID) BETWEEN 10 AND 80 ORDER BY 1, 2",
                 b["core_book_id"])
-    ch, v = rng.choice(cands)
+    ch, v = pick.one(cands, lambda c: (c[0], c[1]), "citing_count")
     titled, untitled = d.citing(b["core_book_id"], ch, [v])
     checks = [{"type": "num", "path": "citing_talks_count", "eq": len(titled)}]
     if untitled:
@@ -784,11 +820,12 @@ def gen_get_verse(d: Data, rng) -> list:
     return out
 
 
-def gen_get_chapter_overview(d: Data, rng) -> list:
+def gen_get_chapter_overview(d: Data, pick: Pick) -> list:
     out = []
     for abbr in ("Isa.", "3 Ne.", "D&C"):
         b = d.book(abbr)
-        c = rng.choice(d.q(d.scr, "SELECT * FROM chapter WHERE book_id = ? ORDER BY number", b["book_id"]))
+        c = pick.one(d.q(d.scr, "SELECT * FROM chapter WHERE book_id = ? ORDER BY number", b["book_id"]),
+                     lambda c: c["number"], f"chapter:{abbr}")
         n = d.q(d.scr, "SELECT COUNT(*) FROM verse WHERE chapter_id = ?", c["chapter_id"])[0][0]
         top = d.q(d.scr, "SELECT COUNT(*) n FROM footnote_ref r JOIN footnote f ON f.footnote_id = r.footnote_id "
                          "JOIN verse v ON v.verse_id = f.verse_id WHERE v.chapter_id = ? AND r.category != 'jst' "
@@ -820,12 +857,13 @@ def gen_get_chapter_overview(d: Data, rng) -> list:
     return out
 
 
-def gen_find_cross_references(d: Data, rng) -> list:
+def gen_find_cross_references(d: Data, pick: Pick) -> list:
     out = []
     for abbr in ("Prov.", "2 Ne.", "D&C"):
         b = d.book(abbr)
-        v = rng.choice(d.q(d.scr, "SELECT v.* FROM verse v WHERE v.book_id = ? AND EXISTS (SELECT 1 FROM footnote f "
-                                  "WHERE f.verse_id = v.verse_id) ORDER BY v.verse_id", b["book_id"]))
+        v = pick.one(d.q(d.scr, "SELECT v.* FROM verse v WHERE v.book_id = ? AND EXISTS (SELECT 1 FROM footnote f "
+                                "WHERE f.verse_id = v.verse_id) ORDER BY v.verse_id", b["book_id"]),
+                     lambda v: (v["chapter"], v["verse"]), f"xref:{abbr}")
         markers = [r[0] for r in d.q(d.scr, """SELECT f.marker FROM footnote f WHERE f.verse_id = ? AND EXISTS (
             SELECT 1 FROM footnote_ref r WHERE r.footnote_id = f.footnote_id AND r.target_help IS NULL AND
             (r.target_uri IS NOT NULL OR r.target_chapter IS NOT NULL OR r.target_jst_verse_id IS NOT NULL))
@@ -854,7 +892,7 @@ def gen_find_cross_references(d: Data, rng) -> list:
     return out
 
 
-def gen_corpus_stats(d: Data, rng, talks) -> list:
+def gen_corpus_stats(d: Data, pick: Pick, talks) -> list:
     out = []
     per_year = Counter(r["Year"] for r in talks)
     out.append(sc("corpus_stats.talks_total", "corpus_stats", {}, [
@@ -964,8 +1002,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     total, ids = 0, set()
     for tool, gen in gens.items():
-        rng = random.Random(f"{a.seed}:{tool}")      # per tool, so one generator's changes don't reshuffle others
-        scen = gen(rng)
+        scen = gen(Pick(f"{a.seed}:{tool}"))      # per tool, so one generator's changes don't reshuffle others
         header = (f"GENERATED by scripts/scenarios_generate.py (seed {a.seed}, SCI {VERSION}). Do not edit: rerun the\n"
                   f"generator. Expected values come from the dbs; see each scenario's `source`.")
         (out / f"{tool}.toml").write_text(to_toml(scen, header))

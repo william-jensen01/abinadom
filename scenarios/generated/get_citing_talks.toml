@@ -2,75 +2,74 @@
 # generator. Expected values come from the dbs; see each scenario's `source`.
 
 [[scenario]]
-id = "get_citing_talks.full.ether_6_7"
+id = "get_citing_talks.full.ether_4_5"
 tool = "get_citing_talks"
-source = "core citation + citation_verse (non-JST) for BookID 218 6:7; titled talks; no JST for this book"
-args = { book = "Ether", chapter = 6, verse_start = 7, limit = 100 }
+source = "core citation + citation_verse (non-JST) for BookID 218 4:5; titled talks; no JST for this book"
+args = { book = "Ether", chapter = 4, verse_start = 5, limit = 100 }
 checks = [
-  { type = "eq", path = "reference", value = "Ether 6:7" },
+  { type = "eq", path = "reference", value = "Ether 4:5" },
   { type = "num", path = "total", eq = 6 },
-  { type = "set_eq", path = "citing_talks", fields = ["talk_id", "get_talk_available"], values = [["talk_120065", false], ["talk_190033", false], ["talk_61", true], ["talk_6804", true], ["talk_7693", true], ["talk_8397", true]] },
+  { type = "set_eq", path = "citing_talks", fields = ["talk_id", "get_talk_available"], values = [["talk_1056", true], ["talk_140044", false], ["talk_1789", true], ["talk_190002", false], ["talk_190033", false], ["talk_7693", true]] },
   { type = "sorted", path = "citing_talks[].date", order = "desc" },
   { type = "eq_null", path = "next_offset" },
 ]
 
 [[scenario]]
-id = "get_citing_talks.full.d_c_74_4"
+id = "get_citing_talks.full.d_c_20_80"
 tool = "get_citing_talks"
-source = "core citation + citation_verse (non-JST) for BookID 302 74:4; titled talks; no JST for this book"
-args = { book = "D&C", chapter = 74, verse_start = 4, limit = 100 }
+source = "core citation + citation_verse (non-JST) for BookID 302 20:80; titled talks; no JST for this book"
+args = { book = "D&C", chapter = 20, verse_start = 80, limit = 100 }
 checks = [
-  { type = "eq", path = "reference", value = "D&C 74:4" },
-  { type = "num", path = "total", eq = 4 },
-  { type = "set_eq", path = "citing_talks", fields = ["talk_id", "get_talk_available"], values = [["talk_130026", false], ["talk_150014", false], ["talk_6435", true], ["talk_7274", true]] },
-  { type = "sorted", path = "citing_talks[].date", order = "desc" },
-  { type = "eq_null", path = "next_offset" },
-  { type = "num", path = "untitled_talks_omitted", eq = 4 },
-]
-
-[[scenario]]
-id = "get_citing_talks.full.rom_11_21"
-tool = "get_citing_talks"
-source = "core citation + citation_verse (non-JST) for BookID 145 11:21; titled talks; no jst footnote or JST appendix compare range on this verse"
-args = { book = "Rom.", chapter = 11, verse_start = 21, limit = 100 }
-checks = [
-  { type = "eq", path = "reference", value = "Rom. 11:21" },
+  { type = "eq", path = "reference", value = "D&C 20:80" },
   { type = "num", path = "total", eq = 14 },
-  { type = "set_eq", path = "citing_talks", fields = ["talk_id", "get_talk_available"], values = [["talk_110037", false], ["talk_130002", false], ["talk_140009", false], ["talk_150035", false], ["talk_160012", false], ["talk_160044", false], ["talk_180014", false], ["talk_180021", false], ["talk_180028", false], ["talk_230009", false], ["talk_230014", false], ["talk_240028", false], ["talk_250026", false], ["talk_40044", false]] },
+  { type = "set_eq", path = "citing_talks", fields = ["talk_id", "get_talk_available"], values = [["talk_120019", false], ["talk_140020", false], ["talk_140026", false], ["talk_140041", false], ["talk_180046", false], ["talk_200018", false], ["talk_200022", false], ["talk_2327", true], ["talk_250022", false], ["talk_2552", true], ["talk_7433", true], ["talk_7795", true], ["talk_8570", true], ["talk_8715", true]] },
   { type = "sorted", path = "citing_talks[].date", order = "desc" },
   { type = "eq_null", path = "next_offset" },
 ]
 
 [[scenario]]
-id = "get_citing_talks.page1.moro_7_47"
+id = "get_citing_talks.full.rom_5_4"
 tool = "get_citing_talks"
-source = "core citation + citation_verse (non-JST) for BookID 219 7:47; 126 titled talks"
-args = { book = "Moroni", chapter = 7, verse_start = 47 }
+source = "core citation + citation_verse (non-JST) for BookID 145 5:4; titled talks; no jst footnote or JST appendix compare range on this verse"
+args = { book = "Rom.", chapter = 5, verse_start = 4, limit = 100 }
 checks = [
-  { type = "num", path = "total", eq = 126 },
+  { type = "eq", path = "reference", value = "Rom. 5:4" },
+  { type = "num", path = "total", eq = 7 },
+  { type = "set_eq", path = "citing_talks", fields = ["talk_id", "get_talk_available"], values = [["talk_1598", true], ["talk_1721", true], ["talk_4408", true], ["talk_5537", true], ["talk_6145", true], ["talk_6677", true], ["talk_6971", true]] },
+  { type = "sorted", path = "citing_talks[].date", order = "desc" },
+  { type = "eq_null", path = "next_offset" },
+]
+
+[[scenario]]
+id = "get_citing_talks.page1.moro_10_5"
+tool = "get_citing_talks"
+source = "core citation + citation_verse (non-JST) for BookID 219 10:5; 154 titled talks"
+args = { book = "Moroni", chapter = 10, verse_start = 5 }
+checks = [
+  { type = "num", path = "total", eq = 154 },
   { type = "eq", path = "limit", value = 25 },
   { type = "eq", path = "next_offset", value = 25 },
-  { type = "eq", path = "citing_talks[].date", value = ["2026-10-03", "2026-04-05", "2026-04-04", "2026-04-04", "2025-10-05", "2025-10-04", "2025-04-06", "2024-10-05", "2024-04-07", "2024-04-06", "2023-04-02", "2023-04-02", "2023-04-01", "2023-04-01", "2022-10-02", "2022-10-02", "2021-10-03", "2021-10-03", "2020-04-04", "2019-10-06", "2019-04-07", "2019-04-06", "2018-10-07", "2018-10-06", "2018-04-01"] },
-  { type = "within", path = "citing_talks[].talk_id", values = ["talk_1159", "talk_1294", "talk_1458", "talk_1476", "talk_1518", "talk_160011", "talk_1610", "talk_1677", "talk_1721", "talk_2257", "talk_2457", "talk_2936", "talk_3004", "talk_3082", "talk_3163", "talk_3379", "talk_3382", "talk_3582", "talk_3608", "talk_3609", "talk_3674", "talk_3800", "talk_4028", "talk_4178", "talk_4339", "talk_4341", "talk_4421", "talk_449", "talk_4550", "talk_4637", "talk_4719", "talk_4781", "talk_4798", "talk_4945", "talk_5096", "talk_5102", "talk_511", "talk_5153", "talk_5156", "talk_5170", "talk_5236", "talk_5237", "talk_53", "talk_5319", "talk_5406", "talk_5532", "talk_5537", "talk_5545", "talk_5558", "talk_5710", "talk_5754", "talk_5856", "talk_6054", "talk_6132", "talk_6308", "talk_6368", "talk_6438", "talk_6576", "talk_6603", "talk_6677", "talk_6807", "talk_6900", "talk_6901", "talk_6906", "talk_6953", "talk_6967", "talk_7027", "talk_7104", "talk_7271", "talk_7279", "talk_7362", "talk_7484", "talk_7738", "talk_7774", "talk_7791", "talk_7808", "talk_7813", "talk_7817", "talk_7836", "talk_7909", "talk_7947", "talk_7961", "talk_7980", "talk_8018", "talk_8024", "talk_8076", "talk_8078", "talk_8134", "talk_8137", "talk_8153", "talk_8169", "talk_8215", "talk_8225", "talk_8233", "talk_8239", "talk_8284", "talk_8291", "talk_8295", "talk_8310", "talk_8314", "talk_8338", "talk_8354", "talk_8376", "talk_8382", "talk_841", "talk_8421", "talk_8430", "talk_8555", "talk_8560", "talk_8624", "talk_8630", "talk_8641", "talk_8655", "talk_8658", "talk_8662", "talk_8705", "talk_8728", "talk_8735", "talk_8795", "talk_8816", "talk_8831", "talk_8838", "talk_8840", "talk_8861", "talk_8872", "talk_972"] },
+  { type = "eq", path = "citing_talks[].date", value = ["2026-10-04", "2025-10-05", "2025-10-05", "2025-10-04", "2025-10-04", "2025-04-05", "2023-10-01", "2023-10-01", "2023-10-01", "2023-09-30", "2023-04-02", "2022-10-01", "2022-10-01", "2022-04-02", "2021-10-02", "2021-04-04", "2021-04-03", "2020-04-04", "2020-04-04", "2020-04-04", "2019-10-05", "2019-10-05", "2019-04-07", "2019-04-06", "2019-04-06"] },
+  { type = "within", path = "citing_talks[].talk_id", values = ["talk_1032", "talk_1048", "talk_1124", "talk_1141", "talk_122", "talk_1221", "talk_125", "talk_1252", "talk_1263", "talk_1272", "talk_1286", "talk_1307", "talk_1337", "talk_1349", "talk_1388", "talk_140", "talk_1421", "talk_1436", "talk_1520", "talk_1572", "talk_1649", "talk_1688", "talk_1699", "talk_20038", "talk_2027", "talk_2041", "talk_210016", "talk_210030", "talk_2155", "talk_2166", "talk_2231", "talk_2252", "talk_2314", "talk_233", "talk_2391", "talk_2466", "talk_2477", "talk_250017", "talk_276", "talk_2779", "talk_2783", "talk_2849", "talk_290", "talk_2905", "talk_2921", "talk_3151", "talk_327", "talk_3291", "talk_3386", "talk_357", "talk_3803", "talk_381", "talk_4176", "talk_4183", "talk_4267", "talk_4337", "talk_4339", "talk_4342", "talk_4425", "talk_4654", "talk_4935", "talk_4955", "talk_5474", "talk_5545", "talk_5547", "talk_558", "talk_5692", "talk_5710", "talk_5751", "talk_5769", "talk_5843", "talk_5910", "talk_6079", "talk_6136", "talk_6295", "talk_6299", "talk_6359", "talk_6364", "talk_6378", "talk_6510", "talk_6533", "talk_6596", "talk_6801", "talk_6808", "talk_6880", "talk_6882", "talk_6886", "talk_6955", "talk_6967", "talk_7034", "talk_7036", "talk_7053", "talk_7101", "talk_7334", "talk_7339", "talk_7429", "talk_7556", "talk_7593", "talk_7630", "talk_7709", "talk_7711", "talk_7759", "talk_7778", "talk_7789", "talk_7798", "talk_7821", "talk_7844", "talk_7890", "talk_7910", "talk_7934", "talk_7937", "talk_8018", "talk_8025", "talk_8028", "talk_8043", "talk_8060", "talk_8075", "talk_8092", "talk_8131", "talk_8192", "talk_8197", "talk_8203", "talk_8220", "talk_8275", "talk_8319", "talk_8336", "talk_8369", "talk_8370", "talk_8391", "talk_8401", "talk_8410", "talk_8434", "talk_8437", "talk_8438", "talk_8497", "talk_8524", "talk_8535", "talk_8576", "talk_86", "talk_8620", "talk_8621", "talk_866", "talk_8665", "talk_8683", "talk_8691", "talk_8697", "talk_8698", "talk_8784", "talk_8809", "talk_8811", "talk_8826", "talk_8833", "talk_8903", "talk_938"] },
 ]
 
 [[scenario]]
-id = "get_citing_talks.oldest_page2.moro_7_47"
+id = "get_citing_talks.oldest_page2.moro_10_5"
 tool = "get_citing_talks"
-source = "core citation + citation_verse (non-JST) for BookID 219 7:47; 126 titled talks"
-args = { book = "Moroni", chapter = 7, verse_start = 47, order = "oldest", limit = 10, offset = 10 }
+source = "core citation + citation_verse (non-JST) for BookID 219 10:5; 154 titled talks"
+args = { book = "Moroni", chapter = 10, verse_start = 5, order = "oldest", limit = 10, offset = 10 }
 checks = [
-  { type = "eq", path = "citing_talks[].date", value = ["1966-10-02", "1968-04-06", "1969-04-04", "1969-10-04", "1972-10-07", "1974-04-05", "1977-04-02", "1977-10-01", "1978-04-01", "1978-09-30"] },
+  { type = "eq", path = "citing_talks[].date", value = ["1947-04-06", "1948-04-04", "1948-10-02", "1949-04-03", "1951-10-07", "1956-10-06", "1958-04-06", "1959-10-10", "1959-10-11", "1961-04-06"] },
   { type = "eq", path = "offset", value = 10 },
 ]
 
 [[scenario]]
-id = "get_citing_talks.conference_only.moro_7_47"
+id = "get_citing_talks.conference_only.moro_10_5"
 tool = "get_citing_talks"
-source = "core citation + citation_verse (non-JST) for BookID 219 7:47; 126 titled talks; 125 with a conference_talk row"
-args = { book = "Moroni", chapter = 7, verse_start = 47, conference_only = true, limit = 100 }
+source = "core citation + citation_verse (non-JST) for BookID 219 10:5; 154 titled talks; 150 with a conference_talk row"
+args = { book = "Moroni", chapter = 10, verse_start = 5, conference_only = true, limit = 100 }
 checks = [
-  { type = "num", path = "total", eq = 125 },
+  { type = "num", path = "total", eq = 150 },
   { type = "all", path = "citing_talks[].get_talk_available", op = "eq", value = true },
 ]
 

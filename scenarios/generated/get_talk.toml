@@ -2,62 +2,62 @@
 # generator. Expected values come from the dbs; see each scenario's `source`.
 
 [[scenario]]
-id = "get_talk.1945.talk_210"
+id = "get_talk.1946.talk_269"
 tool = "get_talk"
-source = "core talk/speaker/conference/conf_session for talk 210; paragraphs: extractor over content talkbody 210 (annotation paragraphs dropped)"
-args = { talk_id = "talk_210" }
+source = "core talk/speaker/conference/conf_session for talk 269; paragraphs: extractor over content talkbody 269 (annotation paragraphs dropped)"
+args = { talk_id = "talk_269" }
 checks = [
-  { type = "text_startswith", value = "Speaker: Spencer W. Kimball\nTitle: Foundations for Peace\nConference: October 1945\nSession: Church of the Air Broadcast, 7 October 1945\n\n" },
-  { type = "talk_body", count = 55, first = "The storm has passed, the clouds are lifting, the sun will shine again. Hope is reborn and a vision of a new world is in the making. For the most destructive war of history is ended. Countless millions dream and hope again.", last = "May our hearts go out in praise and thanksgiving that the earth which did tremble is now still. May the precious blood of our young sons, their agonies and sacrifices and the deep sorrow of all of us commend us to the Father and may he help us as we strive to live his laws and to achieve a permanent peace on earth, I pray in the name of Jesus Christ. Amen." },
+  { type = "text_startswith", value = "Speaker: Harold B. Lee\nTitle: “The Abundant Life”\nConference: October 1946\nSession: Sunday Afternoon Session, 6 October 1946\n\n" },
+  { type = "talk_body", count = 55, first = "I sincerely pray that the Spirit of the Lord might guide my few remarks and that they might be in full harmony with all that has been said on this occasion.", last = "I bear you my humble testimony, as one of the humblest among you: I know there are powers that can draw close to one who fills his heart with the kind of love of which President Richards has spoken so beautifully this afternoon. I came to a night, some years ago, when on my bed, I realized that before I could be worthy of the high place to which I had been called, I must love and forgive every soul that walked the earth, and in that time I came to know and I received a peace and a direction, and a comfort, and an inspiration, that told me things to come and gave me impressions that I knew were from a divine source. I know that these things are true and that God lives, that Jesus is the Christ, and that each of us might live the abundant life by drawing thus close to him, and I bear you that testimony, in the name of the Lord Jesus Christ. Amen." },
 ]
 
 [[scenario]]
-id = "get_talk.1962.talk_1234"
+id = "get_talk.1967.talk_1585"
 tool = "get_talk"
-source = "core talk/speaker/conference/conf_session for talk 1234; paragraphs: extractor over content talkbody 1234 (annotation paragraphs dropped)"
-args = { talk_id = "talk_1234" }
+source = "core talk/speaker/conference/conf_session for talk 1585; paragraphs: extractor over content talkbody 1585 (annotation paragraphs dropped)"
+args = { talk_id = "talk_1585" }
 checks = [
-  { type = "text_startswith", value = "Speaker: Harold B. Lee\nTitle: Report from the Correlation Committee\nConference: October 1962\nSession: General Priesthood Meeting, 6 October 1962\n\n" },
-  { type = "talk_body", count = 32, first = "President McKay, as I now come to announce the first tangible step forward that the Church will see on a church-wide basis, I am reminded of something you said when you came to the first regional meeting of the church welfare plan held in 1936 down in the old Pioneer Stake Hall where all the stake presidents of this area were called together. You sat through an hour or two of what must have been somewhat of a painful discussion of the details of beginning this far-reaching new welfare movement. You asked no questions, you made no comment, but at the conclusion you made this statement in something of a parable which I should like to apply tonight to this correlation movement.", last = "God help us and help me, President McKay, that I will not fail in the assignment which you have given to me, and may we all be so close to the veil that forces beyond sight can be near us to comfort us, to guide us, and when we would be weak and almost to fall, that we might not fail in the responsibility which the Lord has given to us, I pray and bear my solemn testimony, in the name of the Lord Jesus Christ. Amen." },
+  { type = "text_startswith", value = "Speaker: Hugh B. Brown\nTitle: The Kingdom Is Rolling Forth\nConference: October 1967\nSession: General Priesthood Meeting, 30 September 1967\n\n" },
+  { type = "talk_body", count = 29, first = "My dear brethren, seen and unseen: I am conscious of a whole army of men out there in various wards and branches and stake houses who are tuned into this meeting and have listened to what has gone on.", last = "God bless us all to this end, I pray in the name of Jesus Christ. Amen." },
 ]
 
 [[scenario]]
-id = "get_talk.1981.talk_3579"
+id = "get_talk.1987.talk_4483"
 tool = "get_talk"
-source = "core talk/speaker/conference/conf_session for talk 3579; paragraphs: extractor over content talkbody 3579 (annotation paragraphs dropped)"
-args = { talk_id = "talk_3579" }
+source = "core talk/speaker/conference/conf_session for talk 4483; paragraphs: extractor over content talkbody 4483 (annotation paragraphs dropped)"
+args = { talk_id = "talk_4483" }
 checks = [
-  { type = "text_startswith", value = "Speaker: Marion G. Romney\nTitle: “Except a Man Be Born Again”\nConference: October 1981\nSession: Saturday Morning Session, 3 October 1981\n\n" },
-  { type = "talk_body", count = 32, first = "In the seventeenth chapter of John, it is recorded that as Jesus prayed to the Father in behalf of his disciples, he said, “And this is life eternal, that they might know thee the only true God, and Jesus Christ, whom thou hast sent.” (John 17:3.)", last = "That you may each receive that knowledge of God the Eternal Father and Jesus Christ whom he has sent, to know which is eternal life, I humbly pray, in the name of Jesus Christ, amen." },
+  { type = "text_startswith", value = "Speaker: Vaughn J. Featherstone\nTitle: A Champion of Youth\nConference: October 1987\nSession: Saturday Afternoon Session, 3 October 1987\n\n" },
+  { type = "talk_body", count = 44, first = "In 1968 at the MIA June conference, Elder Harold B. Lee gave a marvelous talk which he entitled A Leader—The Champion of Youth (Salt Lake City: Young Men’s Mutual Improvement Association, 1968). Since having heard and read the talk, I would like not only to address my remarks to that subject but to qualify as champion of and for the youth.", last = "God bless you, youth of the noble birthright, I pray in the name of Jesus Christ, amen." },
 ]
 
 [[scenario]]
-id = "get_talk.2005.talk_7111"
+id = "get_talk.2006.talk_7325"
 tool = "get_talk"
-source = "core talk/speaker/conference/conf_session for talk 7111; paragraphs: extractor over content talkbody 7111 (annotation paragraphs dropped)"
-args = { talk_id = "talk_7111" }
+source = "core talk/speaker/conference/conf_session for talk 7325; paragraphs: extractor over content talkbody 7325 (annotation paragraphs dropped)"
+args = { talk_id = "talk_7325" }
 checks = [
-  { type = "text_startswith", value = "Speaker: Robert D. Hales\nTitle: Couple Missionaries: Blessings from Sacrifice and Service\nConference: April 2005\nSession: Saturday Afternoon Session, 2 April 2005\n\n" },
-  { type = "talk_body", count = 22, first = "Four years ago I spoke in this setting about couples serving full-time missions. My prayer was that “the Holy Ghost [would] touch hearts, and somewhere a spouse … [would] quietly nudge his or her companion, and a moment of truth [—a moment of decision—would] occur.” One sister later wrote me about that experience. She said, “We were sitting in the comfort of our family room enjoying conference on television. … As you spoke, my heart was touched so deeply. I looked over at my husband and he looked at me. That moment changed my life forever.”", last = "As members of The Church of Jesus Christ of Latter-day Saints, it is our greatest privilege to return His love through sacrifice and service and claim His holy promise: “And whoso layeth down his life in my cause, for my name’s sake, shall find it again, even life eternal.” That we may do so is my heartfelt prayer, in the name of Jesus Christ, amen." },
+  { type = "text_startswith", value = "Speaker: Gordon B. Hinckley\nTitle: We Bear Testimony to the World\nConference: October 2006\nSession: Saturday Morning Session, 30 September 2006\n\n" },
+  { type = "talk_body", count = 11, first = "My brothers and sisters, as we gather in another general conference, I am pleased to report that the Church continues to grow in strength and influence. In 1982, some 24 years ago, I noted this in my journal: “There will be in place for the October general conference more than 300 downlinks in our satellite service. This means that we will have more than 300 stake centers, where our people may gather across the nation and participate in the conference.”", last = "Now, brothers and sisters, after the singing of the choir, we shall hear the remarks of our brethren and sisters. And as we proceed with this great conference, may the Spirit of the Lord dictate all that is done and said, and may our hearts and minds be filled to overflowing is my prayer, in the name of Jesus Christ, amen." },
 ]
 
 [[scenario]]
-id = "get_talk.2022.talk_8625"
+id = "get_talk.2021.talk_8550"
 tool = "get_talk"
-source = "core talk/speaker/conference/conf_session for talk 8625; paragraphs: extractor over content talkbody 8625 (annotation paragraphs dropped)"
-args = { talk_id = "talk_8625" }
+source = "core talk/speaker/conference/conf_session for talk 8550; paragraphs: extractor over content talkbody 8550 (annotation paragraphs dropped)"
+args = { talk_id = "talk_8550" }
 checks = [
-  { type = "text_startswith", value = "Speaker: Gerrit W. Gong\nTitle: Happy and Forever\nConference: October 2022\nSession: Sunday Morning Session, 2 Oct 2022\n\n" },
-  { type = "talk_body", count = 30, first = "Friends, dear brothers and sisters, do you remember believing, or wanting to believe, in happily ever after?", last = "Dear brothers and sisters, God our Heavenly Father and His Beloved Son live. They offer peace, joy, and healing to every kindred and tongue, to each of us. The Lord’s prophet is leading the way. Latter-day revelation continues. May we draw closer to our Savior in the holy house of the Lord, and may He draw us closer to God and each other as we knit our hearts together in Christ-given compassion, truth, and mercy in all our generations—in time and eternity, happy and forever. In Jesus Christ, it is possible; in Jesus Christ, it is true. I so witness, in His holy name, Jesus Christ, amen." },
+  { type = "text_startswith", value = "Speaker: Alfred Kyungu\nTitle: To Be a Follower of Christ\nConference: October 2021\nSession: Saturday Evening Session, 2 Oct 2021\n\n" },
+  { type = "talk_body", count = 30, first = "In my personal study of the scriptures, I have been impressed by the conversion of Saul of Tarsus, who later became known as Paul, as described in the Bible.", last = "I testify that our Heavenly Father lives and that He knows each of us individually, that Jesus is the Christ, that President Russell M. Nelson is God’s prophet today. I testify that The Church of Jesus Christ of Latter-day Saints is the kingdom of God on earth and the Book of Mormon is true. In the name of Jesus Christ, our Redeemer, amen." },
 ]
 
 [[scenario]]
-id = "get_talk.numeric_id.8625"
+id = "get_talk.numeric_id.8550"
 tool = "get_talk"
-source = "core talk 8625; the docstring accepts '8820' as well as 'talk_8820'"
-args = { talk_id = "8625" }
+source = "core talk 8550; the docstring accepts '8820' as well as 'talk_8820'"
+args = { talk_id = "8550" }
 checks = [
-  { type = "text_startswith", value = "Speaker: Gerrit W. Gong\nTitle: Happy and Forever\n" },
+  { type = "text_startswith", value = "Speaker: Alfred Kyungu\nTitle: To Be a Follower of Christ\n" },
 ]
 
 [[scenario]]
@@ -79,10 +79,10 @@ checks = [
 ]
 
 [[scenario]]
-id = "get_talk.error.non_conference.250036"
+id = "get_talk.error.non_conference.40066"
 tool = "get_talk"
-source = "core talk 250036 has no conference_talk row (get_talk serves conference talks only)"
-args = { talk_id = "talk_250036" }
+source = "core talk 40066 has no conference_talk row (get_talk serves conference talks only)"
+args = { talk_id = "talk_40066" }
 checks = [
   { type = "error_message", contains = "No talk found" },
 ]
