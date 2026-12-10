@@ -32,3 +32,6 @@ talkbody_decoded.txt
 
 # scenario run results (scripts/scenarios.py)
 scenarios/.runs/
+
+# Weaviate filesystem backups (docker-compose.yml, WEAVIATE_BACKUP_DIR)
+weaviate-backups/
