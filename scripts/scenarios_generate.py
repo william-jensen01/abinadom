@@ -67,7 +67,8 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
         "(search.question_property.talk_1_p76 passes, rank 1). Keyword search over all paragraph properties ranks "
         "talk 1 ¶76 8th for the exact question text (limit 20; not in the top 5): paragraphs whose long text shares "
         "its common words ('trust', 'church', 'leader', 'impossible') outscore the one-line question field. Hybrid "
-        "and vector search don't have it in the top 20. USE_SPEC §5's example ('trusting a leader's promise' "
+        "and vector search don't have it in the top 20: paragraph vectors don't include the questions (USE_SPEC §5), "
+        "so at the default alpha 0.7 the vector side decides. USE_SPEC §5's example ('trusting a leader's promise' "
         "reaching talk 1 ¶76) doesn't hold on SCI 55 + sci55-pv1"),
     "search.phrase_grouped.talk_1317": (
         "group_by_talk is vector-only: an exact sentence of talk 1317, inside a long paragraph, is not in the top 5 "

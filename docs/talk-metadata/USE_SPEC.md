@@ -155,6 +155,14 @@ or Haiku's. Paragraph vectors don't change.
   They hold the story labels and questions that point to this paragraph.
   Paragraph search can then land on the exact passage, for example "trusting
   a leader's promise" reaching talk 1 ¶76.
+  *Measured on SCI 55 (replica, 2026-12-10):* story labels do this (rank 1–2,
+  `search.story_*` scenarios). Questions only do it when search is limited to
+  `likely_questions` (rank 1). In default paragraph search the exact question
+  ranks ¶76 8th by keyword and outside the top 20 in hybrid and vector search,
+  because paragraph vectors don't include the questions and keyword search
+  doesn't stem ("trusting" ≠ "trust"). Both cases are known_fail scenarios;
+  making questions count in default search (field weights, or questions in
+  the paragraph's embedded text) is a follow-up decision.
 - **Story checks:** a story is attached only when its quote appears in that
   paragraph's loaded text. Otherwise it stays on the talk only, and the load
   summary counts it.
