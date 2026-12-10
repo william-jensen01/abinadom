@@ -11,6 +11,8 @@ The stack has four parts:
 
 The data lives in SQLite files that the tools build into the host's `db/` directory. `mcp-server` mounts that directory read-only at `/data`; `tools` mounts it read-write at `/data`. Talks are `core.<N>.db` and `content.<N>.db`, scriptures are `scripture.db`.
 
+A separate Weaviate for agents to load, drop and reset without touching production is described in [REPLICA.md](REPLICA.md).
+
 ---
 
 ## Prerequisites
