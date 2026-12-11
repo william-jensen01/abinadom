@@ -53,15 +53,16 @@ def rich_metadata(meta: dict[str, Any]) -> dict[str, Any]:
 # =============================================================================
 
 
-def talk_vector_text(title: str | None, preview: str | None, kicker: str | None, topics: list[str] | None) -> str:
-    """Text embedded as the talk vector: title, blank line, preview, kicker, topics. Empty parts are left out.
-
-    The loader and the search snippet both use it.
-    """
+def talk_vector_text(title: str | None, preview: str | None, kicker: str | None, topics: list[str] | None,
+                     stories: list[str] | None = None) -> str:
+    """Text embedded as the talk vector: title, blank line, preview, kicker, topics, story labels. Empty parts are
+    left out."""
     text = title or ""
     body = [line for line in (preview, kicker) if line]
     if topics:
         body.append(f"Topics: {', '.join(topics)}")
+    if stories:
+        body.append(f"Stories: {'; '.join(' '.join(label.split()) for label in stories)}")
     if body:
         text += "\n\n" + "\n".join(body)
     return text
@@ -96,7 +97,8 @@ def prepare_talk_record(
         (document, metadata_dict, doc_id, vector|None)
     """
     by_number = {p.paragraph_number: p for p in paragraphs.paragraphs} if paragraphs is not None else {}
-    document = talk_vector_text(metadata.title, metadata.talk_preview, metadata.kicker, metadata.topics)
+    document = talk_vector_text(metadata.title, metadata.talk_preview, metadata.kicker, metadata.topics,
+                                [st["label"] for st in metadata.stories])
     raw_meta = asdict(metadata)
     raw_meta["likely_questions"] = [q["q"] for q in metadata.likely_questions]
     raw_meta["stories"] = [st["label"] for st in metadata.stories]

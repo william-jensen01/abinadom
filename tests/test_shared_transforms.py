@@ -489,6 +489,12 @@ class TestTalkRecordGenerated:
         doc, _, _, _ = prepare_talk_record(meta, [])
         assert doc == "The Test Talk\n\nA summary.\nKey line.\nTopics: faith, hope"
 
+    def test_document_ends_with_story_labels(self):
+        meta = make_talk_metadata(talk_preview="A summary.", topics=["faith"], stories=STORIES[:2],
+                                  likely_questions=QUESTIONS[:1], search_terms=["loan"])
+        doc, _, _, _ = prepare_talk_record(meta, [])
+        assert doc == "The Test Talk\n\nA summary.\nTopics: faith\nStories: the sugar factory; the bank loan"
+
     def test_questions_and_stories_become_flat_arrays(self):
         meta = make_talk_metadata(stories=STORIES[:2], likely_questions=QUESTIONS[:2], search_terms=["loan"])
         _, m, _, _ = prepare_talk_record(meta, [])
