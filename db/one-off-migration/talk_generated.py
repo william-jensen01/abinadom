@@ -50,9 +50,6 @@ FIELDS = ("title", "preview", "kicker", "topics")
 UNTITLED = "Untitled"
 
 
-# ---------------------------------------------------------------------------
-# Best value (§4): (value, generated). A missing generated value keeps the Church's.
-# ---------------------------------------------------------------------------
 def best_preview(record: Dict, church: Optional[str]) -> Tuple[Optional[str], bool]:
     """The Church's preview when it is a summary, else the generated summary."""
     if record["official_preview_kind"] == "summary" or not record.get("preview"):
@@ -97,9 +94,6 @@ def best_values(record: Dict, church: Dict) -> Dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# Release folder
-# ---------------------------------------------------------------------------
 def release_name(sci_release: int, prompt_version: int = TALK_METADATA_PROMPT_VERSION) -> str:
     return f"{TALK_METADATA_RELEASE_PREFIX}-sci{sci_release}-pv{prompt_version}"
 
@@ -135,9 +129,6 @@ def read_records(release_dir: str) -> Dict[int, Dict]:
     return records
 
 
-# ---------------------------------------------------------------------------
-# Church values as built (the talks the pipeline loads: conference_talk)
-# ---------------------------------------------------------------------------
 def church_values(conn: sqlite3.Connection) -> Dict[int, Dict]:
     talks = {
         talk_id: {"title": title, "preview": preview, "kicker": kicker, "topics": []}
@@ -164,9 +155,6 @@ def church_values(conn: sqlite3.Connection) -> Dict[int, Dict]:
     return talks
 
 
-# ---------------------------------------------------------------------------
-# Step
-# ---------------------------------------------------------------------------
 def row(record: Dict, church: Dict, release: str) -> Tuple:
     best = best_values(record, church)
     dump = lambda v: json.dumps(v, ensure_ascii=False)

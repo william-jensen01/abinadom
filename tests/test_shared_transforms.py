@@ -456,11 +456,6 @@ class TestPrepareFootnoteRecords:
         assert doc_id == "fn_88200100"
 
 
-# =============================================================================
-# Generated talk metadata: talk vector, flat arrays, paragraph attachment
-# =============================================================================
-
-
 from collections import Counter
 
 from loaders.shared_transforms import attach_talk_pointers, format_pointer_stats, quote_text
@@ -499,7 +494,7 @@ class TestTalkRecordGenerated:
         _, m, _, _ = prepare_talk_record(meta, [])
         assert m["likely_questions"] == ["Can I trust a promise?", "Why read notes?"]
         assert m["stories"] == ["the sugar factory", "the bank loan"]
-        assert m["story_paragraphs"] == [0, 0]  # no paragraphs given: no story's quote was checked
+        assert m["story_paragraphs"] == [0, 0]
         assert m["search_terms"] == ["loan"]
 
     def test_flags_kept_when_false_and_empty_generated_fields_dropped(self):
@@ -568,7 +563,6 @@ class TestAttachTalkPointers:
 
     def test_quote_text_normalisation_is_the_generation_check(self):
         assert quote_text("“He’s­  here”\n") == '"He\'s here"'
-        # case and punctuation still count
         assert quote_text("We will build it") not in quote_text("we will build it")
 
     def test_paragraph_records_carry_pointers(self):

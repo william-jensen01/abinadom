@@ -1125,11 +1125,6 @@ class TestGetTalkTool:
         assert "Invalid talk_id format" in result
 
 
-# ---------------------------------------------------------------------------
-# Generated talk metadata: talk results, content_type filter, get_talk
-# ---------------------------------------------------------------------------
-
-
 _NEW_TALK_PROPS = {
     "speaker_name": "Gordon B. Hinckley",
     "title": "The Sugar Factory",

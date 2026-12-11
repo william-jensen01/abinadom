@@ -5,7 +5,7 @@ Provides type-safe representation of talk metadata with validation.
 """
 
 from dataclasses import dataclass, field, asdict
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, TypedDict
 from datetime import datetime
 import sys
 from pathlib import Path
@@ -21,6 +21,18 @@ from utils.validators import (
     validate_speaker_name,
     validate_positive_int,
 )
+
+
+class LikelyQuestion(TypedDict):
+    q: str
+    evidence: int
+
+
+class Story(TypedDict):
+    label: str
+    kind: str
+    paragraph: int
+    quote: str
 
 
 @dataclass
@@ -73,13 +85,10 @@ class TalkMetadata:
     corpus: str = "E"
     speaker_role_id: Optional[int] = None
 
-    # Enriched metadata: the best values. The Church's from talk_metadata,
-    # or generated ones from talk_generated, marked by the *_generated flags below.
     kicker: Optional[str] = None
     talk_preview: Optional[str] = None
     topics: List[str] = field(default_factory=list)
 
-    # Generated talk metadata (talk_generated). Defaults: no row for this talk.
     title_generated: bool = False
     preview_generated: bool = False
     kicker_generated: bool = False
@@ -89,13 +98,12 @@ class TalkMetadata:
     church_preview: Optional[str] = None
     church_kicker: Optional[str] = None
     church_topics: List[str] = field(default_factory=list)
-    # Every generated value, whether or not it won (None / [] when the record has none)
     generated_title: Optional[str] = None
     generated_preview: Optional[str] = None
     generated_kicker: Optional[str] = None
     generated_topics: List[str] = field(default_factory=list)
-    likely_questions: List[Dict[str, Any]] = field(default_factory=list)  # [{"q", "evidence"}]
-    stories: List[Dict[str, Any]] = field(default_factory=list)  # [{"label", "kind", "paragraph", "quote"}]
+    likely_questions: List[LikelyQuestion] = field(default_factory=list)
+    stories: List[Story] = field(default_factory=list)
     search_terms: List[str] = field(default_factory=list)
 
     start_page_num: Optional[int] = None

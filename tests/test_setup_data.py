@@ -71,7 +71,7 @@ def ctx(tmp_path):
     return vol, tmp_path / "record.jsonl"
 
 
-EMPTY_GITHUB = []   # the module's TalkMetaServer with no releases, set by the fixture below
+EMPTY_GITHUB = []
 
 
 @pytest.fixture(scope="module", autouse=True)

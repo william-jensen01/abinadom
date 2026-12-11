@@ -60,7 +60,6 @@ class WeaviateLoader(BaseLoader):
         }
         self._buffer_talk_count: int = 0
         self._insert_failures: dict[int, str] = {}
-        # Story/question attachment counts over every talk loaded (attach_talk_pointers)
         self.pointer_stats: Counter = Counter()
         self._ensure_schema()
 
@@ -124,7 +123,6 @@ class WeaviateLoader(BaseLoader):
             Property(name="kicker", data_type=DataType.TEXT),
             Property(name="talk_preview", data_type=DataType.TEXT),
             Property(name="topics", data_type=DataType.TEXT_ARRAY),
-            # Generated talk metadata; title/talk_preview/kicker/topics hold the best values
             Property(name="title_generated", data_type=DataType.BOOL),
             Property(name="preview_generated", data_type=DataType.BOOL),
             Property(name="kicker_generated", data_type=DataType.BOOL),
@@ -140,7 +138,6 @@ class WeaviateLoader(BaseLoader):
             Property(name="stories", data_type=DataType.TEXT_ARRAY),
             Property(name="search_terms", data_type=DataType.TEXT_ARRAY),
             Property(name="story_paragraphs", data_type=DataType.INT_ARRAY, index_filterable=False),
-            # Both versions of each best value, stored only: never searched, filtered, embedded or shown
             *[
                 Property(name=name, data_type=DataType.TEXT, index_filterable=False, index_searchable=False)
                 for name in ("church_title", "church_preview", "church_kicker",
@@ -179,8 +176,7 @@ class WeaviateLoader(BaseLoader):
             Property(name="title", data_type=DataType.TEXT),
             Property(name="conference_year", data_type=DataType.INT),
             Property(name="conference_month", data_type=DataType.TEXT),
-            Property(name="title_generated", data_type=DataType.BOOL),  # the talk's title is the generated one
-            # The talk's generated stories and questions that point here (attach_talk_pointers)
+            Property(name="title_generated", data_type=DataType.BOOL),
             Property(name="stories", data_type=DataType.TEXT_ARRAY),
             Property(name="likely_questions", data_type=DataType.TEXT_ARRAY),
             Property(name="doc_id_str", data_type=DataType.TEXT),

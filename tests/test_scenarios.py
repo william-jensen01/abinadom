@@ -15,8 +15,6 @@ def test_scenarios_against_target():
     assert not failed, "\n".join(f"{r['id']}: {r['failures']}" for r in failed)
 
 
-# --- check types (no server) ----------------------------------------------------------------------------------------
-
 TALK = ("Speaker: A B\nTitle: Untitled talk (descriptive title)\nConference: April 1950\nSession: Sunday\n"
         "Content type: sermon\nPreview: A summary.\n\nStories: a story (¶3)\n\n¶1 First.\n\n¶3 Third.")
 
@@ -62,7 +60,6 @@ def test_where():
     assert "missing" in _fails("where", text, path="results", key="talk_id", field="preview_generated",
                                values=["talk_1", "talk_2"])
     assert "unexpected" in _fails("where", text, path="results", key="talk_id", field="preview_generated", values=[])
-    # an absent field never matches; a present false one does
     assert _fails("where", text, path="results", key="talk_id", field="kicker_generated", values=[]) is None
     assert "talk_3" in _fails("where", text, path="results", key="talk_id", field="kicker_generated", value=False,
                               values=[])

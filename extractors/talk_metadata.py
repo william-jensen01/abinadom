@@ -322,7 +322,6 @@ def transform_db_row_to_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
         "end_page_num": row.get("end_page_num"),
         # Topics from GROUP_CONCAT subquery (pipe-delimited or NULL)
         "topics": [t.strip() for t in row.get("topics_str", "").split("|") if t.strip()] if row.get("topics_str") else [],
-        # The Church's own values, kept beside the best values below
         "church_title": row["title"],
         "church_preview": row.get("talk_preview"),
         "church_kicker": row.get("kicker"),
@@ -355,8 +354,6 @@ def generated_fields(row: Dict[str, Any]) -> Dict[str, Any]:
         "likely_questions": json.loads(row["gen_likely_questions"]),
         "stories": json.loads(row["gen_stories"]),
         "search_terms": json.loads(row["gen_search_terms"]),
-        # Both versions, stored, never searched or shown: the Church's topics as built and every
-        # generated value, whether or not it is the best value.
         "church_topics": json.loads(row["gen_church_topics"]),
         "generated_title": row["gen_generated_title"],
         "generated_preview": row["gen_generated_preview"],

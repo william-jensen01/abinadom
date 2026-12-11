@@ -825,7 +825,7 @@ class TestTalkGenerated(unittest.TestCase):
         self.assertTrue(m.title_generated and m.preview_generated and m.kicker_generated and m.topics_generated)
         self.assertEqual(m.content_type, 'sermon')
         self.assertEqual((m.church_title, m.church_preview, m.church_kicker), ('Untitled', 'Opening lines.', None))
-        self.assertEqual(m.church_topics, ['church topic as built'])  # from talk_generated, as the build saw them
+        self.assertEqual(m.church_topics, ['church topic as built'])
         self.assertEqual((m.generated_title, m.generated_preview, m.generated_kicker, m.generated_topics),
                          ('Trusting inspired leaders', 'A generated summary.', 'A key line.', ['inspiration']))
         self.assertEqual(m.likely_questions, [{"q": "Why trust?", "evidence": 3}])

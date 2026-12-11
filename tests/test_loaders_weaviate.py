@@ -46,8 +46,6 @@ class TestWeaviateLoader:
         assert props.get("talk_id") == 9999
 
 
-# --- Schema (no Weaviate needed) ---------------------------------------------
-
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 

@@ -44,7 +44,7 @@ from create_talk_metadata_table import duplicate_uris, load_talk_uri_index
 # The raw SCI release is read from its sci/ folder.
 DB_DIR = os.environ.get("SCI_DB_DIR") or os.path.join(ROOT_DIR, "db")
 RAW_DIR = os.path.join(DB_DIR, "sci")
-TALK_METADATA_DIR = os.path.join(DB_DIR, "talk-metadata")  # installed generated-metadata releases
+TALK_METADATA_DIR = os.path.join(DB_DIR, "talk-metadata")
 METADATA_PATH = os.path.join(MIGRATION_DIR, "talk_metadata.json")
 PREVIEWS_PATH = os.path.join(MIGRATION_DIR, "talk_previews.json")
 TOPICS_PATH = os.path.join(MIGRATION_DIR, "conference_topics.json")

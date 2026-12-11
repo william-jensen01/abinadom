@@ -30,7 +30,7 @@ def record(talk_id=1, preview_kind="missing", kicker_kind="missing", content_typ
     }
     r.update(extra)
     if preview_kind == "summary":
-        r.pop("preview")  # the release has no generated preview beside a Church summary
+        r.pop("preview")
     if kicker_kind == "quote":
         r.pop("kicker")
     return r
@@ -39,9 +39,6 @@ def record(talk_id=1, preview_kind="missing", kicker_kind="missing", content_typ
 CHURCH = {"title": "Faith", "preview": "Church preview.", "kicker": "Church kicker.", "topics": ["Faith"]}
 
 
-# ---------------------------------------------------------------------------
-# Best-value rules
-# ---------------------------------------------------------------------------
 class TestPreview:
     def test_summary_keeps_church(self):
         assert tg.best_preview(record(preview_kind="summary"), "Church summary.") == ("Church summary.", False)
@@ -67,12 +64,10 @@ class TestKicker:
 
     @pytest.mark.parametrize("content_type", ["prayer", "sustaining"])
     def test_prayer_and_sustaining_keep_null(self, content_type):
-        # As in the release (e.g. talks 525, 3130): kind missing, no generated kicker.
         r = record(content_type=content_type, kicker=None)
         assert tg.best_kicker(r, None) == (None, False)
 
     def test_prayer_with_church_quote_keeps_it(self):
-        # Talk 7207, a prayer whose Church kicker is a quote.
         r = record(content_type="prayer", kicker_kind="quote")
         assert tg.best_kicker(r, "God our Eternal Father lives.") == ("God our Eternal Father lives.", False)
 
@@ -109,9 +104,6 @@ def test_best_values():
     }
 
 
-# ---------------------------------------------------------------------------
-# Release folder choice
-# ---------------------------------------------------------------------------
 def install(metadata_dir, sci, records=(), pv=1, manifest=True):
     path = metadata_dir / tg.release_name(sci, pv)
     (path / "talks").mkdir(parents=True)
@@ -144,9 +136,6 @@ class TestFindRelease:
         assert tg.find_release(str(tmp_path / "nope"), 55) is None
 
 
-# ---------------------------------------------------------------------------
-# The step on a fixture db
-# ---------------------------------------------------------------------------
 def make_core(path):
     conn = sqlite3.connect(path)
     conn.executescript(
@@ -170,7 +159,7 @@ def make_core(path):
 
 
 RECORDS = [
-    record(1, "summary", "quote", topics=["generated faith"]),  # the Church's topics win; both are kept
+    record(1, "summary", "quote", topics=["generated faith"]),
     record(2, "missing", "missing", content_type="brief_remarks", title="Remarks on the temple",
            topics=["temples"]),
     record(3, "missing", "missing", content_type="prayer", kicker=None, topics=["prayer"]),
@@ -208,7 +197,7 @@ class TestRun:
 
         assert church_columns(core) == before
         rows = table(core)
-        assert sorted(rows) == [1, 2, 3]  # talk 4 has no record, talk 9 isn't a conference talk
+        assert sorted(rows) == [1, 2, 3]
         assert rows[1]["title"] == "Faith" and rows[1]["title_generated"] == 0
         assert rows[1]["talk_preview"] == "Church summary." and rows[1]["preview_generated"] == 0
         assert rows[1]["kicker"] == "Church quote." and rows[1]["kicker_generated"] == 0
@@ -220,7 +209,6 @@ class TestRun:
         assert rows[3]["kicker"] is None and rows[3]["kicker_generated"] == 0
         assert rows[3]["content_type"] == "prayer"
         assert rows[1]["church_preview"] == "Church summary." and rows[1]["church_kicker"] == "Church quote."
-        # Both versions are kept: the Church's as built and the generated one, whether or not it won
         assert json.loads(rows[1]["church_topics"]) == ["Prayer", "Faith"]
         assert json.loads(rows[1]["generated_topics"]) == ["generated faith"]
         assert rows[1]["generated_preview"] is None and rows[1]["generated_kicker"] is None
@@ -268,9 +256,6 @@ class TestRun:
         assert len(table(core)) == 3
 
 
-# ---------------------------------------------------------------------------
-# Real db: the Church values the rules start from
-# ---------------------------------------------------------------------------
 def test_real_church_values():
     conn = sqlite3.connect(f"file:{need_core_db()}?mode=ro", uri=True)
     try:
@@ -280,7 +265,8 @@ def test_real_church_values():
     assert len(church) == 5911
     assert sum(c["title"] == "Untitled" for c in church.values()) == 188
     assert sum(bool(c["topics"]) for c in church.values()) == 4069
-    assert sum(c["kicker"] is not None for c in church.values()) == 2155 + 41  # quote + editorial_note
+    quote_kickers, editorial_note_kickers = 2155, 41
+    assert sum(c["kicker"] is not None for c in church.values()) == quote_kickers + editorial_note_kickers
 
 
 def test_real_release_counts(tmp_path):
@@ -298,8 +284,6 @@ def test_real_release_counts(tmp_path):
     report = tg.run(str(copy), metadata_dir, 55)
     assert report["talks_covered"] == 5911 and report["talks_without_record"] == 0
     assert report["generated_used"] == {"title": 188, "preview": 5005, "kicker": 3739, "topics": 1842}
-    # Every generated value is kept, used or not. Measured on the sci55-pv1 release: these are all the
-    # non-empty generated values it has, so on SCI 55 each one is also the value used.
     conn = sqlite3.connect(copy)
     try:
         kept = conn.execute(

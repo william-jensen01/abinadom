@@ -230,7 +230,7 @@ def test_final_summary_printed(tmp_path, capsys):
     out = capsys.readouterr().out
     for label in ("Run complete", "Processed:", "Skipped", "Failed:", "Load failed:"):
         assert label in out
-    assert "on paragraphs" not in out  # nothing attached, nothing to report
+    assert "on paragraphs" not in out
 
 
 def test_summary_reports_story_and_question_attachment(tmp_path, capsys):
@@ -399,7 +399,6 @@ def _real_loader(client=None, **kwargs):
     client = client or MagicMock()
     client.collections.exists.return_value = True
     loader = WeaviateLoader(client=client, embed_fn=lambda t: [], **kwargs)
-    # Forget the schema check's collections.use() calls (tests/test_loaders_weaviate.py covers it)
     client.collections.use.reset_mock()
     return loader, client
 

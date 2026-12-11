@@ -67,6 +67,9 @@ def talk_vector_text(title: str | None, preview: str | None, kicker: str | None,
     return text
 
 
+UNCHECKED_STORY_PARAGRAPH = 0
+
+
 def prepare_talk_record(
     metadata: TalkMetadata,
     annotation_texts: list[str],
@@ -80,8 +83,8 @@ def prepare_talk_record(
     The generated questions and stories become flat arrays: likely_questions
     holds the question texts, stories the labels, story_paragraphs each story's paragraph.
     A story's paragraph number is kept only when the story passes the quote check against
-    `paragraphs` (story_outcome() is "attached"); otherwise it is 0 (no paragraph), so get_talk
-    never points at a paragraph the quote wasn't found in. Without `paragraphs` every number is 0.
+    `paragraphs` (story_outcome() is "attached"); otherwise it is UNCHECKED_STORY_PARAGRAPH, so get_talk
+    never points at a paragraph the quote wasn't found in.
 
     Args:
         metadata:         Talk metadata output for this talk.
@@ -98,7 +101,7 @@ def prepare_talk_record(
     raw_meta["likely_questions"] = [q["q"] for q in metadata.likely_questions]
     raw_meta["stories"] = [st["label"] for st in metadata.stories]
     raw_meta["story_paragraphs"] = [
-        st["paragraph"] if story_outcome(st, by_number) == "attached" else 0 for st in metadata.stories
+        st["paragraph"] if story_outcome(st, by_number) == "attached" else UNCHECKED_STORY_PARAGRAPH for st in metadata.stories
     ]
     meta = rich_metadata(raw_meta)
     if annotation_texts:

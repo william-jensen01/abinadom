@@ -77,7 +77,7 @@ from config.pipeline_config import (
 )
 from config.embedding import resolve_embedding_url, get_embedding_function
 from db.scripture import open_scripture_db
-from loaders.shared_transforms import talk_vector_text
+from loaders.shared_transforms import UNCHECKED_STORY_PARAGRAPH, talk_vector_text
 from tools import scripture_tools
 from tools.scripture_tools import NOT_AVAILABLE as SCRIPTURE_NOT_AVAILABLE, ScriptureStore
 
@@ -122,10 +122,8 @@ _SORT_PROP = {
     "paragraphs": "conference_year",
 }
 
-# What a whole talk is; the `content_type` filter on talk search accepts these.
 CONTENT_TYPES = ("sermon", "brief_remarks", "report", "read_for_speaker", "prayer", "sustaining", "other")
 
-# Talk flags: true when that talk value was written by a model, not the Church.
 _GENERATED_FLAGS = ("title_generated", "preview_generated", "kicker_generated", "topics_generated")
 
 
@@ -568,7 +566,6 @@ async def search(
             fmt = lambda snippet, props, **kw: _format_search_result(snippet, props, talk=True, **kw)  # noqa: E731
     col = app.client.collections.use(col_name)
     snippet_fn = _SNIPPET_PROP.get(collection, lambda p: "")
-    # Weaviate fails a filter on a property the schema lacks; a load from before the generated metadata has none.
     if content_type is not None and "content_type" not in {p.name for p in col.config.get().properties}:
         return "content_type is not available: the talks were loaded without the generated talk metadata."
 
@@ -811,7 +808,7 @@ async def get_talk(
         header_lines.append(f"Content type: {tm['content_type']}")
     if tm.get("talk_preview"):
         label = "Preview (generated summary)" if tm.get("preview_generated") is True else "Preview"
-        header_lines.append(f"{label}: " + " ".join(tm["talk_preview"].split()))   # one line
+        header_lines.append(f"{label}: " + " ".join(tm["talk_preview"].split()))
     header = "\n".join(header_lines)
     stories = _stories_line(tm.get("stories"), tm.get("story_paragraphs"))
     if stories:
@@ -845,9 +842,8 @@ def _stories_line(labels, paragraphs) -> str:
     paragraphs = list(paragraphs or [])
     items = []
     for i, label in enumerate(labels):
-        # 0 or missing: the story's quote wasn't found in that paragraph at load, so no ¶ is shown
-        number = paragraphs[i] if i < len(paragraphs) else None
-        items.append(f"{' '.join(label.split())} (¶{number})" if number else " ".join(label.split()))
+        number = paragraphs[i] if i < len(paragraphs) else UNCHECKED_STORY_PARAGRAPH
+        items.append(" ".join(label.split()) if number == UNCHECKED_STORY_PARAGRAPH else f"{' '.join(label.split())} (¶{number})")
     return "Stories: " + "; ".join(items)
 
 
