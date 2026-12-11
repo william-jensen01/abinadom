@@ -570,6 +570,7 @@ checks = [
 id = "search.talk_story.talk_2006"
 tool = "search"
 source = "talk_generated story label of talk 2006 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 8 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "the mountain lion hunter's dog for sale", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_2006", k = 5, contains = { stories = "the mountain lion hunter's dog for sale" } },
@@ -579,6 +580,7 @@ checks = [
 id = "search.talk_story.talk_8048"
 tool = "search"
 source = "talk_generated story label of talk 8048 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 60 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "rich young ruler asks what more to do", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8048", k = 5, contains = { stories = "rich young ruler asks what more to do" } },
@@ -588,6 +590,7 @@ checks = [
 id = "search.talk_story.talk_353"
 tool = "search"
 source = "talk_generated story label of talk 353 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 28 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "Christ's agony in Gethsemane", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_353", k = 5, contains = { stories = "Christ's agony in Gethsemane" } },
@@ -615,6 +618,7 @@ checks = [
 id = "search.talk_story.talk_1146"
 tool = "search"
 source = "talk_generated story label of talk 1146 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 33 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "Eli's sons, and Samuel chosen instead", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_1146", k = 5, contains = { stories = "Eli's sons, and Samuel chosen instead" } },
@@ -624,6 +628,7 @@ checks = [
 id = "search.talk_story.talk_8547"
 tool = "search"
 source = "talk_generated story label of talk 8547 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 11 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "four men lower the palsied man through roof", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8547", k = 5, contains = { stories = "four men lower the palsied man through roof" } },
@@ -642,6 +647,7 @@ checks = [
 id = "search.talk_story.talk_3603"
 tool = "search"
 source = "talk_generated story label of talk 3603 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 40 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "Erma Bombeck and the woman on the plane", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3603", k = 5, contains = { stories = "Erma Bombeck and the woman on the plane" } },
@@ -651,6 +657,7 @@ checks = [
 id = "search.talk_story.talk_3289"
 tool = "search"
 source = "talk_generated story label of talk 3289 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) doesn't have it in the top 100 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "President McKay's decision and a colleague's remark", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3289", k = 5, contains = { stories = "President McKay's decision and a colleague's remark" } },
@@ -669,6 +676,7 @@ checks = [
 id = "search.talk_story.talk_7034"
 tool = "search"
 source = "talk_generated story label of talk 7034 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 15 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "a dinner conversation with a friend", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_7034", k = 5, contains = { stories = "a dinner conversation with a friend" } },
@@ -687,6 +695,7 @@ checks = [
 id = "search.talk_story.talk_4035"
 tool = "search"
 source = "talk_generated story label of talk 4035 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 26 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "the man watching missionaries ride away", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_4035", k = 5, contains = { stories = "the man watching missionaries ride away" } },
@@ -705,6 +714,7 @@ checks = [
 id = "search.talk_story.talk_5172"
 tool = "search"
 source = "talk_generated story label of talk 5172 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) doesn't have it in the top 100 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "a law separating children from their parents", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_5172", k = 5, contains = { stories = "a law separating children from their parents" } },
@@ -714,6 +724,7 @@ checks = [
 id = "search.talk_story.talk_8414"
 tool = "search"
 source = "talk_generated story label of talk 8414 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) doesn't have it in the top 100 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "Primary child learning to pray", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8414", k = 5, contains = { stories = "Primary child learning to pray" } },
@@ -723,6 +734,7 @@ checks = [
 id = "search.talk_story.talk_8564"
 tool = "search"
 source = "talk_generated story label of talk 8564 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 51 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "repentance compared to soap", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8564", k = 5, contains = { stories = "repentance compared to soap" } },
@@ -732,6 +744,7 @@ checks = [
 id = "search.talk_story.talk_2855"
 tool = "search"
 source = "talk_generated story label of talk 2855 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) doesn't have it in the top 100 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "book cover judging the book of life", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_2855", k = 5, contains = { stories = "book cover judging the book of life" } },
@@ -741,6 +754,7 @@ checks = [
 id = "search.talk_story.talk_7273"
 tool = "search"
 source = "talk_generated story label of talk 7273 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 57 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "bishop training new converts for priesthood duties", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_7273", k = 5, contains = { stories = "bishop training new converts for priesthood duties" } },
@@ -750,6 +764,7 @@ checks = [
 id = "search.talk_story.talk_1716"
 tool = "search"
 source = "talk_generated story label of talk 1716 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) doesn't have it in the top 100 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "John the Baptist baptizes Jesus", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_1716", k = 5, contains = { stories = "John the Baptist baptizes Jesus" } },
@@ -768,6 +783,7 @@ checks = [
 id = "search.talk_story.talk_4559"
 tool = "search"
 source = "talk_generated story label of talk 4559 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 56 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "sister's letter about single members", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_4559", k = 5, contains = { stories = "sister's letter about single members" } },
@@ -777,6 +793,7 @@ checks = [
 id = "search.talk_story.talk_3897"
 tool = "search"
 source = "talk_generated story label of talk 3897 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 14 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "fans judging players by their dirt", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3897", k = 5, contains = { stories = "fans judging players by their dirt" } },
@@ -786,6 +803,7 @@ checks = [
 id = "search.talk_story.talk_3065"
 tool = "search"
 source = "talk_generated story label of talk 3065 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 20 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "Daniel's courage before kings of Babylon", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3065", k = 5, contains = { stories = "Daniel's courage before kings of Babylon" } },
@@ -804,6 +822,7 @@ checks = [
 id = "search.talk_story.talk_8738"
 tool = "search"
 source = "talk_generated story label of talk 8738 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 9 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "Oskar and Albertina’s conversion on Högmarsö", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8738", k = 5, contains = { stories = "Oskar and Albertina’s conversion on Högmarsö" } },
@@ -813,6 +832,7 @@ checks = [
 id = "search.talk_story.talk_1358"
 tool = "search"
 source = "talk_generated story label of talk 1358 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 65 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "the thief who asked to be remembered", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_1358", k = 5, contains = { stories = "the thief who asked to be remembered" } },
@@ -840,6 +860,7 @@ checks = [
 id = "search.talk_story.talk_8363"
 tool = "search"
 source = "talk_generated story label of talk 8363 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 70 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "the vision of the tree of life", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8363", k = 5, contains = { stories = "the vision of the tree of life" } },
@@ -849,6 +870,7 @@ checks = [
 id = "search.talk_story.talk_1468"
 tool = "search"
 source = "talk_generated story label of talk 1468 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 51 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "History recording another fettered slave", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_1468", k = 5, contains = { stories = "History recording another fettered slave" } },
@@ -858,6 +880,7 @@ checks = [
 id = "search.talk_story.talk_8537"
 tool = "search"
 source = "talk_generated story label of talk 8537 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 77 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "woman who forgives after divorce", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8537", k = 5, contains = { stories = "woman who forgives after divorce" } },
@@ -867,6 +890,7 @@ checks = [
 id = "search.talk_story.talk_8246"
 tool = "search"
 source = "talk_generated story label of talk 8246 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 40 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "son's Carnegie Hall performance and wife's prayer", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8246", k = 5, contains = { stories = "son's Carnegie Hall performance and wife's prayer" } },
@@ -876,6 +900,7 @@ checks = [
 id = "search.talk_story.talk_7101"
 tool = "search"
 source = "talk_generated story label of talk 7101 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 9 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "reading Moroni's promise cover to cover", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_7101", k = 5, contains = { stories = "reading Moroni's promise cover to cover" } },
@@ -885,6 +910,7 @@ checks = [
 id = "search.talk_story.talk_6728"
 tool = "search"
 source = "talk_generated story label of talk 6728 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 8 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "the Savior blessing Nephite children", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_6728", k = 5, contains = { stories = "the Savior blessing Nephite children" } },
@@ -894,6 +920,7 @@ checks = [
 id = "search.talk_story.talk_7032"
 tool = "search"
 source = "talk_generated story label of talk 7032 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 89 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "father introduces his son to an Apostle", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_7032", k = 5, contains = { stories = "father introduces his son to an Apostle" } },
@@ -903,6 +930,7 @@ checks = [
 id = "search.talk_story.talk_5019"
 tool = "search"
 source = "talk_generated story label of talk 5019 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 92 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "Methodist Sunday School teacher, first soldier killed", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_5019", k = 5, contains = { stories = "Methodist Sunday School teacher, first soldier killed" } },
@@ -912,6 +940,7 @@ checks = [
 id = "search.talk_story.talk_3081"
 tool = "search"
 source = "talk_generated story label of talk 3081 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 22 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "boyhood work taming the Arizona desert", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3081", k = 5, contains = { stories = "boyhood work taming the Arizona desert" } },
@@ -921,6 +950,7 @@ checks = [
 id = "search.talk_story.talk_7904"
 tool = "search"
 source = "talk_generated story label of talk 7904 (unique among all story labels); the loader puts every label on the talk's stories"
+known_fail = "default talk search (hybrid, alpha 0.7) ranks it 22 for one of its own story labels. Sample-wide (40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector 2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side"
 args = { query = "passengers grumbling over a packet of peanuts", collection = "talks", limit = 5 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_7904", k = 5, contains = { stories = "passengers grumbling over a packet of peanuts" } },
@@ -957,6 +987,7 @@ checks = [
 id = "search.question_default.talk_3502_p33"
 tool = "search"
 source = "talk_generated likely question of talk 3502 (unique among all questions) with evidence paragraph 33; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 83 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How much joy can come from helping even one person come to the gospel?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3502", k = 10, contains = { snippet = "“And if it so be that you should labor all your days in crying repentance unto this people, and bring, save it be one soul unto me, how great shall be your joy with him in the kingdom of my Father!” (D&C 18:15.)" } },
@@ -966,6 +997,7 @@ checks = [
 id = "search.question_default.talk_640_p18"
 tool = "search"
 source = "talk_generated likely question of talk 640 (unique among all questions) with evidence paragraph 18; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How can I tell whether what Church leaders say comes from the Lord?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_640", k = 10, contains = { snippet = "The Holy Ghost has been given to righteous men from the beginning so they could certify of the truths about God and salvation. He has been the companion of those who have presided over the Church and the kingdom in every age, and by his power they have received revelation and given guidance to the people of the Church and to all people in the world. And when these brethren speak, these brethren, the First Presidency and the Twelve who are prophets, and seers, and revelators, it is by the power of the Holy Ghost and what they say is the mind and the will of the Lord (D&C 68:4)." } },
@@ -984,6 +1016,7 @@ checks = [
 id = "search.question_default.talk_493_p28"
 tool = "search"
 source = "talk_generated likely question of talk 493 (unique among all questions) with evidence paragraph 28; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How can keeping God's commandments bring me blessings?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_493", k = 10, contains = { snippet = "This is the closing session of this great conference. It will be another six months before we are again brought together in this capacity, as far as we know now. But in that six months we do not know what may occur. Reference has been made to the fact that many of our boys and some of our girls are already being taken away preparatory for another war. War is the result of sin, not righteousness. And if we want to avoid war and avoid the responsibilities that come, our duty is to keep the commandments of God, and he has promised that if we will do that we will enjoy blessings that we cannot enjoy in any other way." } },
@@ -1002,6 +1035,7 @@ checks = [
 id = "search.question_default.talk_117_p37"
 tool = "search"
 source = "talk_generated likely question of talk 117 (unique among all questions) with evidence paragraph 37; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 86 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How can I get in harmony with my bishop or other leaders when we see things differently?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_117", k = 10, contains = { snippet = "The oneness must come, brethren, through being one with him who stands at the head of the Church. And it is the duty and obligation of every officer of the Church to square himself fully, wholly, unreservedly, without deception, without equivocation, to the mind and will of the Lord as revealed to our prophet, seer, and revelator. I say again, this principle relates to all the things that affect the well-being of the Church." } },
@@ -1038,6 +1072,7 @@ checks = [
 id = "search.question_default.talk_7994_p18"
 tool = "search"
 source = "talk_generated likely question of talk 7994 (unique among all questions) with evidence paragraph 18; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "What should I do when I make mistakes or sin?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_7994", k = 10, contains = { snippet = "It is not surprising, then, that most temptations to stray from God’s plan of happiness come through the misuse of those essential, God-given appetites. Controlling our appetites is not always easy. Not one of us manages them perfectly. Mistakes happen. Errors are made. Sins are committed. What can we do then? We can learn from them. And we can truly repent." } },
@@ -1047,6 +1082,7 @@ checks = [
 id = "search.question_default.talk_2452_p9"
 tool = "search"
 source = "talk_generated likely question of talk 2452 (unique among all questions) with evidence paragraph 9; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 17 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Why is knowing the true nature of God essential to eternal life?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_2452", k = 10, contains = { snippet = "There is no question that Jesus taught the very nature of God the Father, God the Son, and God the Holy Ghost—three personages of form and substance, individual and distinct. He taught that the true knowledge of the Godhead was essential to eternal life. He included in a prayer to his Father in heaven: “And this is life eternal, that they might know thee the only true God, and Jesus Christ, whom thou hast sent.” (John 17:3.) Other references in the scriptures substantiate the individuality of the Holy Ghost. (See Matt. 3:15.)" } },
@@ -1065,6 +1101,7 @@ checks = [
 id = "search.question_default.talk_8468_p23"
 tool = "search"
 source = "talk_generated likely question of talk 8468 (unique among all questions) with evidence paragraph 23; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 22 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "What does it mean to join Christ in His work of salvation and exaltation?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8468", k = 10, contains = { snippet = "All Children and Youth activities and all Children and Youth teachings are about helping young people become more like Jesus by joining with Him in His work of salvation and exaltation." } },
@@ -1074,6 +1111,7 @@ checks = [
 id = "search.question_default.talk_1631_p10"
 tool = "search"
 source = "talk_generated likely question of talk 1631 (unique among all questions) with evidence paragraph 10; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Is it enough to believe Jesus was a great teacher?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_1631", k = 10, contains = { snippet = "Manifestly, the need of the world—and particularly in the light of present conditions that surround us on every side—is more than a mere acceptance of the Man of Galilee as the greatest of all men. What is really essential is faith in him as a divine being—as our Lord and Savior! It is such faith as the apostle Peter experienced when he declared: \"Thou art the Christ, the Son of the living God.\" (Matt. 16:16)" } },
@@ -1083,6 +1121,7 @@ checks = [
 id = "search.question_default.talk_2302_p4"
 tool = "search"
 source = "talk_generated likely question of talk 2302 (unique among all questions) with evidence paragraph 4; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 13 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Can I become like my heavenly parents someday?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_2302", k = 10, contains = { snippet = "They reason that the same law is in force with respect to the offspring of God. Their objective is, therefore, to someday be like their heavenly parents." } },
@@ -1092,6 +1131,7 @@ checks = [
 id = "search.question_default.talk_410_p11"
 tool = "search"
 source = "talk_generated likely question of talk 410 (unique among all questions) with evidence paragraph 11; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "What is the story of Moses and his father-in-law in Exodus about?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_410", k = 10, contains = { snippet = "Moreover thou shalt provide out of all the people able men, such as fear God, men of truth, hating covetousness; and place such over them, to be rulers of thousands, and rulers of hundreds, rulers of fifties, and rulers of tens:" } },
@@ -1101,6 +1141,7 @@ checks = [
 id = "search.question_default.talk_1386_p45"
 tool = "search"
 source = "talk_generated likely question of talk 1386 (unique among all questions) with evidence paragraph 45; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 60 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How do I teach my children to pray and have faith in God?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_1386", k = 10, contains = { snippet = "It is encouraging to know that my grandchildren, twenty-four of them, are being taught to pray to God and thank him for his many blessings and ask for his guidance and strength from day to day, to have faith in him, to realize that they have a purpose in life, and that the principles taught by Jesus Christ are the principles by which we must govern our lives. Where can you find a lovelier sight than a family kneeling together in prayer to their Father in heaven in the full knowledge that he can and will hear and answer their prayers?" } },
@@ -1110,6 +1151,7 @@ checks = [
 id = "search.question_default.talk_8577_p42"
 tool = "search"
 source = "talk_generated likely question of talk 8577 (unique among all questions) with evidence paragraph 42; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 79 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How can I heal from abuse?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8577", k = 10, contains = { snippet = "Dear friends who have been so terribly wounded—and for that matter, anyone who has borne the injustices of life—you can have a new beginning and a fresh start. In Gethsemane and on Calvary, Jesus “took upon Himself … all of the anguish and suffering ever experienced by you and me,” and He has overcome it all! With arms outstretched, the Savior offers the gift of healing to you. With courage, patience, and faithful focus on Him, before too long you can come to fully accept this gift. You can let go of your pain and leave it at His feet." } },
@@ -1137,6 +1179,7 @@ checks = [
 id = "search.question_default.talk_3531_p14"
 tool = "search"
 source = "talk_generated likely question of talk 3531 (unique among all questions) with evidence paragraph 14; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 22 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Why is it important to live within my means and avoid debt?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3531", k = 10, contains = { snippet = "Women must learn to budget and to help their children learn to budget also. Women and children should know that, no matter how important or how worthwhile an item might seem to be, if they cannot afford it, it is an unwise expenditure. Such expenditures lead to debt; and unwise debt leads to economic insecurity, which most often causes stress in the family. You can make it easier for your children if you do as Elder Marvin J. Ashton suggests: “‘Save your money’ is a hollow pronouncement from a parent to a child. ‘Save your money for a mission, a bicycle, a doll house, a trousseau, or a car’ makes understandable sense.” (Ensign, July 1975, p. 73.)" } },
@@ -1146,6 +1189,7 @@ checks = [
 id = "search.question_default.talk_8282_p33"
 tool = "search"
 source = "talk_generated likely question of talk 8282 (unique among all questions) with evidence paragraph 33; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 43 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "What can help me deal with serious illness, injury, or other trials?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8282", k = 10, contains = { snippet = "These resources include, but are not limited to:" } },
@@ -1155,6 +1199,7 @@ checks = [
 id = "search.question_default.talk_8692_p32"
 tool = "search"
 source = "talk_generated likely question of talk 8692 (unique among all questions) with evidence paragraph 32; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 19 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How can I prepare for the challenges I will face in the future?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8692", k = 10, contains = { snippet = "Section 1 also cautions us, “Prepare ye, prepare ye for that which is to come.” The Lord provides His people a chance to prepare for the challenges they will face." } },
@@ -1164,6 +1209,7 @@ checks = [
 id = "search.question_default.talk_756_p13"
 tool = "search"
 source = "talk_generated likely question of talk 756 (unique among all questions) with evidence paragraph 13; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 43 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How do I keep my faith steady when people say old truths are outdated?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_756", k = 10, contains = { snippet = "But it is wholly fantastic, as I see it, for us to think that man himself is \"outmoded,\" or his moral and spiritual past. We still have the five senses, all we learn and know and experience comes through those five senses. Man has not been given another sense by these great discoveries. Man still thinks as he has always thought, more poignantly, perhaps, more deeply in certain lines than heretofore, but he still thinks, he still speaks, he is still guided by the same great passions of love, hate, ambition, desire to serve the Lord and all the rest of it. We have not changed. We are as God made us originally, save as we have somehow in some things subverted our feelings, our passions, our urges, our ambitions." } },
@@ -1191,6 +1237,7 @@ checks = [
 id = "search.question_default.talk_8023_p20"
 tool = "search"
 source = "talk_generated likely question of talk 8023 (unique among all questions) with evidence paragraph 20; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 80 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How do covenants and ordinances connect me to the Savior's power to strengthen me?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8023", k = 10, contains = { snippet = "Note the centrality of covenants to the promise of deliverance. Covenants received and honored with integrity and ordinances performed by proper priesthood authority are necessary to receive all of the blessings made available through the Atonement of Jesus Christ. For in the ordinances of the priesthood, the power of godliness is manifest unto men and women in the flesh, including the blessings of the Atonement (see D&C 84:20–21)." } },
@@ -1209,6 +1256,7 @@ checks = [
 id = "search.question_default.talk_3880_p34"
 tool = "search"
 source = "talk_generated likely question of talk 3880 (unique among all questions) with evidence paragraph 34; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Did we live as spirits with God before we were born?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_3880", k = 10, contains = { snippet = "When we comprehend the doctrine of premortal life, we know that we are the children of God, that we lived with him in spirit form before entering mortality." } },
@@ -1218,6 +1266,7 @@ checks = [
 id = "search.question_default.talk_6835_p12"
 tool = "search"
 source = "talk_generated likely question of talk 6835 (unique among all questions) with evidence paragraph 12; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Does God notice me when I feel lost or afraid?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_6835", k = 10, contains = { snippet = "This happens to all of us. The wonder of it is not that we have different experiences but that Heavenly Father understands us individually. He knows how to love each of us in the way we most need it. Sometimes we feel His love through our parents, teachers, and friends. Sometimes we feel His love through the promptings of the Holy Ghost. Sometimes we feel His love through music and hugs, through scriptures and prayers. He can encircle us in His light when we need it, because we are His children." } },
@@ -1227,6 +1276,7 @@ checks = [
 id = "search.question_default.talk_8293_p8"
 tool = "search"
 source = "talk_generated likely question of talk 8293 (unique among all questions) with evidence paragraph 8; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 21 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How does the Church sustain its prophet, counselors, and apostles?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_8293", k = 10, contains = { snippet = "It is proposed that the First Presidency sustain Russell Marion Nelson as prophet, seer, and revelator and President of The Church of Jesus Christ of Latter-day Saints." } },
@@ -1236,6 +1286,7 @@ checks = [
 id = "search.question_default.talk_946_p3"
 tool = "search"
 source = "talk_generated likely question of talk 946 (unique among all questions) with evidence paragraph 3; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How can I make my home a more spiritual place?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_946", k = 10, contains = { snippet = "No man or woman who has listened in can be true to himself or to herself without doing something to make life sweeter and better in their home than it was. That is our responsibility." } },
@@ -1245,6 +1296,7 @@ checks = [
 id = "search.question_default.talk_699_p10"
 tool = "search"
 source = "talk_generated likely question of talk 699 (unique among all questions) with evidence paragraph 10; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) doesn't have it in the top 100 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Can all mankind be saved through the Atonement of Jesus Christ?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_699", k = 10, contains = { snippet = "I wish you could have been here to the general priesthood meeting on Saturday night, but maybe you were. I wish you could have repeated under President McKay's direction the First Article of Faith, \"We believe in God, the Eternal Father, and in His Son, Jesus Christ, and in the Holy Ghost\" (A of F 1:1), and then listened intently to every word as you repeated with President McKay the Thirteenth Article of Faith: \"We believe in being honest, true, chaste, benevolent, virtuous, and in doing good to all men\" (A of F 1:13). But I would have you this morning think of another of the Articles of Faith in connection therewith because it has a particular significance in the answer to your question: \"We believe that through the Atonement of Christ, all mankind may be saved, by obedience to the laws and ordinances of the Gospel\" (A of F 1:3)." } },
@@ -1272,6 +1324,7 @@ checks = [
 id = "search.question_default.talk_834_p9"
 tool = "search"
 source = "talk_generated likely question of talk 834 (unique among all questions) with evidence paragraph 9; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 42 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "How can I keep repenting when I keep falling short of perfection?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_834", k = 10, contains = { snippet = "I have never regarded repentance as being a static thing. It is difficult to imagine how men may repent once and for all for a full lifetime of experience. I look upon it as a progressive principle applying to each of us day by day. With those who have been given the noble concepts of a perfect life, there must be very few, if any, who do not feel that each day he or she may have fallen short of the ideal of perfection; so, each day, working toward, but failing fully to realize this lofty goal, each must feel the need for repentance—and so each, with such a feeling of inadequacy, will seek the forgiveness of his Father in heaven and also his fellow men if them he has offended. It is this constant sorrowing and striving that constitutes the progressive, constantly applicable, principle of repentance. This ever-recurring acknowledgment of weakness and error and seeking and living for the higher and better will lead us to perfection" } },
@@ -1281,6 +1334,7 @@ checks = [
 id = "search.question_default.talk_5082_p37"
 tool = "search"
 source = "talk_generated likely question of talk 5082 (unique among all questions) with evidence paragraph 37; the paragraph text from the extractor"
+known_fail = "default paragraph search (hybrid, alpha 0.7, limit 10) ranks it 15 for a likely question it is the evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors don't include the questions, so only the keyword side (30%) sees the likely_questions field"
 args = { query = "Should I use thee and thou when I pray?", collection = "paragraphs", limit = 10 }
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_5082", k = 10, contains = { snippet = "There is something else: We are drifting from the use of reverential words in our prayers. Familiar terms such as you and yours are replacing thee and thine in prayer. Teach the children and gently inform new members that we use reverential terms when addressing our Heavenly Father in prayer." } },

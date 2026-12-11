@@ -88,6 +88,85 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
 }
 
 
+# Measured on the replica 2026-12-11 (SCI 55 + sci55-pv1, story labels in the talk vector): where default search ranks
+# the expected item of each sampled scenario that fails (None: not in the top 100). The samples are evidence, not
+# targets: don't tune search to them.
+TALK_STORY_RANKS = {
+    "search.talk_story.talk_2006": 8,
+    "search.talk_story.talk_8048": 60,
+    "search.talk_story.talk_353": 28,
+    "search.talk_story.talk_1146": 33,
+    "search.talk_story.talk_8547": 11,
+    "search.talk_story.talk_3603": 40,
+    "search.talk_story.talk_3289": None,
+    "search.talk_story.talk_7034": 15,
+    "search.talk_story.talk_4035": 26,
+    "search.talk_story.talk_5172": None,
+    "search.talk_story.talk_8414": None,
+    "search.talk_story.talk_8564": 51,
+    "search.talk_story.talk_2855": None,
+    "search.talk_story.talk_7273": 57,
+    "search.talk_story.talk_1716": None,
+    "search.talk_story.talk_4559": 56,
+    "search.talk_story.talk_3897": 14,
+    "search.talk_story.talk_3065": 20,
+    "search.talk_story.talk_8738": 9,
+    "search.talk_story.talk_1358": 65,
+    "search.talk_story.talk_8363": 70,
+    "search.talk_story.talk_1468": 51,
+    "search.talk_story.talk_8537": 77,
+    "search.talk_story.talk_8246": 40,
+    "search.talk_story.talk_7101": 9,
+    "search.talk_story.talk_6728": 8,
+    "search.talk_story.talk_7032": 89,
+    "search.talk_story.talk_5019": 92,
+    "search.talk_story.talk_3081": 22,
+    "search.talk_story.talk_7904": 22,
+}
+QUESTION_DEFAULT_RANKS = {
+    "search.question_default.talk_3502_p33": 83,
+    "search.question_default.talk_640_p18": None,
+    "search.question_default.talk_493_p28": None,
+    "search.question_default.talk_117_p37": 86,
+    "search.question_default.talk_7994_p18": None,
+    "search.question_default.talk_2452_p9": 17,
+    "search.question_default.talk_8468_p23": 22,
+    "search.question_default.talk_1631_p10": None,
+    "search.question_default.talk_2302_p4": 13,
+    "search.question_default.talk_410_p11": None,
+    "search.question_default.talk_1386_p45": 60,
+    "search.question_default.talk_8577_p42": 79,
+    "search.question_default.talk_3531_p14": 22,
+    "search.question_default.talk_8282_p33": 43,
+    "search.question_default.talk_8692_p32": 19,
+    "search.question_default.talk_756_p13": 43,
+    "search.question_default.talk_8023_p20": 80,
+    "search.question_default.talk_3880_p34": None,
+    "search.question_default.talk_6835_p12": None,
+    "search.question_default.talk_8293_p8": 21,
+    "search.question_default.talk_946_p3": None,
+    "search.question_default.talk_699_p10": None,
+    "search.question_default.talk_834_p9": 42,
+    "search.question_default.talk_5082_p37": 15,
+}
+
+
+def _rank(rank) -> str:
+    return f"ranks it {rank}" if rank else "doesn't have it in the top 100"
+
+
+KNOWN_FAIL.update({
+    sid: (f"default talk search (hybrid, alpha 0.7) {_rank(rank)} for one of its own story labels. Sample-wide "
+          "(40 labels): top 5 10, top 10 14, top 20 18, top 100 35; before the labels were in the talk vector "
+          "2, 6, 13, 35. The label is one line of the talk's vector text and one field of its keyword side")
+    for sid, rank in TALK_STORY_RANKS.items()})
+KNOWN_FAIL.update({
+    sid: (f"default paragraph search (hybrid, alpha 0.7, limit 10) {_rank(rank)} for a likely question it is the "
+          "evidence for. Sample-wide (40 questions): top 5 14, top 10 16, top 20 20, top 100 31. Paragraph vectors "
+          "don't include the questions, so only the keyword side (30%) sees the likely_questions field")
+    for sid, rank in QUESTION_DEFAULT_RANKS.items()})
+
+
 def norm(s) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", str(s).lower()))
 
