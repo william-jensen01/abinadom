@@ -1154,7 +1154,7 @@ _NEW_TALK_PROPS = {
     "generated_topics": ["generated topic"],
 }
 
-_LEAK_KEYS = ("likely_questions", "stories", "search_terms", "story_paragraphs", "church_title", "church_preview",
+_LEAK_KEYS = ("likely_questions", "search_terms", "story_paragraphs", "church_title", "church_preview",
               "church_kicker", "church_topics", "generated_title", "generated_preview", "generated_kicker",
               "generated_topics", "kicker_generated", "topics_generated")
 _LEAK_TEXT = ("Why work?", "sugar beet", "Opening lines", "church topic", "generated topic",
@@ -1177,21 +1177,26 @@ def _run_search(props_list, old_schema=False, **kwargs):
 class TestGeneratedTalkMetadataSearch:
 
     @pytest.mark.parametrize("alpha", [None, 0.0, 1.0])
-    def test_talk_result_has_flags_and_content_type_only(self, alpha):
+    def test_talk_result_fields(self, alpha):
         result, _ = _run_search([_NEW_TALK_PROPS], query="sugar", collection="talks", alpha=alpha)
         item = json.loads(result)["results"][0]
         assert item["content_type"] == "sermon"
         assert item["title_generated"] is True and item["preview_generated"] is True
+        assert item["preview"] == "A summary\nof the talk." and item["kicker"] == "A kicker."
+        assert item["topics"] == ["faith", "work"]
+        assert item["stories"] == ["the sugar factory", "a pioneer walk"] and item["stories_generated"] is True
+        assert "snippet" not in item
         for key in _LEAK_KEYS:
             assert key not in item
         for text in _LEAK_TEXT:
             assert text not in result
 
-    def test_talk_snippet_uses_talk_vector_text(self):
-        from loaders.shared_transforms import talk_vector_text
+    def test_talk_flags_follow_their_values(self):
         result, _ = _run_search([_NEW_TALK_PROPS], query="sugar", collection="talks")
-        snippet = json.loads(result)["results"][0]["snippet"]
-        assert snippet == talk_vector_text("The Sugar Factory", "A summary\nof the talk.", "A kicker.", ["faith", "work"])
+        keys = list(json.loads(result)["results"][0])
+        for value, flag in (("title", "title_generated"), ("preview", "preview_generated"),
+                            ("stories", "stories_generated")):
+            assert keys.index(flag) == keys.index(value) + 1
 
     def test_old_talk_record_has_no_new_fields(self):
         old = {k: v for k, v in _NEW_TALK_PROPS.items() if k in
@@ -1200,9 +1205,10 @@ class TestGeneratedTalkMetadataSearch:
         item = json.loads(result)["results"][0]
         assert "content_type" not in item
         assert not any(k.endswith("_generated") for k in item)
-        assert item["snippet"] == "The Sugar Factory\n\nA summary\nof the talk.\nTopics: faith, work"
+        assert item["preview"] == "A summary\nof the talk." and item["topics"] == ["faith", "work"]
+        assert "snippet" not in item and "stories" not in item
 
-    def test_paragraph_results_gain_only_title_generated(self):
+    def test_paragraph_results_gain_title_generated_and_story_labels(self):
         para = {"speaker_name": "X", "title": "T", "conference_year": 1990, "conference_month": "April",
                 "talk_id": 1, "text": "Para text.", "stories": ["the sugar factory"],
                 "likely_questions": ["Why work?"], "content_type": "sermon", "title_generated": True,
@@ -1210,8 +1216,9 @@ class TestGeneratedTalkMetadataSearch:
         result, _ = _run_search([para], query="sugar")
         item = json.loads(result)["results"][0]
         assert set(item) == {"snippet", "speaker_name", "title", "conference_year", "conference_month", "talk_id",
-                             "relevance", "score_type", "title_generated"}
+                             "relevance", "score_type", "title_generated", "stories", "stories_generated"}
         assert item["title_generated"] is True
+        assert item["stories"] == ["the sugar factory"] and item["stories_generated"] is True
 
     @pytest.mark.parametrize("value", [False, None])
     def test_paragraph_church_title_has_no_flag(self, value):

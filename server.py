@@ -77,7 +77,7 @@ from config.pipeline_config import (
 )
 from config.embedding import resolve_embedding_url, get_embedding_function
 from db.scripture import open_scripture_db
-from loaders.shared_transforms import UNCHECKED_STORY_PARAGRAPH, talk_vector_text
+from loaders.shared_transforms import UNCHECKED_STORY_PARAGRAPH
 from tools import scripture_tools
 from tools.scripture_tools import NOT_AVAILABLE as SCRIPTURE_NOT_AVAILABLE, ScriptureStore
 
@@ -105,9 +105,8 @@ class AppContext:
 
 
 # Per-collection property extractor: maps collection key -> text snippet from Weaviate properties.
-# Paragraphs have a 'text' field. Talks, citations, and footnotes use different property names.
+# Talk results have no snippet (their preview, kicker and topics are separate fields).
 _SNIPPET_PROP = {
-    "talks": lambda p: talk_vector_text(p.get("title"), p.get("talk_preview"), p.get("kicker"), p.get("topics")),
     "paragraphs": lambda p: p.get("text", ""),
     "citations": lambda p: p.get("context_window", "") or p.get("citation_text_raw", ""),
     "footnotes": lambda p: p.get("context_window", "") or p.get("footnote_text_raw", ""),
@@ -123,8 +122,6 @@ _SORT_PROP = {
 }
 
 CONTENT_TYPES = ("sermon", "brief_remarks", "report", "read_for_speaker", "prayer", "sustaining", "other")
-
-_GENERATED_FLAGS = ("title_generated", "preview_generated", "kicker_generated", "topics_generated")
 
 
 # ---------------------------------------------------------------------------
@@ -279,47 +276,54 @@ def _format_search_result(
     """
     Build the public result dict from a document snippet + Weaviate properties.
 
-    Base fields (always present): snippet, speaker_name, title, conference_year,
-    conference_month, talk_id.
-    Optional fields (present only when passed): relevance, score_type, distance.
-    Conditional metadata: topics (non-empty list), citation_count (non-None int).
-    title_generated: true (any collection) when the title is the generated one; absent otherwise.
-    talk=True (talk results): content_type when present, and each other *_generated flag only when true.
-    Questions, story labels, search terms and the church_*/generated_* values are never returned.
-
-    Snippet fallback: if document is empty/whitespace, falls back to meta title.
+    Paragraph, citation and footnote results: snippet (the document; the title when it is empty), speaker_name,
+    title, conference_year, conference_month, talk_id.
+    Talk results (talk=True) have no snippet: title, speaker_name, conference fields, talk_id, then content_type,
+    preview, kicker, topics and stories, each only when present.
+    A generated value carries its flag right after it, only when true: title_generated, preview_generated,
+    kicker_generated, topics_generated. Story labels are always generated: stories (talk results: the talk's
+    labels; paragraph results: the labels pointing at that paragraph) comes with stories_generated: true.
+    Optional fields (present only when passed): relevance, score_type, distance. citation_count when not None.
+    Questions, search terms and the church_*/generated_* values are never returned.
 
     D-04: NO pipeline-internal fields (paragraph_id, word_count, text, text_raw,
     source_type, speaker_id, conference_id, etc.).
     """
-    snippet = document if (document and document.strip()) else meta.get("title", "")
-    result = {
-        "snippet": snippet,
+    result = {}
+    if not talk:
+        result["snippet"] = document if (document and document.strip()) else meta.get("title", "")
+    result["title"] = meta.get("title", "")
+    if meta.get("title_generated") is True:
+        result["title_generated"] = True
+    result.update({
         "speaker_name": meta.get("speaker_name", ""),
-        "title": meta.get("title", ""),
         "conference_year": int(meta.get("conference_year", 0)),
         "conference_month": meta.get("conference_month", ""),
         "talk_id": f"talk_{int(meta.get('talk_id', 0))}",
-    }
+    })
     if relevance is not None:
         result["relevance"] = relevance
     if score_type is not None:
         result["score_type"] = score_type
     if distance is not None:
         result["distance"] = distance
-    # Optional metadata — only when present and non-empty
-    if meta.get("topics") and isinstance(meta["topics"], list):
-        result["topics"] = list(meta["topics"])
-    if "citation_count" in meta and meta["citation_count"] is not None:
-        result["citation_count"] = int(meta["citation_count"])
-    if meta.get("title_generated") is True:
-        result["title_generated"] = True
-    if talk:
-        if meta.get("content_type"):
-            result["content_type"] = meta["content_type"]
-        for flag in _GENERATED_FLAGS:
+    if talk and meta.get("content_type"):
+        result["content_type"] = meta["content_type"]
+    fields = [("preview", "talk_preview", "preview_generated"), ("kicker", "kicker", "kicker_generated")] if talk else []
+    for out_key, prop, flag in fields:
+        if meta.get(prop):
+            result[out_key] = meta[prop]
             if meta.get(flag) is True:
                 result[flag] = True
+    if meta.get("topics") and isinstance(meta["topics"], list):
+        result["topics"] = list(meta["topics"])
+        if talk and meta.get("topics_generated") is True:
+            result["topics_generated"] = True
+    if meta.get("stories") and isinstance(meta["stories"], list):
+        result["stories"] = [" ".join(label.split()) for label in meta["stories"]]
+        result["stories_generated"] = True
+    if "citation_count" in meta and meta["citation_count"] is not None:
+        result["citation_count"] = int(meta["citation_count"])
     return result
 
 
@@ -365,9 +369,9 @@ MCP_INSTRUCTIONS = (
     "footnotes, the JST). Look in the database before answering from training data; if you "
     "add something from your own knowledge, say so. Put quotation marks only around text a tool "
     "returned, and give the speaker, talk title, month and year with every quote from a talk. "
-    "Values flagged *_generated (and titles marked \"(descriptive title)\" or a \"generated summary\" "
-    "preview) were written by a model to help search: present them as summaries, never as the "
-    "Church's words. "
+    "Values flagged *_generated (story labels always; titles marked \"(descriptive title)\" or a "
+    "\"generated summary\" preview) were written by a model to help search: present them as summaries, "
+    "never as the Church's words. "
     "Tools: search (hybrid semantic and keyword search over talks, their paragraphs, citations "
     "and footnotes, and scripture verses and chapters; talk text is in the paragraphs, so search "
     "paragraphs for wording), get_talk (full text of a talk), get_talk_citations (scriptures one "
@@ -476,12 +480,14 @@ async def search(
     matters, so alpha=0.0 gives exact-phrase keyword search) and 'scripture_chapters'
     to find which chapter is about a topic.
 
-    Talk results: a talk's title, preview, kicker and topics may be generated (written by a model, not the
-    Church) and are then flagged title_generated, preview_generated, kicker_generated or topics_generated
-    (a flag is present only when true). The talk snippet is built from those same values. Present generated
-    values as summaries, never as the Church's words. Talk results also carry content_type when it is known
-    (see content_type). Paragraph results show their talk's title and carry title_generated: true when that
-    title is generated (a descriptive title for a talk the Church calls "Untitled").
+    Talk results carry title, preview, kicker, topics, stories and content_type (each when known), no snippet.
+    The title, preview, kicker and topics may be generated (written by a model, not the Church): each is then
+    followed by title_generated, preview_generated, kicker_generated or topics_generated (present only when true).
+    stories are short labels of the stories the talk tells, always generated (stories_generated: true).
+    Paragraph results carry the paragraph text as snippet, their talk's title (title_generated: true when it is
+    a descriptive title for a talk the Church calls "Untitled"), and the generated labels of any story told in
+    that paragraph (stories, stories_generated: true). Present generated values as summaries, never as the
+    Church's words; quote only snippets.
 
     Args:
         query: Natural language search query.
@@ -503,8 +509,8 @@ async def search(
         query_properties: Optional list of property names to restrict BM25/hybrid keyword matching.
             To find a story or a question rather than exact wording, search paragraphs with
             ["stories"] (generated story labels) or ["likely_questions"] (generated questions the
-            paragraph answers); talks also have "search_terms". Default search barely weighs these
-            fields, so name them when that is what you are looking for.
+            paragraph answers; not returned); talks also have "search_terms" (not returned). Default search
+            barely weighs these fields, so name them when that is what you are looking for.
         offset: Number of results to skip for pagination (default 0).
         sort_by: Sort order for browse path only — 'date_desc' (newest first) or 'date_asc' (oldest first).
         results_per_talk: Max passages per talk when group_by_talk=True (default 3, max 10).

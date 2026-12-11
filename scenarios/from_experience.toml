@@ -14,3 +14,12 @@
 #   { type = "in_top", path = "results", key = "talk_id", value = "talk_8188", k = 3 },
 # ]
 # # known_fail = "why it fails today (a bug to fix); the run reports it but does not fail"
+
+[[scenario]]
+id = "experience.monson_laundry_story_talk"
+tool = "search"
+source = "2026-12-11: asked for the Monson talk about finding money in the pocket of dirty clothes while doing the laundry. core talk 7841 'Stand in Holy Places' (October 2011, SpeakerID 1183, Thomas S. Monson); its talk_generated stories include 'the five-dollar bill in the laundry'"
+args = { query = "finding money in the pocket of dirty clothes while doing the laundry", collection = "talks", speaker = "Monson", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7841", k = 5 },
+]

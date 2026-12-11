@@ -374,7 +374,7 @@ checks = [
 [[scenario]]
 id = "search.generated_flags.title_generated.1947_April.friday_morning"
 tool = "search"
-source = "core: the 3 talks of the April 1947 session 'Friday Morning Session, 4 April 1947' (Friday Morning); talk_generated flags and content_type (1 with title_generated, 2 with the Church's value)"
+source = "core: the 3 talks of the April 1947 session 'Friday Morning Session, 4 April 1947' (Friday Morning); talk_generated flags, content_type, best preview and kicker, and story labels (1 with title_generated, 2 with the Church's value)"
 args = { query = "", collection = "talks", year = 1947, season = "April", session = "Friday Morning", limit = 20 }
 checks = [
   { type = "set_eq", path = "results[].talk_id", values = ["talk_271", "talk_272", "talk_273"] },
@@ -387,12 +387,16 @@ checks = [
   { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_271", k = 3, contains = { preview = "George Albert Smith testifies that the Lord keeps His promise to those who seek first the kingdom of God, and His people are blessed in this land.", kicker = "I stand here today a witness to the fact that in this promised land are some of the happiest people that can be found on the earth.", stories = "his childhood in early Salt Lake City" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_272", k = 3, contains = { preview = "Elder Young teaches that the welfare program and all Church programs are strong only as members support them with faith and live the revealed concepts of right.", kicker = "The welfare program and every program of the Church are strong only as we support them with our faith and with our devotion.", stories = "grandmother Riter's pioneer family journey" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_273", k = 3, contains = { preview = "President Richards teaches that bearing false witness injures ourselves, others and the Lord, and that we should love our neighbors and speak well of them.", kicker = "By the Spirit of God one is led to love his fellow men and to speak well of them, magnifying their virtues.", stories = "small boy asks which is worse" } },
+  { type = "where", path = "results", key = "talk_id", field = "stories_generated", values = ["talk_271", "talk_272", "talk_273"] },
 ]
 
 [[scenario]]
 id = "search.generated_flags.preview_generated.2002_April.young_women"
 tool = "search"
-source = "core: the 4 talks of the April 2002 session 'General Young Women Meeting, 30 March 2002' (Young Women); talk_generated flags and content_type (3 with preview_generated, 1 with the Church's value)"
+source = "core: the 4 talks of the April 2002 session 'General Young Women Meeting, 30 March 2002' (Young Women); talk_generated flags, content_type, best preview and kicker, and story labels (3 with preview_generated, 1 with the Church's value)"
 args = { query = "", collection = "talks", year = 2002, season = "April", session = "Young Women", limit = 20 }
 checks = [
   { type = "set_eq", path = "results[].talk_id", values = ["talk_6683", "talk_6684", "talk_6685", "talk_6686"] },
@@ -405,12 +409,17 @@ checks = [
   { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6683", k = 4, contains = { preview = "Sister Larsen teaches that standing in holy places means having the Holy Ghost as our companion, whether we are alone or with others.", kicker = "Standing in holy places is all about being in good company, whether you are alone or with others.", stories = "home alone while parents work at temple" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6684", k = 4, contains = { preview = "Three principles that will help you strengthen your home and family are nurturing, sacrifice, and prayer.", kicker = "Three principles that will help you strengthen your home and family are nurturing, sacrifice, and prayer.", stories = "Lucy Mack Smith praying the night Joseph left" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6685", k = 4, contains = { preview = "Sister Nadauld teaches young women that being good makes them feel good, blesses others, and leads them to the temple.", kicker = "Develop the divinity that is within you. Don’t dull the brightness of the spirit you came with from heaven. The Lord needs your goodness and your influence in this world.", stories = "the Olympic torch as a symbol" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6686", k = 4, contains = { preview = "President Monson teaches that staying on the path to happiness requires exemplifying four specific virtues: gratitude, learning, self-discipline, and willingness to work.", kicker = "Exemplify in your lives four tested, specific virtues: an attitude of gratitude, a longing for learning, a devotion to discipline, and a willingness to work.", stories = "Alice at the crossroads with the Cheshire Cat" } },
+  { type = "where", path = "results", key = "talk_id", field = "stories_generated", values = ["talk_6683", "talk_6684", "talk_6685", "talk_6686"] },
 ]
 
 [[scenario]]
 id = "search.generated_flags.kicker_generated.1991_October.saturday_morning"
 tool = "search"
-source = "core: the 7 talks of the October 1991 session 'Saturday Morning Session, 5 October 1991' (Saturday Morning); talk_generated flags and content_type (6 with kicker_generated, 1 with the Church's value)"
+source = "core: the 7 talks of the October 1991 session 'Saturday Morning Session, 5 October 1991' (Saturday Morning); talk_generated flags, content_type, best preview and kicker, and story labels (6 with kicker_generated, 1 with the Church's value)"
 args = { query = "", collection = "talks", year = 1991, season = "October", session = "Saturday Morning", limit = 20 }
 checks = [
   { type = "set_eq", path = "results[].talk_id", values = ["talk_5075", "talk_5076", "talk_5077", "talk_5078", "talk_5079", "talk_5080", "talk_5081"] },
@@ -423,12 +432,20 @@ checks = [
   { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5075", k = 7, contains = { preview = "President Hinckley testifies that Christ is the light to all mankind, even to those who reject Him.", kicker = "" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5076", k = 7, contains = { preview = "Elder Ballard teaches that Church members should remain anchored to the simple principles of the gospel and beware of schisms and contentions.", kicker = "Keep the commandments so the Holy Ghost will be with you in your search for truth and knowledge.", stories = "Father Smith summoned to the sick" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5077", k = 7, contains = { preview = "Elder Backman teaches that Jesus Christ's atonement and resurrection conquer death and give eternal life, and that every disciple is called to testify of Him.", kicker = "What Christ desires from each of us is surrender, complete and total—a voluntary gift of trust, faith, and love.", stories = "two Greek slaves in The Robe" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5078", k = 7, contains = { preview = "Elder Brewerton teaches that spiritual light comes from God and his gospel, persuades us to do good, and leads us to Christ.", kicker = "Light persuades us to do good; it leads us to Christ. It led my family as it has led yours.", stories = "Elizabeth and granny's baptism in the river" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5079", k = 7, contains = { preview = "Elder Cannon teaches that every day is a day of eternity and can be made good by nourishing faith, repenting, following the Savior, and serving in the kingdom.", kicker = "I believe one of the best ways to make each day a good one is to help build the kingdom of God.", stories = "the elevator boy whistling a merry tune" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5080", k = 7, contains = { preview = "Elder Wirthlin teaches that the fruits of the gospel grow from its restored roots, and that living its principles blesses individuals and families.", kicker = "We cannot have the fruits of the gospel without its roots. Through revelation, the Lord has established those roots.", stories = "mother who faced her two-year-old daughter's death" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5081", k = 7, contains = { preview = "President Hunter teaches that the gospel is a global faith, with a message of love and brotherhood for all people because all are children of the same God.", kicker = "All persons on earth are literally brothers and sisters in the family of God." } },
+  { type = "where", path = "results", key = "talk_id", field = "stories_generated", values = ["talk_5076", "talk_5077", "talk_5078", "talk_5079", "talk_5080"] },
 ]
 
 [[scenario]]
 id = "search.generated_flags.topics_generated.2007_October.relief_society"
 tool = "search"
-source = "core: the 5 talks of the October 2007 session 'General Relief Society Meeting, 29 September 2007' (Relief Society); talk_generated flags and content_type (1 with topics_generated, 4 with the Church's value)"
+source = "core: the 5 talks of the October 2007 session 'General Relief Society Meeting, 29 September 2007' (Relief Society); talk_generated flags, content_type, best preview and kicker, and story labels (1 with topics_generated, 4 with the Church's value)"
 args = { query = "", collection = "talks", year = 2007, season = "October", session = "Relief Society", limit = 20 }
 checks = [
   { type = "set_eq", path = "results[].talk_id", values = ["talk_7514", "talk_7515", "talk_7516", "talk_7517", "talk_7518"] },
@@ -441,6 +458,12 @@ checks = [
   { type = "where", path = "results", key = "talk_id", field = "preview_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "kicker_generated", value = false, values = [] },
   { type = "where", path = "results", key = "talk_id", field = "topics_generated", value = false, values = [] },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7514", k = 5, contains = { preview = "Sister Beck teaches that Latter-day Saint women should stand strong and immovable in faith, family, and relief as their part in the Lord's plan.", kicker = "We must stand strong and immovable in faith, strong and immovable in family, and strong and immovable in relief." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7515", k = 5, contains = { preview = "Sister Allred teaches that feeding Christ's sheep through regular visiting teaching builds bonds of love, friendship, and trust.", kicker = "Through our regular monthly visits to our sisters, we can create bonds of love, friendship, and trust.", stories = "Jesus asks Peter three times to feed sheep" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7516", k = 5, contains = { preview = "Sister Thompson teaches that knowing and following the doctrines of Christ and relying on Him are the greatest help in strengthening families.", kicker = "The greatest help we will have in strengthening families is to know and follow the doctrines of Christ.", stories = "18-year-olds leaving foster care unsupported" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7517", k = 5, contains = { preview = "President Monson teaches that Relief Society sisters can bless their families and others by studying diligently, praying earnestly, and serving willingly.", kicker = "Your influence ranges far beyond yourself and your home and touches others all around the globe.", stories = "the single mother's letter about praying" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7518", k = 5, contains = { preview = "President Faust teaches that each of us has the power to change our lives through repentance and the Lord’s help, even when overcoming serious addictions.", kicker = "The power to change is very real, and it is a great spiritual gift from God.", stories = "the Damascus road conversion of Saul" } },
+  { type = "where", path = "results", key = "talk_id", field = "stories_generated", values = ["talk_7515", "talk_7516", "talk_7517", "talk_7518"] },
 ]
 
 [[scenario]]
@@ -466,41 +489,41 @@ checks = [
 [[scenario]]
 id = "search.story_keyword.talk_5617_p32"
 tool = "search"
-source = "talk_generated story of talk 5617 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 32, whose extractor text holds the story's quote"
+source = "talk_generated story of talk 5617 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 32, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. Keyword search (limit 100) ranks talk 5617 ¶32 34th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
 args = { query = "the flight attendant who joined the Church", collection = "paragraphs", limit = 5, alpha = 0.0 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_5617", k = 3, contains = { snippet = "Many years ago I boarded a plane in San Francisco en route to Los Angeles. As I sat down, the seat next to mine was empty. Soon, however, there occupied that seat a most lovely young lady. As the plane became airborne, I noticed that she was reading a book. As one is wont to do, I glanced at the title: A Marvelous Work and a Wonder. I mustered up my courage and said to her, “Excuse me. You must be a Mormon.”" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5617", k = 3, contains = { snippet = "Many years ago I boarded a plane in San Francisco en route to Los Angeles. As I sat down, the seat next to mine was empty. Soon, however, there occupied that seat a most lovely young lady. As the plane became airborne, I noticed that she was reading a book. As one is wont to do, I glanced at the title: A Marvelous Work and a Wonder. I mustered up my courage and said to her, “Excuse me. You must be a Mormon.”", stories = "the flight attendant who joined the Church" } },
 ]
 
 [[scenario]]
 id = "search.story_hybrid.talk_4940_p36"
 tool = "search"
-source = "talk_generated story of talk 4940 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 36, whose extractor text holds the story's quote"
+source = "talk_generated story of talk 4940 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 36, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. Hybrid search (alpha 0.7, limit 100) ranks talk 4940 ¶36 56th (keyword alone: 15th; vector: not in the top 100). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
 args = { query = "district missionary blessing in Vietnam", collection = "paragraphs", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_4940", k = 3, contains = { snippet = "“There was a memorable meeting this morning, which began with a senior military chaplain of another church addressing us warmly as ‘My brothers in Christ.’ This touched me deeply, and the meeting that went along was consistent with his gentle beginning." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4940", k = 3, contains = { snippet = "“There was a memorable meeting this morning, which began with a senior military chaplain of another church addressing us warmly as ‘My brothers in Christ.’ This touched me deeply, and the meeting that went along was consistent with his gentle beginning.", stories = "district missionary blessing in Vietnam" } },
 ]
 
 [[scenario]]
 id = "search.story_keyword.talk_7736_p16"
 tool = "search"
-source = "talk_generated story of talk 7736 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 16, whose extractor text holds the story's quote"
+source = "talk_generated story of talk 7736 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 16, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. Keyword search (limit 100) ranks talk 7736 ¶16 6th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
 args = { query = "courting Harriet on his bicycle", collection = "paragraphs", limit = 5, alpha = 0.0 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7736", k = 3, contains = { snippet = "Let me share with you a personal experience I had as a teenager while our family was attending church in Frankfurt, Germany." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7736", k = 3, contains = { snippet = "Let me share with you a personal experience I had as a teenager while our family was attending church in Frankfurt, Germany.", stories = "courting Harriet on his bicycle" } },
 ]
 
 [[scenario]]
 id = "search.story_hybrid.talk_1033_p4"
 tool = "search"
-source = "talk_generated story of talk 1033 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 4, whose extractor text holds the story's quote"
+source = "talk_generated story of talk 1033 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 4, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. Hybrid search (alpha 0.7) doesn't have talk 1033 ¶4 in the top 100 (keyword alone: 50th). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
 args = { query = "grandfather's dream of the little chapel", collection = "paragraphs", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_1033", k = 3, contains = { snippet = "I often think of my two grandfathers—one was born in England and the other was born in Switzerland. The one in England at the age of twenty-one was very anxious to find the Church of the Lord Jesus Christ. Yes, he belonged to another church, a great church, but he was not satisfied. He could not understand the matter of baptism. He could not understand the matter of authority. He could not find it." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1033", k = 3, contains = { snippet = "I often think of my two grandfathers—one was born in England and the other was born in Switzerland. The one in England at the age of twenty-one was very anxious to find the Church of the Lord Jesus Christ. Yes, he belonged to another church, a great church, but he was not satisfied. He could not understand the matter of baptism. He could not understand the matter of authority. He could not find it.", stories = "grandfather's dream of the little chapel" } },
 ]
 
 [[scenario]]
@@ -509,7 +532,8 @@ tool = "search"
 source = "talk_generated story of talk 5617 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 32, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 args = { query = "the flight attendant who joined the Church", collection = "paragraphs", alpha = 0.0, query_properties = ["stories"], limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_5617", k = 1, contains = { snippet = "Many years ago I boarded a plane in San Francisco en route to Los Angeles. As I sat down, the seat next to mine was empty. Soon, however, there occupied that seat a most lovely young lady. As the plane became airborne, I noticed that she was reading a book. As one is wont to do, I glanced at the title: A Marvelous Work and a Wonder. I mustered up my courage and said to her, “Excuse me. You must be a Mormon.”" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5617", k = 1, contains = { snippet = "Many years ago I boarded a plane in San Francisco en route to Los Angeles. As I sat down, the seat next to mine was empty. Soon, however, there occupied that seat a most lovely young lady. As the plane became airborne, I noticed that she was reading a book. As one is wont to do, I glanced at the title: A Marvelous Work and a Wonder. I mustered up my courage and said to her, “Excuse me. You must be a Mormon.”", stories = "the flight attendant who joined the Church" } },
+  { type = "eq", path = "results[0].stories_generated", value = true },
 ]
 
 [[scenario]]
@@ -518,7 +542,8 @@ tool = "search"
 source = "talk_generated story of talk 4940 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 36, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 args = { query = "district missionary blessing in Vietnam", collection = "paragraphs", alpha = 0.0, query_properties = ["stories"], limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_4940", k = 1, contains = { snippet = "“There was a memorable meeting this morning, which began with a senior military chaplain of another church addressing us warmly as ‘My brothers in Christ.’ This touched me deeply, and the meeting that went along was consistent with his gentle beginning." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4940", k = 1, contains = { snippet = "“There was a memorable meeting this morning, which began with a senior military chaplain of another church addressing us warmly as ‘My brothers in Christ.’ This touched me deeply, and the meeting that went along was consistent with his gentle beginning.", stories = "district missionary blessing in Vietnam" } },
+  { type = "eq", path = "results[0].stories_generated", value = true },
 ]
 
 [[scenario]]
@@ -527,7 +552,8 @@ tool = "search"
 source = "talk_generated story of talk 7736 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 16, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 args = { query = "courting Harriet on his bicycle", collection = "paragraphs", alpha = 0.0, query_properties = ["stories"], limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7736", k = 1, contains = { snippet = "Let me share with you a personal experience I had as a teenager while our family was attending church in Frankfurt, Germany." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7736", k = 1, contains = { snippet = "Let me share with you a personal experience I had as a teenager while our family was attending church in Frankfurt, Germany.", stories = "courting Harriet on his bicycle" } },
+  { type = "eq", path = "results[0].stories_generated", value = true },
 ]
 
 [[scenario]]
@@ -536,7 +562,728 @@ tool = "search"
 source = "talk_generated story of talk 1033 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 4, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories"
 args = { query = "grandfather's dream of the little chapel", collection = "paragraphs", alpha = 0.0, query_properties = ["stories"], limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_1033", k = 1, contains = { snippet = "I often think of my two grandfathers—one was born in England and the other was born in Switzerland. The one in England at the age of twenty-one was very anxious to find the Church of the Lord Jesus Christ. Yes, he belonged to another church, a great church, but he was not satisfied. He could not understand the matter of baptism. He could not understand the matter of authority. He could not find it." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1033", k = 1, contains = { snippet = "I often think of my two grandfathers—one was born in England and the other was born in Switzerland. The one in England at the age of twenty-one was very anxious to find the Church of the Lord Jesus Christ. Yes, he belonged to another church, a great church, but he was not satisfied. He could not understand the matter of baptism. He could not understand the matter of authority. He could not find it.", stories = "grandfather's dream of the little chapel" } },
+  { type = "eq", path = "results[0].stories_generated", value = true },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_2006"
+tool = "search"
+source = "talk_generated story label of talk 2006 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "the mountain lion hunter's dog for sale", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_2006", k = 5, contains = { stories = "the mountain lion hunter's dog for sale" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8048"
+tool = "search"
+source = "talk_generated story label of talk 8048 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "rich young ruler asks what more to do", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8048", k = 5, contains = { stories = "rich young ruler asks what more to do" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_353"
+tool = "search"
+source = "talk_generated story label of talk 353 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Christ's agony in Gethsemane", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_353", k = 5, contains = { stories = "Christ's agony in Gethsemane" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_5906"
+tool = "search"
+source = "talk_generated story label of talk 5906 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "wife thanks ward for not phoning Monday evenings", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5906", k = 5, contains = { stories = "wife thanks ward for not phoning Monday evenings" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_7115"
+tool = "search"
+source = "talk_generated story label of talk 7115 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Granite High School classmates who persevered", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7115", k = 5, contains = { stories = "Granite High School classmates who persevered" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_1146"
+tool = "search"
+source = "talk_generated story label of talk 1146 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Eli's sons, and Samuel chosen instead", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1146", k = 5, contains = { stories = "Eli's sons, and Samuel chosen instead" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8547"
+tool = "search"
+source = "talk_generated story label of talk 8547 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "four men lower the palsied man through roof", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8547", k = 5, contains = { stories = "four men lower the palsied man through roof" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_1429"
+tool = "search"
+source = "talk_generated story label of talk 1429 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Christ asked about tribute to Caesar", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1429", k = 5, contains = { stories = "Christ asked about tribute to Caesar" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_3603"
+tool = "search"
+source = "talk_generated story label of talk 3603 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Erma Bombeck and the woman on the plane", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3603", k = 5, contains = { stories = "Erma Bombeck and the woman on the plane" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_3289"
+tool = "search"
+source = "talk_generated story label of talk 3289 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "President McKay's decision and a colleague's remark", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3289", k = 5, contains = { stories = "President McKay's decision and a colleague's remark" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_4055"
+tool = "search"
+source = "talk_generated story label of talk 4055 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "George Q. Cannon's 1884 Tabernacle address", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4055", k = 5, contains = { stories = "George Q. Cannon's 1884 Tabernacle address" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_7034"
+tool = "search"
+source = "talk_generated story label of talk 7034 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "a dinner conversation with a friend", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7034", k = 5, contains = { stories = "a dinner conversation with a friend" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_4868"
+tool = "search"
+source = "talk_generated story label of talk 4868 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Joseph sold by brothers, later forgives them", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4868", k = 5, contains = { stories = "Joseph sold by brothers, later forgives them" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_4035"
+tool = "search"
+source = "talk_generated story label of talk 4035 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "the man watching missionaries ride away", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4035", k = 5, contains = { stories = "the man watching missionaries ride away" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_6966"
+tool = "search"
+source = "talk_generated story label of talk 6966 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "psychiatrist's patient who could not decide", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6966", k = 5, contains = { stories = "psychiatrist's patient who could not decide" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_5172"
+tool = "search"
+source = "talk_generated story label of talk 5172 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "a law separating children from their parents", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5172", k = 5, contains = { stories = "a law separating children from their parents" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8414"
+tool = "search"
+source = "talk_generated story label of talk 8414 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Primary child learning to pray", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8414", k = 5, contains = { stories = "Primary child learning to pray" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8564"
+tool = "search"
+source = "talk_generated story label of talk 8564 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "repentance compared to soap", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8564", k = 5, contains = { stories = "repentance compared to soap" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_2855"
+tool = "search"
+source = "talk_generated story label of talk 2855 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "book cover judging the book of life", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_2855", k = 5, contains = { stories = "book cover judging the book of life" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_7273"
+tool = "search"
+source = "talk_generated story label of talk 7273 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "bishop training new converts for priesthood duties", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7273", k = 5, contains = { stories = "bishop training new converts for priesthood duties" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_1716"
+tool = "search"
+source = "talk_generated story label of talk 1716 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "John the Baptist baptizes Jesus", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1716", k = 5, contains = { stories = "John the Baptist baptizes Jesus" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_1574"
+tool = "search"
+source = "talk_generated story label of talk 1574 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Truman Angell's diary of Tabernacle construction", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1574", k = 5, contains = { stories = "Truman Angell's diary of Tabernacle construction" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_4559"
+tool = "search"
+source = "talk_generated story label of talk 4559 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "sister's letter about single members", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4559", k = 5, contains = { stories = "sister's letter about single members" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_3897"
+tool = "search"
+source = "talk_generated story label of talk 3897 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "fans judging players by their dirt", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3897", k = 5, contains = { stories = "fans judging players by their dirt" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_3065"
+tool = "search"
+source = "talk_generated story label of talk 3065 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Daniel's courage before kings of Babylon", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3065", k = 5, contains = { stories = "Daniel's courage before kings of Babylon" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_6377"
+tool = "search"
+source = "talk_generated story label of talk 6377 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Joseph Smith telling his father about Moroni", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6377", k = 5, contains = { stories = "Joseph Smith telling his father about Moroni" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8738"
+tool = "search"
+source = "talk_generated story label of talk 8738 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Oskar and Albertina’s conversion on Högmarsö", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8738", k = 5, contains = { stories = "Oskar and Albertina’s conversion on Högmarsö" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_1358"
+tool = "search"
+source = "talk_generated story label of talk 1358 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "the thief who asked to be remembered", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1358", k = 5, contains = { stories = "the thief who asked to be remembered" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_1430"
+tool = "search"
+source = "talk_generated story label of talk 1430 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "the Berkeley girl who drifted into rebellion", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1430", k = 5, contains = { stories = "the Berkeley girl who drifted into rebellion" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_509"
+tool = "search"
+source = "talk_generated story label of talk 509 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "son who phoned his father from a party", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_509", k = 5, contains = { stories = "son who phoned his father from a party" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8363"
+tool = "search"
+source = "talk_generated story label of talk 8363 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "the vision of the tree of life", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8363", k = 5, contains = { stories = "the vision of the tree of life" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_1468"
+tool = "search"
+source = "talk_generated story label of talk 1468 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "History recording another fettered slave", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1468", k = 5, contains = { stories = "History recording another fettered slave" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8537"
+tool = "search"
+source = "talk_generated story label of talk 8537 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "woman who forgives after divorce", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8537", k = 5, contains = { stories = "woman who forgives after divorce" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_8246"
+tool = "search"
+source = "talk_generated story label of talk 8246 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "son's Carnegie Hall performance and wife's prayer", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8246", k = 5, contains = { stories = "son's Carnegie Hall performance and wife's prayer" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_7101"
+tool = "search"
+source = "talk_generated story label of talk 7101 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "reading Moroni's promise cover to cover", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7101", k = 5, contains = { stories = "reading Moroni's promise cover to cover" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_6728"
+tool = "search"
+source = "talk_generated story label of talk 6728 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "the Savior blessing Nephite children", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6728", k = 5, contains = { stories = "the Savior blessing Nephite children" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_7032"
+tool = "search"
+source = "talk_generated story label of talk 7032 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "father introduces his son to an Apostle", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7032", k = 5, contains = { stories = "father introduces his son to an Apostle" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_5019"
+tool = "search"
+source = "talk_generated story label of talk 5019 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "Methodist Sunday School teacher, first soldier killed", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5019", k = 5, contains = { stories = "Methodist Sunday School teacher, first soldier killed" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_3081"
+tool = "search"
+source = "talk_generated story label of talk 3081 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "boyhood work taming the Arizona desert", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3081", k = 5, contains = { stories = "boyhood work taming the Arizona desert" } },
+]
+
+[[scenario]]
+id = "search.talk_story.talk_7904"
+tool = "search"
+source = "talk_generated story label of talk 7904 (unique among all story labels); the loader puts every label on the talk's stories"
+args = { query = "passengers grumbling over a packet of peanuts", collection = "talks", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7904", k = 5, contains = { stories = "passengers grumbling over a packet of peanuts" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_2677_p15"
+tool = "search"
+source = "talk_generated likely question of talk 2677 (unique among all questions) with evidence paragraph 15; the paragraph text from the extractor"
+args = { query = "Why should I follow a living prophet’s counsel instead of man-made solutions to the world’s problems?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_2677", k = 10, contains = { snippet = "God has solutions! There is only one real road to safety and that is to hearken unto the voice of the prophet of God, because man in his wisdom cannot solve the problems which he is facing today anymore than he could when Paul wrote to the Corinthians. He said, “For the wisdom of this world is foolishness with God. For it is written, He taketh the wise in their own craftiness.” (1 Cor. 3:19.)" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8848_p24"
+tool = "search"
+source = "talk_generated likely question of talk 8848 (unique among all questions) with evidence paragraph 24; the paragraph text from the extractor"
+args = { query = "How can I show love to people outside my usual circle of friends?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8848", k = 10, contains = { snippet = "Service in the Church expands our circle of love and widens our associations. We meet people from all walks of life—new friends, brothers and sisters in need, recent converts, and missionary or ministering companions. We don’t serve only those we already love; rather, we come to love people as we serve them." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_393_p34"
+tool = "search"
+source = "talk_generated likely question of talk 393 (unique among all questions) with evidence paragraph 34; the paragraph text from the extractor"
+args = { query = "Should I accept what church leaders say as the word of the Lord?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_393", k = 10, contains = { snippet = "I hope that you people will have the faith to accept what they tell you as the word of the Lord, because they are prophets, seers, and revelators, and servants of God the Eternal Father. If our faith ever wavers to the point where we cannot accept their teachings as the word of the Lord, then we should go and humble ourselves and pray to God the Eternal Father to take that kind of feeling away from us." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_3502_p33"
+tool = "search"
+source = "talk_generated likely question of talk 3502 (unique among all questions) with evidence paragraph 33; the paragraph text from the extractor"
+args = { query = "How much joy can come from helping even one person come to the gospel?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3502", k = 10, contains = { snippet = "“And if it so be that you should labor all your days in crying repentance unto this people, and bring, save it be one soul unto me, how great shall be your joy with him in the kingdom of my Father!” (D&C 18:15.)" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_640_p18"
+tool = "search"
+source = "talk_generated likely question of talk 640 (unique among all questions) with evidence paragraph 18; the paragraph text from the extractor"
+args = { query = "How can I tell whether what Church leaders say comes from the Lord?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_640", k = 10, contains = { snippet = "The Holy Ghost has been given to righteous men from the beginning so they could certify of the truths about God and salvation. He has been the companion of those who have presided over the Church and the kingdom in every age, and by his power they have received revelation and given guidance to the people of the Church and to all people in the world. And when these brethren speak, these brethren, the First Presidency and the Twelve who are prophets, and seers, and revelators, it is by the power of the Holy Ghost and what they say is the mind and the will of the Lord (D&C 68:4)." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_5305_p44"
+tool = "search"
+source = "talk_generated likely question of talk 5305 (unique among all questions) with evidence paragraph 44; the paragraph text from the extractor"
+args = { query = "How can an adult learn the special language of prayer?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5305", k = 10, contains = { snippet = "It requires a little time for adults to learn how to use the language of prayer. But it is not really very difficult. In fact, we are more than 75 percent of the way in English prayers when we simply delete you and your and substitute thee and thy. (See Don E. Norton, Jr., Ensign, Jan. 1976, pp. 44–47.) The special language of prayer is even easier in most other languages." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_493_p28"
+tool = "search"
+source = "talk_generated likely question of talk 493 (unique among all questions) with evidence paragraph 28; the paragraph text from the extractor"
+args = { query = "How can keeping God's commandments bring me blessings?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_493", k = 10, contains = { snippet = "This is the closing session of this great conference. It will be another six months before we are again brought together in this capacity, as far as we know now. But in that six months we do not know what may occur. Reference has been made to the fact that many of our boys and some of our girls are already being taken away preparatory for another war. War is the result of sin, not righteousness. And if we want to avoid war and avoid the responsibilities that come, our duty is to keep the commandments of God, and he has promised that if we will do that we will enjoy blessings that we cannot enjoy in any other way." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8319_p29"
+tool = "search"
+source = "talk_generated likely question of talk 8319 (unique among all questions) with evidence paragraph 29; the paragraph text from the extractor"
+args = { query = "Does God really want to speak to me personally?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8319", k = 10, contains = { snippet = "Does God really want to speak to you? Yes! “As well might man stretch forth his puny arm to stop the Missouri river in its decreed course … as to hinder the Almighty from pouring down knowledge from heaven upon the heads of the Latter-day Saints.”" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_117_p37"
+tool = "search"
+source = "talk_generated likely question of talk 117 (unique among all questions) with evidence paragraph 37; the paragraph text from the extractor"
+args = { query = "How can I get in harmony with my bishop or other leaders when we see things differently?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_117", k = 10, contains = { snippet = "The oneness must come, brethren, through being one with him who stands at the head of the Church. And it is the duty and obligation of every officer of the Church to square himself fully, wholly, unreservedly, without deception, without equivocation, to the mind and will of the Lord as revealed to our prophet, seer, and revelator. I say again, this principle relates to all the things that affect the well-being of the Church." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8570_p3"
+tool = "search"
+source = "talk_generated likely question of talk 8570 (unique among all questions) with evidence paragraph 3; the paragraph text from the extractor"
+args = { query = "Why does God gather His children into the Church?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8570", k = 10, contains = { snippet = "From the beginning, God has sought to gather and organize His children “to bring to pass [our] immortality and eternal life.” With that purpose in mind, He has instructed us to build places of worship where we receive knowledge and the ordinances of salvation and exaltation; make and keep covenants that bind us to Jesus Christ; are endowed with “the power of godliness”; and gather together often to remember Jesus and strengthen each other in Him. The Church organization and its buildings exist for our spiritual benefit. “The Church … is the scaffolding with which we build eternal families.”" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_246_p1"
+tool = "search"
+source = "talk_generated likely question of talk 246 (unique among all questions) with evidence paragraph 1; the paragraph text from the extractor"
+args = { query = "How can I keep steady in my beliefs when the world seems uncertain?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_246", k = 10, contains = { snippet = "In the last three days we have heard reference many times to the disturbed condition of the world. Brother Widtsoe put his finger on the nerve center of it all. He told us that it is due to a feeling of uncertainty that afflicts the minds of men. I believe that uncertainty is due to a breakdown of faith in the principles by which men have heretofore lived. They are not sure any more that those principles are valid, and having nothing in lieu thereof, they are adrift with no settled convictions. In such circumstances life cannot be stable, and instability means weakness and unrest. To be strong men we must have faith in the integrity of something. Collectively they must have such faith if they are to make strong communities or enduring nations. Because of the absence of deep conviction we have unrest and shifting and uncertainty, and that condition reflects itself in all the concerns of men, their political concerns, their moral concerns, and their religious concerns." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_6145_p28"
+tool = "search"
+source = "talk_generated likely question of talk 6145 (unique among all questions) with evidence paragraph 28; the paragraph text from the extractor"
+args = { query = "Why should I be patient with God's timing?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6145", k = 10, contains = { snippet = "Indeed, when we are unduly impatient with an omniscient God’s timing, we really are suggesting that we know what is best. Strange, isn’t it—we who wear wristwatches seek to counsel Him who oversees cosmic clocks and calendars." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_7994_p18"
+tool = "search"
+source = "talk_generated likely question of talk 7994 (unique among all questions) with evidence paragraph 18; the paragraph text from the extractor"
+args = { query = "What should I do when I make mistakes or sin?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7994", k = 10, contains = { snippet = "It is not surprising, then, that most temptations to stray from God’s plan of happiness come through the misuse of those essential, God-given appetites. Controlling our appetites is not always easy. Not one of us manages them perfectly. Mistakes happen. Errors are made. Sins are committed. What can we do then? We can learn from them. And we can truly repent." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_2452_p9"
+tool = "search"
+source = "talk_generated likely question of talk 2452 (unique among all questions) with evidence paragraph 9; the paragraph text from the extractor"
+args = { query = "Why is knowing the true nature of God essential to eternal life?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_2452", k = 10, contains = { snippet = "There is no question that Jesus taught the very nature of God the Father, God the Son, and God the Holy Ghost—three personages of form and substance, individual and distinct. He taught that the true knowledge of the Godhead was essential to eternal life. He included in a prayer to his Father in heaven: “And this is life eternal, that they might know thee the only true God, and Jesus Christ, whom thou hast sent.” (John 17:3.) Other references in the scriptures substantiate the individuality of the Holy Ghost. (See Matt. 3:15.)" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8749_p14"
+tool = "search"
+source = "talk_generated likely question of talk 8749 (unique among all questions) with evidence paragraph 14; the paragraph text from the extractor"
+args = { query = "Is it more important to be authentic or to be Christlike?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8749", k = 10, contains = { snippet = "While it is true that each of us travels an individualized discipleship journey on the covenant path, striving to keep our hearts and minds centered on Christ Jesus, we need to be careful and constantly vigilant to not be tempted to adopt this type of worldly philosophy in our life. Elder Quentin L. Cook said that “being sincerely Christlike is an even more important goal than being authentic.”" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8468_p23"
+tool = "search"
+source = "talk_generated likely question of talk 8468 (unique among all questions) with evidence paragraph 23; the paragraph text from the extractor"
+args = { query = "What does it mean to join Christ in His work of salvation and exaltation?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8468", k = 10, contains = { snippet = "All Children and Youth activities and all Children and Youth teachings are about helping young people become more like Jesus by joining with Him in His work of salvation and exaltation." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_1631_p10"
+tool = "search"
+source = "talk_generated likely question of talk 1631 (unique among all questions) with evidence paragraph 10; the paragraph text from the extractor"
+args = { query = "Is it enough to believe Jesus was a great teacher?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1631", k = 10, contains = { snippet = "Manifestly, the need of the world—and particularly in the light of present conditions that surround us on every side—is more than a mere acceptance of the Man of Galilee as the greatest of all men. What is really essential is faith in him as a divine being—as our Lord and Savior! It is such faith as the apostle Peter experienced when he declared: \"Thou art the Christ, the Son of the living God.\" (Matt. 16:16)" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_2302_p4"
+tool = "search"
+source = "talk_generated likely question of talk 2302 (unique among all questions) with evidence paragraph 4; the paragraph text from the extractor"
+args = { query = "Can I become like my heavenly parents someday?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_2302", k = 10, contains = { snippet = "They reason that the same law is in force with respect to the offspring of God. Their objective is, therefore, to someday be like their heavenly parents." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_410_p11"
+tool = "search"
+source = "talk_generated likely question of talk 410 (unique among all questions) with evidence paragraph 11; the paragraph text from the extractor"
+args = { query = "What is the story of Moses and his father-in-law in Exodus about?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_410", k = 10, contains = { snippet = "Moreover thou shalt provide out of all the people able men, such as fear God, men of truth, hating covetousness; and place such over them, to be rulers of thousands, and rulers of hundreds, rulers of fifties, and rulers of tens:" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_1386_p45"
+tool = "search"
+source = "talk_generated likely question of talk 1386 (unique among all questions) with evidence paragraph 45; the paragraph text from the extractor"
+args = { query = "How do I teach my children to pray and have faith in God?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1386", k = 10, contains = { snippet = "It is encouraging to know that my grandchildren, twenty-four of them, are being taught to pray to God and thank him for his many blessings and ask for his guidance and strength from day to day, to have faith in him, to realize that they have a purpose in life, and that the principles taught by Jesus Christ are the principles by which we must govern our lives. Where can you find a lovelier sight than a family kneeling together in prayer to their Father in heaven in the full knowledge that he can and will hear and answer their prayers?" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8577_p42"
+tool = "search"
+source = "talk_generated likely question of talk 8577 (unique among all questions) with evidence paragraph 42; the paragraph text from the extractor"
+args = { query = "How can I heal from abuse?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8577", k = 10, contains = { snippet = "Dear friends who have been so terribly wounded—and for that matter, anyone who has borne the injustices of life—you can have a new beginning and a fresh start. In Gethsemane and on Calvary, Jesus “took upon Himself … all of the anguish and suffering ever experienced by you and me,” and He has overcome it all! With arms outstretched, the Savior offers the gift of healing to you. With courage, patience, and faithful focus on Him, before too long you can come to fully accept this gift. You can let go of your pain and leave it at His feet." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_6976_p5"
+tool = "search"
+source = "talk_generated likely question of talk 6976 (unique among all questions) with evidence paragraph 5; the paragraph text from the extractor"
+args = { query = "How do I keep my faith as a parent when my children make bad choices?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6976", k = 10, contains = { snippet = "We too must have the faith to teach our children and bid them to keep the commandments. We should not let their choices weaken our faith. Our worthiness will not be measured according to their righteousness. Lehi did not lose the blessing of feasting at the tree of life because Laman and Lemuel refused to partake of its fruit. Sometimes as parents we feel we have failed when our children make mistakes or stray. Parents are never failures when they do their best to love, teach, pray, and care for their children. Their faith, prayers, and efforts will be consecrated to the good of their children." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_4850_p9"
+tool = "search"
+source = "talk_generated likely question of talk 4850 (unique among all questions) with evidence paragraph 9; the paragraph text from the extractor"
+args = { query = "How can parents set a good example and teach their children to pray?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4850", k = 10, contains = { snippet = "To the parents of the Church—President Benson has long urged that a good example is the best teacher. I have heard him offer sublime prayers to our Heavenly Father. Simple supplication, generous gratitude mark these petitions. Children joining parents in prayer will tend to be united with their families and found following the teachings of the Lord." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_3531_p14"
+tool = "search"
+source = "talk_generated likely question of talk 3531 (unique among all questions) with evidence paragraph 14; the paragraph text from the extractor"
+args = { query = "Why is it important to live within my means and avoid debt?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3531", k = 10, contains = { snippet = "Women must learn to budget and to help their children learn to budget also. Women and children should know that, no matter how important or how worthwhile an item might seem to be, if they cannot afford it, it is an unwise expenditure. Such expenditures lead to debt; and unwise debt leads to economic insecurity, which most often causes stress in the family. You can make it easier for your children if you do as Elder Marvin J. Ashton suggests: “‘Save your money’ is a hollow pronouncement from a parent to a child. ‘Save your money for a mission, a bicycle, a doll house, a trousseau, or a car’ makes understandable sense.” (Ensign, July 1975, p. 73.)" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8282_p33"
+tool = "search"
+source = "talk_generated likely question of talk 8282 (unique among all questions) with evidence paragraph 33; the paragraph text from the extractor"
+args = { query = "What can help me deal with serious illness, injury, or other trials?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8282", k = 10, contains = { snippet = "These resources include, but are not limited to:" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8692_p32"
+tool = "search"
+source = "talk_generated likely question of talk 8692 (unique among all questions) with evidence paragraph 32; the paragraph text from the extractor"
+args = { query = "How can I prepare for the challenges I will face in the future?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8692", k = 10, contains = { snippet = "Section 1 also cautions us, “Prepare ye, prepare ye for that which is to come.” The Lord provides His people a chance to prepare for the challenges they will face." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_756_p13"
+tool = "search"
+source = "talk_generated likely question of talk 756 (unique among all questions) with evidence paragraph 13; the paragraph text from the extractor"
+args = { query = "How do I keep my faith steady when people say old truths are outdated?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_756", k = 10, contains = { snippet = "But it is wholly fantastic, as I see it, for us to think that man himself is \"outmoded,\" or his moral and spiritual past. We still have the five senses, all we learn and know and experience comes through those five senses. Man has not been given another sense by these great discoveries. Man still thinks as he has always thought, more poignantly, perhaps, more deeply in certain lines than heretofore, but he still thinks, he still speaks, he is still guided by the same great passions of love, hate, ambition, desire to serve the Lord and all the rest of it. We have not changed. We are as God made us originally, save as we have somehow in some things subverted our feelings, our passions, our urges, our ambitions." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_1780_p11"
+tool = "search"
+source = "talk_generated likely question of talk 1780 (unique among all questions) with evidence paragraph 11; the paragraph text from the extractor"
+args = { query = "What does it mean that Satan will be bound during the millennial reign?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1780", k = 10, contains = { snippet = "The scriptures say he will be \"bound with a chain\" and \"put into a bottomless pit.\" To me, these are symbolical terms. I cannot quite conceive of steel chains or pits that could hold Satan. The only power I know of that will bind Satan, or render him powerless, is righteous living." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_3054_p49"
+tool = "search"
+source = "talk_generated likely question of talk 3054 (unique among all questions) with evidence paragraph 49; the paragraph text from the extractor"
+args = { query = "How should I teach my children the difference between right and wrong?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3054", k = 10, contains = { snippet = "Especially do parents have a responsibility to teach their children. A child must be taught the difference between right and wrong. Left on his own, the child may learn only the wrong. He needs guidance and instruction as to the consequences of his choices—why he will receive blessings for some and punishment for others." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8023_p20"
+tool = "search"
+source = "talk_generated likely question of talk 8023 (unique among all questions) with evidence paragraph 20; the paragraph text from the extractor"
+args = { query = "How do covenants and ordinances connect me to the Savior's power to strengthen me?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8023", k = 10, contains = { snippet = "Note the centrality of covenants to the promise of deliverance. Covenants received and honored with integrity and ordinances performed by proper priesthood authority are necessary to receive all of the blessings made available through the Atonement of Jesus Christ. For in the ordinances of the priesthood, the power of godliness is manifest unto men and women in the flesh, including the blessings of the Atonement (see D&C 84:20–21)." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_7509_p21"
+tool = "search"
+source = "talk_generated likely question of talk 7509 (unique among all questions) with evidence paragraph 21; the paragraph text from the extractor"
+args = { query = "Can I keep doing all I can until the end of my life?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7509", k = 10, contains = { snippet = "The final concept I want to share is that we should do “all we can do” until the end of our mortal probation. Without question, we have living examples like President Gordon B. Hinckley and many other men and women who continue to faithfully serve at ages that others may consider inconvenient." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_3880_p34"
+tool = "search"
+source = "talk_generated likely question of talk 3880 (unique among all questions) with evidence paragraph 34; the paragraph text from the extractor"
+args = { query = "Did we live as spirits with God before we were born?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3880", k = 10, contains = { snippet = "When we comprehend the doctrine of premortal life, we know that we are the children of God, that we lived with him in spirit form before entering mortality." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_6835_p12"
+tool = "search"
+source = "talk_generated likely question of talk 6835 (unique among all questions) with evidence paragraph 12; the paragraph text from the extractor"
+args = { query = "Does God notice me when I feel lost or afraid?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_6835", k = 10, contains = { snippet = "This happens to all of us. The wonder of it is not that we have different experiences but that Heavenly Father understands us individually. He knows how to love each of us in the way we most need it. Sometimes we feel His love through our parents, teachers, and friends. Sometimes we feel His love through the promptings of the Holy Ghost. Sometimes we feel His love through music and hugs, through scriptures and prayers. He can encircle us in His light when we need it, because we are His children." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_8293_p8"
+tool = "search"
+source = "talk_generated likely question of talk 8293 (unique among all questions) with evidence paragraph 8; the paragraph text from the extractor"
+args = { query = "How does the Church sustain its prophet, counselors, and apostles?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_8293", k = 10, contains = { snippet = "It is proposed that the First Presidency sustain Russell Marion Nelson as prophet, seer, and revelator and President of The Church of Jesus Christ of Latter-day Saints." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_946_p3"
+tool = "search"
+source = "talk_generated likely question of talk 946 (unique among all questions) with evidence paragraph 3; the paragraph text from the extractor"
+args = { query = "How can I make my home a more spiritual place?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_946", k = 10, contains = { snippet = "No man or woman who has listened in can be true to himself or to herself without doing something to make life sweeter and better in their home than it was. That is our responsibility." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_699_p10"
+tool = "search"
+source = "talk_generated likely question of talk 699 (unique among all questions) with evidence paragraph 10; the paragraph text from the extractor"
+args = { query = "Can all mankind be saved through the Atonement of Jesus Christ?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_699", k = 10, contains = { snippet = "I wish you could have been here to the general priesthood meeting on Saturday night, but maybe you were. I wish you could have repeated under President McKay's direction the First Article of Faith, \"We believe in God, the Eternal Father, and in His Son, Jesus Christ, and in the Holy Ghost\" (A of F 1:1), and then listened intently to every word as you repeated with President McKay the Thirteenth Article of Faith: \"We believe in being honest, true, chaste, benevolent, virtuous, and in doing good to all men\" (A of F 1:13). But I would have you this morning think of another of the Articles of Faith in connection therewith because it has a particular significance in the answer to your question: \"We believe that through the Atonement of Christ, all mankind may be saved, by obedience to the laws and ordinances of the Gospel\" (A of F 1:3)." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_7505_p20"
+tool = "search"
+source = "talk_generated likely question of talk 7505 (unique among all questions) with evidence paragraph 20; the paragraph text from the extractor"
+args = { query = "What do spiritual miracles look like in everyday life?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7505", k = 10, contains = { snippet = "Generally, those miracles will not be physical demonstrations of God’s power—parting of the Red Sea, raising of the dead, breaking down prison walls, or the appearance of heavenly messengers. By design, most miracles are spiritual demonstrations of God’s power—tender mercies gently bestowed through impressions, ideas, feelings of assurance, solutions to problems, strength to meet challenges, and comfort to bear disappointments and sorrow." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_466_p15"
+tool = "search"
+source = "talk_generated likely question of talk 466 (unique among all questions) with evidence paragraph 15; the paragraph text from the extractor"
+args = { query = "How do I record events when I cannot trust my memory?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_466", k = 10, contains = { snippet = "Too many mistakes are made because information is not written at the time. Everything should be recorded as nearly at the time of the event as it is possible for it to be. I know from my own experience that I cannot trust to my memory, and when things are neglected for any length of time mistakes are bound to enter into the records, in regard to certain incidents and as to the time when matters have been performed." } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_834_p9"
+tool = "search"
+source = "talk_generated likely question of talk 834 (unique among all questions) with evidence paragraph 9; the paragraph text from the extractor"
+args = { query = "How can I keep repenting when I keep falling short of perfection?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_834", k = 10, contains = { snippet = "I have never regarded repentance as being a static thing. It is difficult to imagine how men may repent once and for all for a full lifetime of experience. I look upon it as a progressive principle applying to each of us day by day. With those who have been given the noble concepts of a perfect life, there must be very few, if any, who do not feel that each day he or she may have fallen short of the ideal of perfection; so, each day, working toward, but failing fully to realize this lofty goal, each must feel the need for repentance—and so each, with such a feeling of inadequacy, will seek the forgiveness of his Father in heaven and also his fellow men if them he has offended. It is this constant sorrowing and striving that constitutes the progressive, constantly applicable, principle of repentance. This ever-recurring acknowledgment of weakness and error and seeking and living for the higher and better will lead us to perfection" } },
+]
+
+[[scenario]]
+id = "search.question_default.talk_5082_p37"
+tool = "search"
+source = "talk_generated likely question of talk 5082 (unique among all questions) with evidence paragraph 37; the paragraph text from the extractor"
+args = { query = "Should I use thee and thou when I pray?", collection = "paragraphs", limit = 10 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5082", k = 10, contains = { snippet = "There is something else: We are drifting from the use of reverential words in our prayers. Familiar terms such as you and yours are replacing thee and thine in prayer. Teach the children and gently inform new members that we use reverential terms when addressing our Heavenly Father in prayer." } },
 ]
 
 [[scenario]]

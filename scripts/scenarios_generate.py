@@ -667,6 +667,68 @@ def gen_search(d: Data, pick: Pick, talks) -> list:
 GENERATED_FLAGS = ("title_generated", "preview_generated", "kicker_generated", "topics_generated")
 
 
+def talk_field_checks(gen, rs) -> list:
+    """Each talk result's preview, kicker and first story label (talk_generated best values; contained, so
+    whitespace differences don't count), and which results carry stories_generated: the talks with stories."""
+    checks = []
+    for r in rs:
+        g = gen[r["ID"]]
+        stories = json.loads(g["stories"])
+        contains = {"preview": g["talk_preview"] or "", "kicker": g["kicker"] or ""}
+        if stories:
+            contains["stories"] = stories[0]["label"]
+        checks.append({"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{r['ID']}",
+                       "k": len(rs), "contains": contains})
+    checks.append({"type": "where", "path": "results", "key": "talk_id", "field": "stories_generated",
+                   "values": [f"talk_{r['ID']}" for r in rs if json.loads(gen[r["ID"]]["stories"])]})
+    return checks
+
+
+TALK_STORY_SAMPLE = 40
+QUESTION_SAMPLE = 40
+
+
+def story_label_sample(pick: Pick, gen, talks) -> list:
+    """TALK_STORY_SAMPLE (talk id, story), one per talk, from every conference talk's stories whose label is unique
+    among all labels and has at least three content words: a corpus-wide sample for default talk search."""
+    from scripts.talk_metadata.checks import STOPWORDS
+    conf_ids = {r["ID"] for r in talks}
+    label_count = Counter(norm(st["label"]) for g in gen.values() for st in json.loads(g["stories"]))
+    cands = [(tid, st) for tid, g in gen.items() if tid in conf_ids for st in json.loads(g["stories"])
+             if label_count[norm(st["label"])] == 1
+             and sum(len(w) >= 3 and w not in STOPWORDS for w in norm(st["label"]).split()) >= 3]
+    out, seen = [], set()
+    for tid, st in pick.order(cands, lambda x: (x[0], x[1]["label"]), "talk_story"):
+        if tid not in seen:
+            seen.add(tid)
+            out.append((tid, st))
+        if len(out) == TALK_STORY_SAMPLE:
+            break
+    return out
+
+
+def question_sample(d: Data, pick: Pick, gen, talks) -> list:
+    """QUESTION_SAMPLE (talk id, question, evidence paragraph number, paragraph text), one per talk, from every
+    conference talk's likely questions whose text is unique among all questions and whose evidence paragraph is
+    loaded (extractor text on one line, so the snippet check can compare it)."""
+    conf_ids = {r["ID"] for r in talks}
+    q_count = Counter(norm(q["q"]) for g in gen.values() for q in json.loads(g["likely_questions"]))
+    cands = [(tid, q) for tid, g in gen.items() if tid in conf_ids for q in json.loads(g["likely_questions"])
+             if q_count[norm(q["q"])] == 1]
+    out, seen = [], set()
+    for tid, q in pick.order(cands, lambda x: (x[0], x[1]["q"]), "question_default"):
+        if tid in seen:
+            continue
+        text = dict(d.numbered_paragraphs(tid)).get(q["evidence"])
+        if not text or "\n" in text:
+            continue
+        seen.add(tid)
+        out.append((tid, q["q"], q["evidence"], text))
+        if len(out) == QUESTION_SAMPLE:
+            break
+    return out
+
+
 def stories_only_their_label_can_find(d: Data, pick: Pick, gen, talks) -> list:
     conf_ids = {r["ID"] for r in talks}
     from loaders.shared_transforms import quote_text
@@ -746,12 +808,14 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
                     "values": [f"talk_{r['ID']}" for r in rs if gen[r["ID"]][f]]} for f in GENERATED_FLAGS]
         checks += [{"type": "where", "path": "results", "key": "talk_id", "field": f, "value": False, "values": []}
                    for f in GENERATED_FLAGS]
+        checks += talk_field_checks(gen, rs)
         n = sum(gen[r["ID"]][flag] for r in rs)
         out.append(sc(f"search.generated_flags.{flag}.{y}_{m}.{norm(abbr).replace(' ', '_')}", "search",
                       {"query": "", "collection": "talks", "year": y, "season": m, "session": abbr, "limit": 20},
                       checks,
-                      f"core: the {len(rs)} talks of the {m} {y} session '{desc}' ({abbr}); talk_generated flags "
-                      f"and content_type ({n} with {flag}, {len(rs) - n} with the Church's value)"))
+                      f"core: the {len(rs)} talks of the {m} {y} session '{desc}' ({abbr}); talk_generated flags, "
+                      f"content_type, best preview and kicker, and story labels ({n} with {flag}, {len(rs) - n} "
+                      f"with the Church's value)"))
     conf_talks = defaultdict(list)
     for r in talks:
         conf_talks[(r["Year"], d.month(r))].append(r)
@@ -800,15 +864,30 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
             args["alpha"] = 0.0
         out.append(sc(f"search.story_{mode}.talk_{tid}_p{st['paragraph']}", "search", args, [
             {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 3,
-             "contains": {"snippet": text}},
-        ], source.format(tid=tid, n=st["paragraph"])))
+             "contains": {"snippet": text, "stories": st["label"]}},
+        ], source.format(tid=tid, n=st["paragraph"]) + "; the loader puts the label on that paragraph's stories"))
     for tid, st, text in picked:
         out.append(sc(f"search.story_property.talk_{tid}_p{st['paragraph']}", "search",
                       {"query": st["label"], "collection": "paragraphs", "alpha": 0.0,
                        "query_properties": ["stories"], "limit": 5}, [
             {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 1,
-             "contains": {"snippet": text}},
+             "contains": {"snippet": text, "stories": st["label"]}},
+            {"type": "eq", "path": "results[0].stories_generated", "value": True},
         ], source.format(tid=tid, n=st["paragraph"]) + "; the loader puts the label on that paragraph's stories"))
+    for tid, st in story_label_sample(pick, gen, talks):
+        out.append(sc(f"search.talk_story.talk_{tid}", "search",
+                      {"query": st["label"], "collection": "talks", "limit": 5}, [
+            {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 5,
+             "contains": {"stories": st["label"]}},
+        ], f"talk_generated story label of talk {tid} (unique among all story labels); the loader puts every "
+           f"label on the talk's stories"))
+    for tid, q, n, text in question_sample(d, pick, gen, talks):
+        out.append(sc(f"search.question_default.talk_{tid}_p{n}", "search",
+                      {"query": q, "collection": "paragraphs", "limit": 10}, [
+            {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 10,
+             "contains": {"snippet": text}},
+        ], f"talk_generated likely question of talk {tid} (unique among all questions) with evidence paragraph "
+           f"{n}; the paragraph text from the extractor"))
     g1 = gen.get(1)
     if g1 is not None and 1 in conf_ids:
         paras = dict(d.numbered_paragraphs(1))
