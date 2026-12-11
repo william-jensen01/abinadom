@@ -193,7 +193,7 @@ TALK_METADATA_SCHEMA: Dict[str, Dict[str, Any]] = {
         "default": [],
         "description": "List of topic names from conference_topic table",
     },
-    # Generated talk metadata (talk_generated table, USE_SPEC §4)
+    # Generated talk metadata (talk_generated table)
     **{
         name: {"required": False, "type": bool, "default": False, "description": f"{what} came from the generated metadata"}
         for name, what in [

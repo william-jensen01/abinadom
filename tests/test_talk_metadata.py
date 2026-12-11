@@ -757,7 +757,7 @@ TALK_GENERATED_DDL = """CREATE TABLE talk_generated (
 
 
 class TestTalkGenerated(unittest.TestCase):
-    """The extractor's LEFT JOIN on talk_generated (USE_SPEC §4, contract table)."""
+    """The extractor's LEFT JOIN on talk_generated."""
 
     def setUp(self):
         self.conn = _build_in_memory_db(

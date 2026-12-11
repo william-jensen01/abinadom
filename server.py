@@ -122,10 +122,10 @@ _SORT_PROP = {
     "paragraphs": "conference_year",
 }
 
-# What a whole talk is (USE_SPEC §6); the `content_type` filter on talk search accepts these.
+# What a whole talk is; the `content_type` filter on talk search accepts these.
 CONTENT_TYPES = ("sermon", "brief_remarks", "report", "read_for_speaker", "prayer", "sustaining", "other")
 
-# Talk flags: true when that talk value was written by a model, not the Church (USE_SPEC §4).
+# Talk flags: true when that talk value was written by a model, not the Church.
 _GENERATED_FLAGS = ("title_generated", "preview_generated", "kicker_generated", "topics_generated")
 
 

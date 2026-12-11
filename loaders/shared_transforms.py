@@ -54,7 +54,7 @@ def rich_metadata(meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def talk_vector_text(title: str | None, preview: str | None, kicker: str | None, topics: list[str] | None) -> str:
-    """Text embedded as the talk vector (USE_SPEC §5): title, blank line, preview, kicker, topics. Empty parts are left out.
+    """Text embedded as the talk vector: title, blank line, preview, kicker, topics. Empty parts are left out.
 
     The loader and the search snippet both use it.
     """
@@ -77,7 +77,7 @@ def prepare_talk_record(
     Transform a TalkMetadata into a (document, metadata, id, vector|None) tuple.
 
     Uses rich_metadata() so list fields (topics) are preserved as native Python lists.
-    The generated questions and stories become flat arrays (USE_SPEC §5): likely_questions
+    The generated questions and stories become flat arrays: likely_questions
     holds the question texts, stories the labels, story_paragraphs each story's paragraph.
     A story's paragraph number is kept only when the story passes the quote check against
     `paragraphs` (story_outcome() is "attached"); otherwise it is 0 (no paragraph), so get_talk
@@ -143,7 +143,7 @@ def attach_talk_pointers(
     stats: Counter | None = None,
 ) -> dict[int, dict[str, list[str]]]:
     """
-    Map paragraph_number -> {"stories": [labels], "likely_questions": [questions]} (USE_SPEC §5).
+    Map paragraph_number -> {"stories": [labels], "likely_questions": [questions]}.
 
     A story attaches to its paragraph only when its quote appears in that paragraph's text
     (quote_text() on both sides). A question attaches to its evidence paragraph. Pointers to

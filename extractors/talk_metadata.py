@@ -71,7 +71,7 @@ def build_talk_metadata_query(
         Tuple of (query_string, parameters)
     """
     generated_columns = """
-            -- Generated talk metadata (USE_SPEC §4); all NULL when the talk has no row
+            -- Generated talk metadata; all NULL when the talk has no row
             g.title as gen_title,
             g.title_generated as gen_title_generated,
             g.talk_preview as gen_talk_preview,
@@ -334,7 +334,7 @@ def transform_db_row_to_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def generated_fields(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Best values and generated-only fields from the row's talk_generated columns (USE_SPEC §4).
+    """Best values and generated-only fields from the row's talk_generated columns.
 
     A talk with no talk_generated row (or a db without the table) gets nothing here, so it keeps
     the Church's title, preview, kicker and topics, all flags false, no content_type, no generated_*

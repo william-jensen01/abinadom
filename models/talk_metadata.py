@@ -73,7 +73,7 @@ class TalkMetadata:
     corpus: str = "E"
     speaker_role_id: Optional[int] = None
 
-    # Enriched metadata: the best values (USE_SPEC §4). The Church's from talk_metadata,
+    # Enriched metadata: the best values. The Church's from talk_metadata,
     # or generated ones from talk_generated, marked by the *_generated flags below.
     kicker: Optional[str] = None
     talk_preview: Optional[str] = None

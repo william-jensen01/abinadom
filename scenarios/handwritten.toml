@@ -68,7 +68,7 @@ checks = [
 id = "paraphrase.question.trusting_leaders_promise"
 tool = "search"
 looser = true
-known_fail = "USE_SPEC §5 names this as the example of paragraph search landing on a likely question's paragraph (talk 1 ¶76, question 'How can I trust a promise from a Church leader when things look impossible?'). On SCI 55 + sci55-pv1 talk 1 is not in the top 20 for this wording (hybrid, keyword or vector). Besides the reasons in search.question_keyword.talk_1_p76, keyword search does not stem: 'trusting' never matches 'trust', so this wording shares only 'leader' and 'promise' with the question; see KNOWN_FAIL search.question_keyword.talk_1_p76"
+known_fail = "The design named this as the example of paragraph search landing on a likely question's paragraph (talk 1 ¶76, question 'How can I trust a promise from a Church leader when things look impossible?'). On SCI 55 + sci55-pv1 talk 1 is not in the top 20 for this wording (hybrid, keyword or vector). Besides the reasons in search.question_keyword.talk_1_p76, keyword search does not stem: 'trusting' never matches 'trust', so this wording shares only 'leader' and 'promise' with the question; see KNOWN_FAIL search.question_keyword.talk_1_p76"
 source = "core talk_generated talk 1: likely question with evidence paragraph 76 (Heber J. Grant, 'Personal Testimony of the Lord’s Providence', April 1942)"
 args = { query = "trusting a leader's promise", collection = "paragraphs", limit = 10 }
 checks = [

@@ -1126,7 +1126,7 @@ class TestGetTalkTool:
 
 
 # ---------------------------------------------------------------------------
-# Generated talk metadata (USE_SPEC §6): talk results, content_type filter, get_talk
+# Generated talk metadata: talk results, content_type filter, get_talk
 # ---------------------------------------------------------------------------
 
 

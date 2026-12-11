@@ -124,7 +124,7 @@ class WeaviateLoader(BaseLoader):
             Property(name="kicker", data_type=DataType.TEXT),
             Property(name="talk_preview", data_type=DataType.TEXT),
             Property(name="topics", data_type=DataType.TEXT_ARRAY),
-            # Generated talk metadata (USE_SPEC §5); title/talk_preview/kicker/topics hold the best values
+            # Generated talk metadata; title/talk_preview/kicker/topics hold the best values
             Property(name="title_generated", data_type=DataType.BOOL),
             Property(name="preview_generated", data_type=DataType.BOOL),
             Property(name="kicker_generated", data_type=DataType.BOOL),

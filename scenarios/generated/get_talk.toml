@@ -73,7 +73,7 @@ checks = [
 [[scenario]]
 id = "get_talk.stories.talk_1"
 tool = "get_talk"
-source = "talk_generated stories of talk 1 (6 whose quote is in its paragraph's extractor text; USE_SPEC §7 names the sugar factory decision, ¶16). core talk/speaker/conference/conf_session and talk_generated (best title, content_type, preview, stories) for talk 1; paragraphs and their numbers: extractor over content talkbody 1 (annotation paragraphs dropped)"
+source = "talk_generated stories of talk 1 (6 whose quote is in its paragraph's extractor text; the sugar factory decision is ¶16). core talk/speaker/conference/conf_session and talk_generated (best title, content_type, preview, stories) for talk 1; paragraphs and their numbers: extractor over content talkbody 1 (annotation paragraphs dropped)"
 args = { talk_id = "talk_1" }
 checks = [
   { type = "text_startswith", value = "Speaker: Heber J. Grant\nTitle: Personal Testimony of the Lord’s Providence\nConference: April 1942\nSession: Saturday Morning Session, 4 April 1942\nContent type: sermon\nPreview (generated summary): Heber J. Grant testifies that the Lord has inspired Church leaders from Brigham Young onward and directs His Church through them.\n\nStories: his illness and slow recovery (¶2); the sermon that brought his brother to baptism (¶4); Wilford Woodruff's sugar factory decision (¶16); the trip East to borrow money (¶18); Joseph F. Smith's farewell before his death (¶80); the stake president the people would not sustain (¶82)\n\n" },

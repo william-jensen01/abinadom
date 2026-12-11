@@ -1,4 +1,4 @@
-"""Build step talk_generated (db/one-off-migration/talk_generated.py): best-value rules (USE_SPEC §4), the
+"""Build step talk_generated (db/one-off-migration/talk_generated.py): best-value rules, the
 release choice, the table and its report (§3). Fixture dbs are tiny; the real-db tests read core.<version>.db."""
 
 import json
@@ -269,7 +269,7 @@ class TestRun:
 
 
 # ---------------------------------------------------------------------------
-# Real db: the Church values the rules start from (USE_SPEC §4 counts)
+# Real db: the Church values the rules start from
 # ---------------------------------------------------------------------------
 def test_real_church_values():
     conn = sqlite3.connect(f"file:{need_core_db()}?mode=ro", uri=True)

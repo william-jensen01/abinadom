@@ -6,8 +6,7 @@ Reads the installed release folder under $SCI_DB_DIR/talk-metadata/ (written by 
 writes one row per talk that has a record: the best title, preview, kicker and topics with a *_generated
 flag each, the content type, both versions of each of those four (the Church's as built, church_*, and the
 record's generated one whether or not it won, generated_*), and the record's questions, stories and search
-terms as JSON. The Church's columns and the release are only read. Spec:
-docs/talk-metadata/USE_SPEC.md §3 (build) and §4 (best value).
+terms as JSON. The Church's columns and the release are only read.
 
 Usage:
   pipenv run python db/one-off-migration/talk_generated.py --core-db PATH --db-dir DIR --version N

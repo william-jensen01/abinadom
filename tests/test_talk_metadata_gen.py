@@ -1406,7 +1406,7 @@ def test_invisible_format_characters_dont_break_exact_copy_checks():
 
 
 def test_the_layout_keeps_code_in_scripts_and_the_workflow_in_workflows():
-    assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").iterdir()) == ["GENERATION_SPEC.md", "USE_SPEC.md", "prompt_v1.md"]
+    assert sorted(p.name for p in (ROOT / "docs" / "talk-metadata").iterdir()) == ["GENERATION_SPEC.md", "prompt_v1.md"]
     assert tm.sha256_bytes(tm.PROMPT_SRC.read_bytes()) == "c9f068d2e8b9a52c311c272cc08963aca57765133f0aabdd7dad5b38940c3f8d"
     assert tm.REPO == ROOT and Path(tm.__file__).resolve() == PACKAGE / "driver.py"
 

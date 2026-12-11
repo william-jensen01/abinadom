@@ -6,10 +6,7 @@ server's behaviour.
 **Expected values come from the data, never from what a tool returns today.** `scripts/scenarios_generate.py`
 derives each answer from the SQLite dbs (`core`, `content`, `scripture.db`) and the pipeline's own extractors
 (paragraphs and their `¶` numbers; citations the talk HTML has no anchor for). The generated talk metadata comes
-from `core`'s `talk_generated` table (best title, preview, content_type, flags, stories, likely questions;
-`docs/talk-metadata/USE_SPEC.md`), never from the release files or the tools. A db without that table generates
-the get_talk header with the Church's values and no metadata scenarios. Taking it from search output would lock in
-today's bugs.
+from `core`'s `talk_generated` table. Taking it from search output would lock in today's bugs.
 
 ## Layout
 
@@ -19,8 +16,6 @@ today's bugs.
   Don't edit the generated files; rerun it (`--db-dir <db dir>`, ~3 minutes).
 - `scenarios/handwritten.toml` (paraphrases, `looser = true`), `scenarios/from_experience.toml` (your cases).
 - `scripts/scenarios.py`: the runner and the check types (`CHECKS`; a new one is a `@check("name")` function).
-  `talk_body` reads get_talk's layout (header lines, optional `Stories:` line, `¶n` paragraphs); `where` checks
-  which results carry a field such as `preview_generated`. `tests/test_scenarios.py` tests the check types.
 - `scenarios/.runs/`: one JSON per full run (gitignored); drift is computed from these.
 
 ## Running

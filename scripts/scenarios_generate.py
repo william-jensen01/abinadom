@@ -67,20 +67,20 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
         "(search.question_property.talk_1_p76 passes, rank 1). Keyword search over all paragraph properties ranks "
         "talk 1 ¶76 8th for the exact question text (limit 20; not in the top 5): paragraphs whose long text shares "
         "its common words ('trust', 'church', 'leader', 'impossible') outscore the one-line question field. Hybrid "
-        "and vector search don't have it in the top 20: paragraph vectors don't include the questions (USE_SPEC §5), "
-        "so at the default alpha 0.7 the vector side decides. USE_SPEC §5's example ('trusting a leader's promise' "
-        "reaching talk 1 ¶76) doesn't hold on SCI 55 + sci55-pv1"),
+        "and vector search don't have it in the top 20: paragraph vectors don't include the questions, "
+        "so at the default alpha 0.7 the vector side decides. The example 'trusting a leader's promise' "
+        "reaching talk 1 ¶76 doesn't hold on SCI 55 + sci55-pv1"),
     "search.story_keyword.talk_5617_p32": (
-        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. "
         "Keyword search (limit 100) ranks talk 5617 ¶32 34th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
     "search.story_hybrid.talk_4940_p36": (
-        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. "
         "Hybrid search (alpha 0.7, limit 100) ranks talk 4940 ¶36 56th (keyword alone: 15th; vector: not in the top 100). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
     "search.story_keyword.talk_7736_p16": (
-        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. "
         "Keyword search (limit 100) ranks talk 7736 ¶16 6th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
     "search.story_hybrid.talk_1033_p4": (
-        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories, so the vector side can't help. "
         "Hybrid search (alpha 0.7) doesn't have talk 1033 ¶4 in the top 100 (keyword alone: 50th). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
     "search.phrase_grouped.talk_1317": (
         "group_by_talk is vector-only: an exact sentence of talk 1317, inside a long paragraph, is not in the top 5 "
@@ -195,7 +195,7 @@ class Data:
         return [t for _, t in self.numbered_paragraphs(talk_id)]
 
     def generated(self) -> dict[int, sqlite3.Row]:
-        """core talk_generated rows by talk id (the generated talk metadata the build wrote; USE_SPEC §3). Empty
+        """core talk_generated rows by talk id (the generated talk metadata the build wrote). Empty
         when the db has no such table (built before it existed): talks then keep the Church's values."""
         if self._generated is None:
             has = self.q(self.core, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'talk_generated'")
@@ -374,7 +374,7 @@ def talk_header(d: Data, r) -> tuple[list[str], str]:
     generated), content_type, the best preview (on one line, labelled "Preview (generated summary)" when generated)
     and the stories, each with its paragraph number only when its quote is in that paragraph's extractor text (the
     loader's check; otherwise the label alone). A talk with no talk_generated row keeps the Church's title and
-    preview (core talk_metadata) and has no content type or stories (USE_SPEC §3, §6)."""
+    preview (core talk_metadata) and has no content type or stories."""
     g = d.generated().get(r["ID"])
     title = (g["title"] if g else r["Title"]) or ""
     if g and g["title_generated"]:
@@ -446,7 +446,7 @@ def gen_get_talk(d: Data, pick: Pick, talks) -> list:
                       talk_checks(d, r),
                       f"core talk {r['ID']} is titled {r['Title']!r}; talk_generated title_generated = 1. "
                       + TALK_SOURCE.format(id=r["ID"])))
-        # talk 1 (USE_SPEC §7): every story whose quote is in its paragraph is listed with that paragraph's number,
+        # talk 1: every story whose quote is in its paragraph is listed with that paragraph's number,
         # and that number heads the paragraph holding the quote (e.g. the sugar factory decision, ¶16)
         r = next((t for t in talks if t["ID"] == 1), None)
         if r is not None and gen.get(1) and talk_checks(d, r):
@@ -458,7 +458,7 @@ def gen_get_talk(d: Data, pick: Pick, talks) -> list:
                 {"type": "text_contains", "value": [f"\n\n¶{st['paragraph']} {paras[st['paragraph']]}" for st in held]
                  + [f"{' '.join(st['label'].split())} (¶{st['paragraph']})" for st in held]},
             ], f"talk_generated stories of talk 1 ({len(held)} whose quote is in its paragraph's extractor text; "
-               f"USE_SPEC §7 names the sugar factory decision, ¶16). " + TALK_SOURCE.format(id=1)))
+               f"the sugar factory decision is ¶16). " + TALK_SOURCE.format(id=1)))
     non_conf = d.q(d.core, "SELECT ID FROM talk WHERE ID NOT IN (SELECT TalkID FROM conference_talk) "
                            "AND Title != '' ORDER BY ID")
     nc = pick.one(non_conf, TALK, "non_conference")["ID"]
@@ -671,7 +671,7 @@ GENERATED_FLAGS = ("title_generated", "preview_generated", "kicker_generated", "
 
 
 def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
-    """Scenarios for the generated talk metadata (USE_SPEC §5–§7), all from core talk_generated: the content_type
+    """Scenarios for the generated talk metadata, all from core talk_generated: the content_type
     filter, the *_generated flags on talk results, and paragraph search landing on the paragraph a story or likely
     question points to. None when the db has no talk_generated rows."""
     gen = d.generated()
@@ -821,9 +821,8 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
                        "query_properties": ["stories"], "limit": 5}, [
             {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 1,
              "contains": {"snippet": text}},
-        ], source.format(tid=tid, n=st["paragraph"]) + "; the loader puts the label on that paragraph's stories "
-           "(USE_SPEC §5)"))
-    # --- a likely question lands on its evidence paragraph: talk 1 ¶76 (USE_SPEC §5's example) ---
+        ], source.format(tid=tid, n=st["paragraph"]) + "; the loader puts the label on that paragraph's stories"))
+    # --- a likely question lands on its evidence paragraph: talk 1 ¶76 ---
     g1 = gen.get(1)
     if g1 is not None and 1 in conf_ids:
         paras = dict(d.numbered_paragraphs(1))
@@ -833,7 +832,7 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
                               {"query": q["q"], "collection": "paragraphs", "alpha": 0.0, "limit": 5}, [
                     {"type": "in_top", "path": "results", "key": "talk_id", "value": "talk_1", "k": 3,
                      "contains": {"snippet": paras[76]}},
-                ], "talk_generated likely question of talk 1 with evidence paragraph 76 (USE_SPEC §5); the "
+                ], "talk_generated likely question of talk 1 with evidence paragraph 76; the "
                    "paragraph text from the extractor"))
                 # the question is on that paragraph's record: keyword search on likely_questions alone finds it
                 out.append(sc("search.question_property.talk_1_p76", "search",
@@ -842,7 +841,7 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
                     {"type": "in_top", "path": "results", "key": "talk_id", "value": "talk_1", "k": 1,
                      "contains": {"snippet": paras[76]}},
                 ], "talk_generated likely question of talk 1 with evidence paragraph 76: the loader puts it on "
-                   "that paragraph's likely_questions (USE_SPEC §5); no other question has this text"))
+                   "that paragraph's likely_questions; no other question has this text"))
     return out
 
 
