@@ -170,14 +170,21 @@ or Haiku's. Paragraph vectors don't change.
   They hold the story labels and questions that point to this paragraph.
   Paragraph search can then land on the exact passage, for example "trusting
   a leader's promise" reaching talk 1 ¶76.
-  *Measured on SCI 55 (replica, 2026-12-10):* story labels do this (rank 1–2,
-  `search.story_*` scenarios). Questions only do it when search is limited to
-  `likely_questions` (rank 1). In default paragraph search the exact question
-  ranks ¶76 8th by keyword and outside the top 20 in hybrid and vector search,
-  because paragraph vectors don't include the questions and keyword search
-  doesn't stem ("trusting" ≠ "trust"). Both cases are known_fail scenarios;
-  making questions count in default search (field weights, or questions in
-  the paragraph's embedded text) is a follow-up decision.
+  *Measured on SCI 55 (replica, 2026-12-10):* the pointers reach the
+  paragraph only when search is limited to the generated field. Four story
+  labels that share no word with their paragraph (so plain text search can't
+  find it; prod, without `stories`, fails all four) each rank their paragraph
+  1st with `query_properties=["stories"]` (`search.story_property.*`). In
+  default paragraph search they rank it 6th, 15th, 34th and 50th by keyword,
+  and 16th, 56th, 97th and outside the top 100 in hybrid search: paragraphs
+  whose long text shares the label's words outscore the one-line field, and
+  paragraph vectors don't include stories. The exact likely question for talk
+  1 ¶76 behaves the same: rank 1 on `likely_questions` alone, 8th by keyword
+  in default search, outside the top 20 in hybrid and vector search (keyword
+  search also doesn't stem: "trusting" ≠ "trust"). The default-search cases
+  are known_fail scenarios; making stories and questions count in default
+  search (field weights, or them in the paragraph's embedded text) is a
+  follow-up decision.
 - **Story checks:** a story is attached only when its quote appears in that
   paragraph's loaded text. Otherwise it stays on the talk only, and the load
   summary counts it.

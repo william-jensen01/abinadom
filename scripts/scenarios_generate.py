@@ -70,6 +70,18 @@ KNOWN_FAIL: dict[str, str | tuple[str, list[str]]] = {
         "and vector search don't have it in the top 20: paragraph vectors don't include the questions (USE_SPEC §5), "
         "so at the default alpha 0.7 the vector side decides. USE_SPEC §5's example ('trusting a leader's promise' "
         "reaching talk 1 ¶76) doesn't hold on SCI 55 + sci55-pv1"),
+    "search.story_keyword.talk_5617_p32": (
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "Keyword search (limit 100) ranks talk 5617 ¶32 34th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
+    "search.story_hybrid.talk_4940_p36": (
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "Hybrid search (alpha 0.7, limit 100) ranks talk 4940 ¶36 56th (keyword alone: 15th; vector: not in the top 100). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
+    "search.story_keyword.talk_7736_p16": (
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "Keyword search (limit 100) ranks talk 7736 ¶16 6th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
+    "search.story_hybrid.talk_1033_p4": (
+        "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. "
+        "Hybrid search (alpha 0.7) doesn't have talk 1033 ¶4 in the top 100 (keyword alone: 50th). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"),
     "search.phrase_grouped.talk_1317": (
         "group_by_talk is vector-only: an exact sentence of talk 1317, inside a long paragraph, is not in the top 5 "
         "talks (keyword search ranks it first)"),

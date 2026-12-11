@@ -444,39 +444,72 @@ checks = [
 ]
 
 [[scenario]]
-id = "search.story_keyword.talk_7586_p6"
+id = "search.paragraph_title_generated.talk_265"
 tool = "search"
-source = "talk_generated story of talk 7586 (label unique among all story labels) pointing at paragraph 6, whose extractor text holds the story's quote"
-args = { query = "Jess standing alone at the leadership seminar", collection = "paragraphs", limit = 5, alpha = 0.0 }
+source = "core talk 265 is titled 'Untitled'; talk_generated title 'Conviction Necessary to Action', title_generated = 1, as for every October 1946 conference talk whose speaker's name holds 'Sonne'. The sentence is from its paragraph text (extractor) and occurs in no other talkbody.TextMinimal"
+args = { query = "This veteran came to Nauvoo when mobocracy and persecution were rampant.", collection = "paragraphs", alpha = 0.0, speaker = "Sonne", year = 1946, season = "October", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7586", k = 3, contains = { snippet = "A young man I know well was elected to be the student body president at a large university. The university sent him to a leadership seminar where student leaders from across the United States gathered in Chicago, Illinois, to be trained and educated. They participated in an initial game outdoors on the college campus so that they could become acquainted with each other. The students were presented with current issues facing today’s youth and were asked to take a position. In response to the issue presented, they were directed to run to several trees in the grassy area marked “strongly agree,” “partially agree,” “strongly disagree,” or “mildly disagree.”" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_265", k = 3, contains = { snippet = "This veteran came to Nauvoo when mobocracy and persecution were rampant.", title = "Conviction Necessary to Action" } },
+  { type = "all", path = "results[].title_generated", op = "eq", value = true },
 ]
 
 [[scenario]]
-id = "search.story_hybrid.talk_8772_p20"
+id = "search.paragraph_title_church.talk_2182"
 tool = "search"
-source = "talk_generated story of talk 8772 (label unique among all story labels) pointing at paragraph 20, whose extractor text holds the story's quote"
-args = { query = "great-grandfather helping at the Sweetwater crossing", collection = "paragraphs", limit = 5 }
+source = "core talk 2182 is titled 'Know Thyself, Control Thyself, Give Thyself'; talk_generated title 'Know Thyself, Control Thyself, Give Thyself', title_generated = 0, as for every April 1972 conference talk whose speaker's name holds 'Dunn'. The sentence is from its paragraph text (extractor) and occurs in no other talkbody.TextMinimal"
+args = { query = "My wife gave me a glance, and her look said, “Good luck for the next two years.”", collection = "paragraphs", alpha = 0.0, speaker = "Dunn", year = 1972, season = "April", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_8772", k = 3, contains = { snippet = "That same day, the Martin company was still 325 miles (523 km) back on the trail, continuing to suffer from cold and inadequate food. A few days earlier, they had crossed the Sweetwater River to reach what is now called Martin’s Cove, where they hoped to find protection from the elements. One of the pioneers said, “It was the worst river crossing of the expedition.” Some of the rescuers—like my great-grandfather David Patten Kimball, who was just 17 years old, along with his young friends “George W. Grant, Allen Huntington, Stephen Taylor, and Ira Nebeker—spent hours in the frigid water,” heroically helping the company make the Sweetwater crossing." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_2182", k = 3, contains = { snippet = "My wife gave me a glance, and her look said, “Good luck for the next two years.”", title = "Know Thyself, Control Thyself, Give Thyself" } },
+  { type = "where", path = "results", key = "talk_id", field = "title_generated", values = [] },
 ]
 
 [[scenario]]
-id = "search.story_keyword.talk_8235_p33"
+id = "search.story_keyword.talk_5617_p32"
 tool = "search"
-source = "talk_generated story of talk 8235 (label unique among all story labels) pointing at paragraph 33, whose extractor text holds the story's quote"
-args = { query = "father's navy shipmates Dale and Don", collection = "paragraphs", limit = 5, alpha = 0.0 }
+source = "talk_generated story of talk 5617 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 32, whose extractor text holds the story's quote"
+known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. Keyword search (limit 100) ranks talk 5617 ¶32 34th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
+args = { query = "the flight attendant who joined the Church", collection = "paragraphs", limit = 5, alpha = 0.0 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_8235", k = 3, contains = { snippet = "When he was in the navy during World War II, there were those in the great and spacious building who made fun of his principles, but two of his shipmates, Dale Maddox and Don Davidson, took note and did not. They asked, “Sabin, why are you so different from everyone else? You have high morals and don’t drink, smoke, or swear, but you seem calm and happy.”" } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5617", k = 3, contains = { snippet = "Many years ago I boarded a plane in San Francisco en route to Los Angeles. As I sat down, the seat next to mine was empty. Soon, however, there occupied that seat a most lovely young lady. As the plane became airborne, I noticed that she was reading a book. As one is wont to do, I glanced at the title: A Marvelous Work and a Wonder. I mustered up my courage and said to her, “Excuse me. You must be a Mormon.”" } },
 ]
 
 [[scenario]]
-id = "search.story_hybrid.talk_8381_p12"
+id = "search.story_hybrid.talk_4940_p36"
 tool = "search"
-source = "talk_generated story of talk 8381 (label unique among all story labels) pointing at paragraph 12, whose extractor text holds the story's quote"
-args = { query = "the scarlet dye that will not fade", collection = "paragraphs", limit = 5 }
+source = "talk_generated story of talk 4940 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 36, whose extractor text holds the story's quote"
+known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. Hybrid search (alpha 0.7, limit 100) ranks talk 4940 ¶36 56th (keyword alone: 15th; vector: not in the top 100). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
+args = { query = "district missionary blessing in Vietnam", collection = "paragraphs", limit = 5 }
 checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_8381", k = 3, contains = { snippet = "The scarlet dye of the Old Testament was not only colorful but also colorfast, meaning that its vivid color stuck to the wool and would not fade no matter how many times it was washed. Satan wields this reasoning like a club: white wool stained scarlet can never go back to being white. But Jesus Christ declares, “My ways [are] higher than your ways,” and the miracle of His grace is that when we repent of our sins, His scarlet blood returns us to purity. It isn’t logical, but it is nevertheless true." } },
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_4940", k = 3, contains = { snippet = "“There was a memorable meeting this morning, which began with a senior military chaplain of another church addressing us warmly as ‘My brothers in Christ.’ This touched me deeply, and the meeting that went along was consistent with his gentle beginning." } },
+]
+
+[[scenario]]
+id = "search.story_keyword.talk_7736_p16"
+tool = "search"
+source = "talk_generated story of talk 7736 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 16, whose extractor text holds the story's quote"
+known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. Keyword search (limit 100) ranks talk 7736 ¶16 6th. The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
+args = { query = "courting Harriet on his bicycle", collection = "paragraphs", limit = 5, alpha = 0.0 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_7736", k = 3, contains = { snippet = "Let me share with you a personal experience I had as a teenager while our family was attending church in Frankfurt, Germany." } },
+]
+
+[[scenario]]
+id = "search.story_hybrid.talk_1033_p4"
+tool = "search"
+source = "talk_generated story of talk 1033 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 4, whose extractor text holds the story's quote"
+known_fail = "a story label reaches its paragraph only when search is limited to stories (search.story_property.talk_5617_p32 passes; each of the four labels ranks its paragraph 1st there, measured on the replica 2026-12-10). The label shares no word with the paragraph, so in default paragraph search only the one-line stories field matches it, and paragraphs whose long text shares the label's words outscore it; paragraph vectors don't include stories (USE_SPEC §5), so the vector side can't help. Hybrid search (alpha 0.7) doesn't have talk 1033 ¶4 in the top 100 (keyword alone: 50th). The prod server (no stories property) fails it too: making stories count in default search is a follow-up decision"
+args = { query = "grandfather's dream of the little chapel", collection = "paragraphs", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1033", k = 3, contains = { snippet = "I often think of my two grandfathers—one was born in England and the other was born in Switzerland. The one in England at the age of twenty-one was very anxious to find the Church of the Lord Jesus Christ. Yes, he belonged to another church, a great church, but he was not satisfied. He could not understand the matter of baptism. He could not understand the matter of authority. He could not find it." } },
+]
+
+[[scenario]]
+id = "search.story_property.talk_5617_p32"
+tool = "search"
+source = "talk_generated story of talk 5617 (label unique among all story labels; no content word shared with the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at paragraph 32, whose extractor text holds the story's quote; the loader puts the label on that paragraph's stories (USE_SPEC §5)"
+args = { query = "the flight attendant who joined the Church", collection = "paragraphs", alpha = 0.0, query_properties = ["stories"], limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_5617", k = 1, contains = { snippet = "Many years ago I boarded a plane in San Francisco en route to Los Angeles. As I sat down, the seat next to mine was empty. Soon, however, there occupied that seat a most lovely young lady. As the plane became airborne, I noticed that she was reading a book. As one is wont to do, I glanced at the title: A Marvelous Work and a Wonder. I mustered up my courage and said to her, “Excuse me. You must be a Mormon.”" } },
 ]
 
 [[scenario]]
