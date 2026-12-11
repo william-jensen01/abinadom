@@ -367,6 +367,9 @@ MCP_INSTRUCTIONS = (
     "footnotes, the JST). Look in the database before answering from training data; if you "
     "add something from your own knowledge, say so. Put quotation marks only around text a tool "
     "returned, and give the speaker, talk title, month and year with every quote from a talk. "
+    "Values flagged *_generated (and titles marked \"(descriptive title)\" or a \"generated summary\" "
+    "preview) were written by a model to help search: present them as summaries, never as the "
+    "Church's words. "
     "Tools: search (hybrid semantic and keyword search over talks, their paragraphs, citations "
     "and footnotes, and scripture verses and chapters; talk text is in the paragraphs, so search "
     "paragraphs for wording), get_talk (full text of a talk), get_talk_citations (scriptures one "
@@ -500,6 +503,10 @@ async def search(
         year_from: Optional inclusive lower bound on conference_year.
         year_to: Optional inclusive upper bound on conference_year.
         query_properties: Optional list of property names to restrict BM25/hybrid keyword matching.
+            To find a story or a question rather than exact wording, search paragraphs with
+            ["stories"] (generated story labels) or ["likely_questions"] (generated questions the
+            paragraph answers); talks also have "search_terms". Default search barely weighs these
+            fields, so name them when that is what you are looking for.
         offset: Number of results to skip for pagination (default 0).
         sort_by: Sort order for browse path only — 'date_desc' (newest first) or 'date_asc' (oldest first).
         results_per_talk: Max passages per talk when group_by_talk=True (default 3, max 10).

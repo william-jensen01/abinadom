@@ -814,9 +814,8 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
             {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 3,
              "contains": {"snippet": text}},
         ], source.format(tid=tid, n=st["paragraph"])))
-    # the label is on that paragraph's stories: keyword search on stories alone ranks it first
-    if picked:
-        tid, st, text = picked[0]
+    # each label is on its paragraph's stories: keyword search on stories alone ranks it first
+    for tid, st, text in picked:
         out.append(sc(f"search.story_property.talk_{tid}_p{st['paragraph']}", "search",
                       {"query": st["label"], "collection": "paragraphs", "alpha": 0.0,
                        "query_properties": ["stories"], "limit": 5}, [
