@@ -91,9 +91,15 @@ class TestWeaviateSchema:
             assert talk[name].indexSearchable is not False
         sp = talk["story_paragraphs"]
         assert (sp.dataType, sp.indexFilterable) == (DataType.INT_ARRAY, False)
-        for name in ("church_title", "church_preview", "church_kicker"):
-            assert (talk[name].indexFilterable, talk[name].indexSearchable) == (False, False)
+        for name in ("church_title", "church_preview", "church_kicker", "generated_title", "generated_preview",
+                     "generated_kicker"):
+            assert (talk[name].dataType, talk[name].indexFilterable, talk[name].indexSearchable) == (
+                DataType.TEXT, False, False)
+        for name in ("church_topics", "generated_topics"):
+            assert (talk[name].dataType, talk[name].indexFilterable, talk[name].indexSearchable) == (
+                DataType.TEXT_ARRAY, False, False)
         para = _props(loader._paragraph_properties())
+        assert para["title_generated"].dataType == DataType.BOOL
         assert para["stories"].dataType == DataType.TEXT_ARRAY
         assert para["likely_questions"].dataType == DataType.TEXT_ARRAY
 

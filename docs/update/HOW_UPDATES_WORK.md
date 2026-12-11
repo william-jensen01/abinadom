@@ -63,7 +63,7 @@ A typical cycle looks like this:
 5. Fills in the Church data: titles, callings, previews and topics.
 6. Fills gaps from the SCI's own HTML: missing callings and kickers.
 7. Applies title corrections.
-8. Writes the `talk_generated` table from the installed talk metadata release: for each talk, the best title, preview, kicker and topics (the Church's where it has a good one, else the generated one, with a flag saying which), plus the generated content type, questions, stories and search terms. The Church's own columns are not changed. It uses the release for N, else the newest earlier one installed; with none, the table is empty.
+8. Writes the `talk_generated` table from the installed talk metadata release: for each talk, the best title, preview, kicker and topics (the Church's where it has a good one, else the generated one, with a flag saying which), plus both versions of each (the Church's and the generated one, used or not), and the generated content type, questions, stories and search terms. The Church's own columns are not changed. It uses the release for N, else the newest earlier one installed; with none, the table is empty.
 9. Checks the result.
 
 (`build.py` prints these with its own step numbers, 0 to 12; the talk metadata is its step 11.)

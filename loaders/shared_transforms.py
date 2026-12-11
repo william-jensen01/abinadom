@@ -71,6 +71,7 @@ def prepare_talk_record(
     metadata: TalkMetadata,
     annotation_texts: list[str],
     embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
+    paragraphs: TalkParagraphs | None = None,
 ) -> tuple[str, dict[str, Any], str, list[float] | None]:
     """
     Transform a TalkMetadata into a (document, metadata, id, vector|None) tuple.
@@ -78,20 +79,27 @@ def prepare_talk_record(
     Uses rich_metadata() so list fields (topics) are preserved as native Python lists.
     The generated questions and stories become flat arrays (USE_SPEC §5): likely_questions
     holds the question texts, stories the labels, story_paragraphs each story's paragraph.
+    A story's paragraph number is kept only when the story passes the quote check against
+    `paragraphs` (story_outcome() is "attached"); otherwise it is 0 (no paragraph), so get_talk
+    never points at a paragraph the quote wasn't found in. Without `paragraphs` every number is 0.
 
     Args:
         metadata:         Talk metadata output for this talk.
         annotation_texts: Text strings from annotation paragraphs (may be empty).
         embed_fn:         Optional callable (list[str]) -> list[list[float]]. When None, vector is None.
+        paragraphs:       The talk's paragraphs, for the story quote check.
 
     Returns:
         (document, metadata_dict, doc_id, vector|None)
     """
+    by_number = {p.paragraph_number: p for p in paragraphs.paragraphs} if paragraphs is not None else {}
     document = talk_vector_text(metadata.title, metadata.talk_preview, metadata.kicker, metadata.topics)
     raw_meta = asdict(metadata)
     raw_meta["likely_questions"] = [q["q"] for q in metadata.likely_questions]
     raw_meta["stories"] = [st["label"] for st in metadata.stories]
-    raw_meta["story_paragraphs"] = [st["paragraph"] for st in metadata.stories]
+    raw_meta["story_paragraphs"] = [
+        st["paragraph"] if story_outcome(st, by_number) == "attached" else 0 for st in metadata.stories
+    ]
     meta = rich_metadata(raw_meta)
     if annotation_texts:
         meta["annotations"] = "|".join(annotation_texts)
@@ -113,6 +121,20 @@ def quote_text(s: str) -> str:
         s = "".join(c for c in s if c < "\x80" or unicodedata.category(c) != "Cf")
         s = s.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
     return re.sub(r"\s+", " ", s).strip()
+
+
+def story_outcome(story: dict[str, Any], by_number: dict[int, Any]) -> str:
+    """Where a story's pointer lands: "attached" when its quote appears in its paragraph's text
+    (quote_text() on both sides), else "missing_paragraph", "annotation" or "quote_not_found".
+    by_number maps paragraph_number -> paragraph."""
+    para = by_number.get(story["paragraph"])
+    if para is None:
+        return "missing_paragraph"
+    if para.source_type == "annotation":
+        return "annotation"
+    if quote_text(story["quote"]) not in quote_text(para.text):
+        return "quote_not_found"
+    return "attached"
 
 
 def attach_talk_pointers(
@@ -146,14 +168,10 @@ def attach_talk_pointers(
         return None
 
     for st in metadata.stories:
-        para = target(st["paragraph"], "stories")
-        if para is None:
-            continue
-        if quote_text(st["quote"]) not in quote_text(para.text):
-            stats["stories_quote_not_found"] += 1
-            continue
-        stats["stories_attached"] += 1
-        attached.setdefault(para.paragraph_number, {}).setdefault("stories", []).append(st["label"])
+        outcome = story_outcome(st, by_number)
+        stats[f"stories_{outcome}"] += 1
+        if outcome == "attached":
+            attached.setdefault(st["paragraph"], {}).setdefault("stories", []).append(st["label"])
     for q in metadata.likely_questions:
         para = target(q["evidence"], "questions")
         if para is None:
@@ -194,7 +212,8 @@ def prepare_paragraph_records(
         paragraphs:    Paragraph extraction output container.
         talk_metadata: Optional talk metadata. When provided, speaker_name,
             title, conference_year, and conference_month are injected into each
-            paragraph record's metadata, and the talk's stories and likely
+            paragraph record's metadata (with title_generated, true when that
+            title is the generated one), and the talk's stories and likely
             questions that point at a paragraph are attached to it
             (attach_talk_pointers).
         embed_fn:      Optional callable (list[str]) -> list[list[float]]. When None, vector is None.
@@ -216,6 +235,7 @@ def prepare_paragraph_records(
         if talk_metadata is not None:
             meta["speaker_name"] = talk_metadata.speaker_name
             meta["title"] = talk_metadata.title
+            meta["title_generated"] = talk_metadata.title_generated
             meta["conference_year"] = talk_metadata.conference_year
             meta["conference_month"] = talk_metadata.conference_month
         meta.update(pointers.get(para.paragraph_number, {}))
@@ -331,7 +351,7 @@ def prepare_talk_bundle(
     paragraph_records, annotation_texts = prepare_paragraph_records(
         paragraphs, talk_metadata=metadata, embed_fn=None, pointer_stats=pointer_stats
     )
-    talk_record = prepare_talk_record(metadata, annotation_texts, embed_fn=None)
+    talk_record = prepare_talk_record(metadata, annotation_texts, embed_fn=None, paragraphs=paragraphs)
     citation_records = prepare_citation_records(citations, embed_fn=None)
     footnote_records = prepare_footnote_records(footnotes, embed_fn=None)
 

@@ -170,7 +170,7 @@ def make_core(path):
 
 
 RECORDS = [
-    record(1, "summary", "quote", topics=None),
+    record(1, "summary", "quote", topics=["generated faith"]),  # the Church's topics win; both are kept
     record(2, "missing", "missing", content_type="brief_remarks", title="Remarks on the temple",
            topics=["temples"]),
     record(3, "missing", "missing", content_type="prayer", kicker=None, topics=["prayer"]),
@@ -220,6 +220,15 @@ class TestRun:
         assert rows[3]["kicker"] is None and rows[3]["kicker_generated"] == 0
         assert rows[3]["content_type"] == "prayer"
         assert rows[1]["church_preview"] == "Church summary." and rows[1]["church_kicker"] == "Church quote."
+        # Both versions are kept: the Church's as built and the generated one, whether or not it won
+        assert json.loads(rows[1]["church_topics"]) == ["Prayer", "Faith"]
+        assert json.loads(rows[1]["generated_topics"]) == ["generated faith"]
+        assert rows[1]["generated_preview"] is None and rows[1]["generated_kicker"] is None
+        assert rows[1]["generated_title"] is None
+        assert rows[2]["generated_title"] == "Remarks on the temple"
+        assert rows[2]["generated_preview"] == "Generated preview." and rows[2]["generated_kicker"] == "Generated kicker."
+        assert json.loads(rows[2]["generated_topics"]) == ["temples"] and json.loads(rows[2]["church_topics"]) == []
+        assert rows[3]["generated_kicker"] is None and rows[3]["church_kicker"] is None
         assert json.loads(rows[2]["likely_questions"]) == [{"q": "Why?", "evidence": 2}]
         assert json.loads(rows[2]["stories"])[0]["paragraph"] == 3
         assert json.loads(rows[2]["search_terms"]) == ["term"]
@@ -289,3 +298,14 @@ def test_real_release_counts(tmp_path):
     report = tg.run(str(copy), metadata_dir, 55)
     assert report["talks_covered"] == 5911 and report["talks_without_record"] == 0
     assert report["generated_used"] == {"title": 188, "preview": 5005, "kicker": 3739, "topics": 1842}
+    # Every generated value is kept, used or not. Measured on the sci55-pv1 release: these are all the
+    # non-empty generated values it has, so on SCI 55 each one is also the value used.
+    conn = sqlite3.connect(copy)
+    try:
+        kept = conn.execute(
+            "SELECT COUNT(generated_title), COUNT(generated_preview), COUNT(generated_kicker),"
+            " SUM(generated_topics != '[]'), SUM(church_topics != '[]') FROM talk_generated"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert kept == (188, 5005, 3739, 1842, 4069)

@@ -4,8 +4,9 @@ Build step: the generated talk metadata release → table talk_generated in the 
 
 Reads the installed release folder under $SCI_DB_DIR/talk-metadata/ (written by the download step) and
 writes one row per talk that has a record: the best title, preview, kicker and topics with a *_generated
-flag each, the content type, the Church's own title, preview and kicker, and the record's questions, stories
-and search terms as JSON. The Church's columns and the release are only read. Spec:
+flag each, the content type, both versions of each of those four (the Church's as built, church_*, and the
+record's generated one whether or not it won, generated_*), and the record's questions, stories and search
+terms as JSON. The Church's columns and the release are only read. Spec:
 docs/talk-metadata/USE_SPEC.md §3 (build) and §4 (best value).
 
 Usage:
@@ -37,6 +38,9 @@ CREATE TABLE talk_generated (
   topics             TEXT,    topics_generated  INTEGER NOT NULL,
   content_type       TEXT NOT NULL,
   church_title       TEXT, church_preview TEXT, church_kicker TEXT,
+  church_topics      TEXT NOT NULL,
+  generated_title    TEXT, generated_preview TEXT, generated_kicker TEXT,
+  generated_topics   TEXT NOT NULL,
   likely_questions   TEXT NOT NULL,
   stories            TEXT NOT NULL,
   search_terms       TEXT NOT NULL,
@@ -175,6 +179,9 @@ def row(record: Dict, church: Dict, release: str) -> Tuple:
         dump(best["topics"]), int(best["topics_generated"]),
         record["content_type"],
         church["title"], church["preview"], church["kicker"],
+        dump(church["topics"]),
+        record.get("title") or None, record.get("preview") or None, record.get("kicker") or None,
+        dump(record.get("topics") or []),
         dump(record.get("likely_questions") or []),
         dump(record.get("stories") or []),
         dump(record.get("search_terms") or []),
@@ -204,7 +211,7 @@ def run(core_db_path: str, metadata_dir: str, version: int) -> Dict:
         records = read_records(release_dir)
         church = church_values(conn)
         rows = [row(records[i], church[i], name) for i in sorted(church) if i in records]
-        conn.executemany(f"INSERT INTO talk_generated VALUES ({', '.join('?' * 17)})", rows)
+        conn.executemany(f"INSERT INTO talk_generated VALUES ({', '.join('?' * 22)})", rows)
         conn.commit()
     finally:
         conn.close()

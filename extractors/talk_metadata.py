@@ -84,6 +84,11 @@ def build_talk_metadata_query(
             g.likely_questions as gen_likely_questions,
             g.stories as gen_stories,
             g.search_terms as gen_search_terms,
+            g.church_topics as gen_church_topics,
+            g.generated_title as gen_generated_title,
+            g.generated_preview as gen_generated_preview,
+            g.generated_kicker as gen_generated_kicker,
+            g.generated_topics as gen_generated_topics,
             g.release as gen_release,
 """ if with_generated else ""
     generated_join = "LEFT JOIN talk_generated g ON t.ID = g.talk_id" if with_generated else ""
@@ -322,6 +327,7 @@ def transform_db_row_to_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
         "church_preview": row.get("talk_preview"),
         "church_kicker": row.get("kicker"),
     }
+    metadata["church_topics"] = list(metadata["topics"])
     metadata.update(generated_fields(row))
 
     return metadata
@@ -331,8 +337,8 @@ def generated_fields(row: Dict[str, Any]) -> Dict[str, Any]:
     """Best values and generated-only fields from the row's talk_generated columns (USE_SPEC §4).
 
     A talk with no talk_generated row (or a db without the table) gets nothing here, so it keeps
-    the Church's title, preview, kicker and topics, all flags false, no content_type, and no
-    questions, stories or search terms.
+    the Church's title, preview, kicker and topics, all flags false, no content_type, no generated_*
+    values, and no questions, stories or search terms.
     """
     if row.get("gen_release") is None:
         return {}
@@ -349,6 +355,13 @@ def generated_fields(row: Dict[str, Any]) -> Dict[str, Any]:
         "likely_questions": json.loads(row["gen_likely_questions"]),
         "stories": json.loads(row["gen_stories"]),
         "search_terms": json.loads(row["gen_search_terms"]),
+        # Both versions, stored, never searched or shown: the Church's topics as built and every
+        # generated value, whether or not it is the best value.
+        "church_topics": json.loads(row["gen_church_topics"]),
+        "generated_title": row["gen_generated_title"],
+        "generated_preview": row["gen_generated_preview"],
+        "generated_kicker": row["gen_generated_kicker"],
+        "generated_topics": json.loads(row["gen_generated_topics"]),
     }
 
 

@@ -748,6 +748,9 @@ TALK_GENERATED_DDL = """CREATE TABLE talk_generated (
   topics TEXT, topics_generated INTEGER NOT NULL,
   content_type TEXT NOT NULL,
   church_title TEXT, church_preview TEXT, church_kicker TEXT,
+  church_topics TEXT NOT NULL,
+  generated_title TEXT, generated_preview TEXT, generated_kicker TEXT,
+  generated_topics TEXT NOT NULL,
   likely_questions TEXT NOT NULL, stories TEXT NOT NULL, search_terms TEXT NOT NULL,
   release TEXT NOT NULL
 )"""
@@ -779,9 +782,11 @@ class TestTalkGenerated(unittest.TestCase):
     def _add_generated_row(self):
         self.conn.execute(TALK_GENERATED_DDL)
         self.conn.execute(
-            "INSERT INTO talk_generated VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO talk_generated VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (1, 'Trusting inspired leaders', 1, 'A generated summary.', 1, 'A key line.', 1,
              json.dumps(['inspiration']), 1, 'sermon', 'Untitled', 'Opening lines.', None,
+             json.dumps(['church topic as built']),
+             'Trusting inspired leaders', 'A generated summary.', 'A key line.', json.dumps(['inspiration']),
              json.dumps([{"q": "Why trust?", "evidence": 3}]),
              json.dumps([{"label": "the sugar factory", "kind": "historical", "paragraph": 2, "quote": "We will"}]),
              json.dumps(['sugar factory']), 'talk-metadata-generated-sci55-pv1'),
@@ -794,6 +799,9 @@ class TestTalkGenerated(unittest.TestCase):
     def _assert_church_values(self, m, title, preview, kicker, topics):
         self.assertEqual((m.title, m.talk_preview, m.kicker, m.topics), (title, preview, kicker, topics))
         self.assertEqual((m.church_title, m.church_preview, m.church_kicker), (title, preview, kicker))
+        self.assertEqual(m.church_topics, topics)
+        self.assertEqual((m.generated_title, m.generated_preview, m.generated_kicker, m.generated_topics),
+                         (None, None, None, []))
         self.assertFalse(m.title_generated or m.preview_generated or m.kicker_generated or m.topics_generated)
         self.assertIsNone(m.content_type)
         self.assertEqual((m.likely_questions, m.stories, m.search_terms), ([], [], []))
@@ -817,6 +825,9 @@ class TestTalkGenerated(unittest.TestCase):
         self.assertTrue(m.title_generated and m.preview_generated and m.kicker_generated and m.topics_generated)
         self.assertEqual(m.content_type, 'sermon')
         self.assertEqual((m.church_title, m.church_preview, m.church_kicker), ('Untitled', 'Opening lines.', None))
+        self.assertEqual(m.church_topics, ['church topic as built'])  # from talk_generated, as the build saw them
+        self.assertEqual((m.generated_title, m.generated_preview, m.generated_kicker, m.generated_topics),
+                         ('Trusting inspired leaders', 'A generated summary.', 'A key line.', ['inspiration']))
         self.assertEqual(m.likely_questions, [{"q": "Why trust?", "evidence": 3}])
         self.assertEqual(m.stories[0]["paragraph"], 2)
         self.assertEqual(m.search_terms, ['sugar factory'])

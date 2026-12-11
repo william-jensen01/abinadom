@@ -359,9 +359,10 @@ def distinctive_sentence(d: Data, talk_id: int, pick: Pick) -> str | None:
 def talk_header(d: Data, r) -> tuple[list[str], str]:
     """get_talk's header lines and Stories line ("" when none) for talk r, from the data: core talk/speaker/
     conference/conf_session, and talk_generated for the best title (marked "(descriptive title)" when
-    generated), content_type, the best preview (on one line) and the stories with their paragraph numbers. A talk
-    with no talk_generated row keeps the Church's title and preview (core talk_metadata) and has no content type or
-    stories (USE_SPEC §3, §6)."""
+    generated), content_type, the best preview (on one line, labelled "Preview (generated summary)" when generated)
+    and the stories, each with its paragraph number only when its quote is in that paragraph's extractor text (the
+    loader's check; otherwise the label alone). A talk with no talk_generated row keeps the Church's title and
+    preview (core talk_metadata) and has no content type or stories (USE_SPEC §3, §6)."""
     g = d.generated().get(r["ID"])
     title = (g["title"] if g else r["Title"]) or ""
     if g and g["title_generated"]:
@@ -372,11 +373,20 @@ def talk_header(d: Data, r) -> tuple[list[str], str]:
         lines.append(f"Content type: {g['content_type']}")
     preview = g["talk_preview"] if g else d.church_preview(r["ID"])
     if preview:
-        lines.append("Preview: " + " ".join(preview.split()))
+        label = "Preview (generated summary)" if g and g["preview_generated"] else "Preview"
+        lines.append(f"{label}: " + " ".join(preview.split()))
     stories = json.loads(g["stories"]) if g else []
-    story_line = ("Stories: " + "; ".join(f"{' '.join(st['label'].split())} (¶{st['paragraph']})" for st in stories)
-                  if stories else "")
-    return lines, story_line
+    if not stories:
+        return lines, ""
+    from loaders.shared_transforms import quote_text
+    paras = dict(d.numbered_paragraphs(r["ID"]))
+    items = []
+    for st in stories:
+        label = " ".join(st["label"].split())
+        text = paras.get(st["paragraph"])
+        checked = text is not None and quote_text(st["quote"]) in quote_text(text)
+        items.append(f"{label} (¶{st['paragraph']})" if checked else label)
+    return lines, "Stories: " + "; ".join(items)
 
 
 def talk_checks(d: Data, r) -> list | None:
@@ -707,24 +717,82 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
                       checks,
                       f"core: the {len(rs)} talks of the {m} {y} session '{desc}' ({abbr}); talk_generated flags "
                       f"and content_type ({n} with {flag}, {len(rs) - n} with the Church's value)"))
+    # --- paragraph results mark a generated title. Search is limited to one speaker's talks in one conference, all
+    # of whose titles are generated ("Untitled" by the Church) or all the Church's, so every result's flag is known
+    # whatever the ranking: title_generated: true on each, or on none. The speaker filter matches a substring
+    # (Weaviate `like`), so every conference talk whose speaker's name holds the last name counts ---
+    conf_talks = defaultdict(list)
+    for r in talks:
+        conf_talks[(r["Year"], d.month(r))].append(r)
+    for generated in (True, False):
+        def scope(r):
+            last = (r["LastNames"] or "").strip()
+            if not re.fullmatch(r"[A-Za-z]{4,}", last):
+                return None
+            same = [t for t in conf_talks[(r["Year"], d.month(r))] if last.lower() in d.speaker_name(t).lower()]
+            if all(t["ID"] in gen and bool(gen[t["ID"]]["title_generated"]) is generated for t in same):
+                return last
+            return None
+        cands = [r for r in talks if r["ID"] in gen and bool(gen[r["ID"]]["title_generated"]) is generated]
+        found = None
+        for r in pick.order(cands, TALK, f"title_generated_paragraph:{generated}")[:40]:
+            last = scope(r)
+            sentence = distinctive_sentence(d, r["ID"], pick) if last else None
+            if sentence:
+                found = (r, last, sentence)
+                break
+        if not found:
+            continue
+        r, last, sentence = found
+        tid = r["ID"]
+        flag_check = ({"type": "all", "path": "results[].title_generated", "op": "eq", "value": True} if generated
+                      else {"type": "where", "path": "results", "key": "talk_id", "field": "title_generated",
+                            "values": []})
+        out.append(sc(f"search.paragraph_title_{'generated' if generated else 'church'}.talk_{tid}", "search",
+                      {"query": sentence, "collection": "paragraphs", "alpha": 0.0, "speaker": last,
+                       "year": r["Year"], "season": d.month(r), "limit": 5}, [
+            {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 3,
+             "contains": {"snippet": sentence, "title": gen[tid]["title"]}},
+            flag_check,
+        ], f"core talk {tid} is titled {r['Title']!r}; talk_generated title {gen[tid]['title']!r}, title_generated "
+           f"= {int(generated)}, as for every {d.month(r)} {r['Year']} conference talk whose speaker's name holds "
+           f"{last!r}. The sentence is from its paragraph text (extractor) and occurs in no other "
+           f"talkbody.TextMinimal"))
     # --- paragraph search on a story label: lands on the paragraph holding the story's quote ---
+    # A label that shares a word with the paragraph would let plain text search find it without the stories
+    # property (prod, loaded before it existed, passed 3 of 4 such picks). So a candidate's label shares no content
+    # word (3+ letters, not a stopword) with anything else the paragraph record holds that search reads: its text,
+    # its talk's title and speaker name, and the likely questions that point at it. Only the label can then reach
+    # the paragraph by keyword; every pick is also run against prod as a negative control (it must fail there).
     from loaders.shared_transforms import quote_text
+    from scripts.talk_metadata.checks import STOPWORDS
+    tok = lambda text: {w for w in norm(text).split() if len(w) >= 3 and w not in STOPWORDS}
+    talk_rows = {r["ID"]: r for r in talks}
     label_count = Counter(norm(st["label"]) for g in gen.values() for st in json.loads(g["stories"]))
     story_cands = []
     for tid, g in gen.items():
         if tid not in conf_ids:
             continue
         for st in json.loads(g["stories"]):
-            if label_count[norm(st["label"])] == 1 and len(norm(st["label"]).split()) >= 4:
+            if label_count[norm(st["label"])] == 1 and len(tok(st["label"])) >= 3:
                 story_cands.append((tid, st))
     picked = []
     for tid, st in pick.order(story_cands, lambda x: (x[0], x[1]["paragraph"], x[1]["label"]), "story_label"):
         paras = dict(d.numbered_paragraphs(tid))
         text = paras.get(st["paragraph"])
-        if text and quote_text(st["quote"]) in quote_text(text) and "\n" not in text:
-            picked.append((tid, st, text))
+        if not text or "\n" in text or quote_text(st["quote"]) not in quote_text(text):
+            continue
+        g = gen[tid]
+        questions = [q["q"] for q in json.loads(g["likely_questions"]) if q["evidence"] == st["paragraph"]]
+        record_words = tok(" ".join([text, g["title"] or "", d.speaker_name(talk_rows[tid]), *questions]))
+        if tok(st["label"]) & record_words:
+            continue
+        picked.append((tid, st, text))
         if len(picked) == 4:
             break
+    source = ("talk_generated story of talk {tid} (label unique among all story labels; no content word shared with "
+              "the paragraph's text, the talk's title and speaker, or the questions on that paragraph) pointing at "
+              "paragraph {n}, whose extractor text holds the story's quote")
     for i, (tid, st, text) in enumerate(picked):
         mode = "keyword" if i % 2 == 0 else "hybrid"
         args = {"query": st["label"], "collection": "paragraphs", "limit": 5}
@@ -733,8 +801,17 @@ def gen_search_generated_metadata(d: Data, pick: Pick, talks) -> list:
         out.append(sc(f"search.story_{mode}.talk_{tid}_p{st['paragraph']}", "search", args, [
             {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 3,
              "contains": {"snippet": text}},
-        ], f"talk_generated story of talk {tid} (label unique among all story labels) pointing at paragraph "
-           f"{st['paragraph']}, whose extractor text holds the story's quote"))
+        ], source.format(tid=tid, n=st["paragraph"])))
+    # the label is on that paragraph's stories: keyword search on stories alone ranks it first
+    if picked:
+        tid, st, text = picked[0]
+        out.append(sc(f"search.story_property.talk_{tid}_p{st['paragraph']}", "search",
+                      {"query": st["label"], "collection": "paragraphs", "alpha": 0.0,
+                       "query_properties": ["stories"], "limit": 5}, [
+            {"type": "in_top", "path": "results", "key": "talk_id", "value": f"talk_{tid}", "k": 1,
+             "contains": {"snippet": text}},
+        ], source.format(tid=tid, n=st["paragraph"]) + "; the loader puts the label on that paragraph's stories "
+           "(USE_SPEC §5)"))
     # --- a likely question lands on its evidence paragraph: talk 1 ¶76 (USE_SPEC §5's example) ---
     g1 = gen.get(1)
     if g1 is not None and 1 in conf_ids:

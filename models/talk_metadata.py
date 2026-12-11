@@ -88,6 +88,12 @@ class TalkMetadata:
     church_title: Optional[str] = None
     church_preview: Optional[str] = None
     church_kicker: Optional[str] = None
+    church_topics: List[str] = field(default_factory=list)
+    # Every generated value, whether or not it won (None / [] when the record has none)
+    generated_title: Optional[str] = None
+    generated_preview: Optional[str] = None
+    generated_kicker: Optional[str] = None
+    generated_topics: List[str] = field(default_factory=list)
     likely_questions: List[Dict[str, Any]] = field(default_factory=list)  # [{"q", "evidence"}]
     stories: List[Dict[str, Any]] = field(default_factory=list)  # [{"label", "kind", "paragraph", "quote"}]
     search_terms: List[str] = field(default_factory=list)
@@ -285,6 +291,11 @@ def create_talk_metadata_from_db_row(row: Dict[str, Any]) -> TalkMetadata:
         church_title=row.get("church_title"),
         church_preview=row.get("church_preview"),
         church_kicker=row.get("church_kicker"),
+        church_topics=row.get("church_topics", []),
+        generated_title=row.get("generated_title"),
+        generated_preview=row.get("generated_preview"),
+        generated_kicker=row.get("generated_kicker"),
+        generated_topics=row.get("generated_topics", []),
         likely_questions=row.get("likely_questions", []),
         stories=row.get("stories", []),
         search_terms=row.get("search_terms", []),

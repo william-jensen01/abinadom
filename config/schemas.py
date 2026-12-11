@@ -213,6 +213,24 @@ TALK_METADATA_SCHEMA: Dict[str, Dict[str, Any]] = {
         name: {"required": False, "type": str, "default": None, "description": f"The Church's {what}, kept beside the best value"}
         for name, what in [("church_title", "title"), ("church_preview", "preview"), ("church_kicker", "kicker")]
     },
+    "church_topics": {
+        "required": False,
+        "type": list,
+        "default": [],
+        "description": "The Church's topics, kept beside the best value",
+    },
+    **{
+        name: {"required": False, "type": str, "default": None,
+               "description": f"The generated {what}, whether or not it is the best value"}
+        for name, what in [("generated_title", "title"), ("generated_preview", "preview"),
+                           ("generated_kicker", "kicker")]
+    },
+    "generated_topics": {
+        "required": False,
+        "type": list,
+        "default": [],
+        "description": "The generated topics, whether or not they are the best value",
+    },
     "likely_questions": {
         "required": False,
         "type": list,

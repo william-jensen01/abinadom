@@ -140,9 +140,15 @@ class WeaviateLoader(BaseLoader):
             Property(name="stories", data_type=DataType.TEXT_ARRAY),
             Property(name="search_terms", data_type=DataType.TEXT_ARRAY),
             Property(name="story_paragraphs", data_type=DataType.INT_ARRAY, index_filterable=False),
+            # Both versions of each best value, stored only: never searched, filtered, embedded or shown
             *[
                 Property(name=name, data_type=DataType.TEXT, index_filterable=False, index_searchable=False)
-                for name in ("church_title", "church_preview", "church_kicker")
+                for name in ("church_title", "church_preview", "church_kicker",
+                             "generated_title", "generated_preview", "generated_kicker")
+            ],
+            *[
+                Property(name=name, data_type=DataType.TEXT_ARRAY, index_filterable=False, index_searchable=False)
+                for name in ("church_topics", "generated_topics")
             ],
             Property(name="start_page_num", data_type=DataType.INT),
             Property(name="end_page_num", data_type=DataType.INT),
@@ -173,6 +179,7 @@ class WeaviateLoader(BaseLoader):
             Property(name="title", data_type=DataType.TEXT),
             Property(name="conference_year", data_type=DataType.INT),
             Property(name="conference_month", data_type=DataType.TEXT),
+            Property(name="title_generated", data_type=DataType.BOOL),  # the talk's title is the generated one
             # The talk's generated stories and questions that point here (attach_talk_pointers)
             Property(name="stories", data_type=DataType.TEXT_ARRAY),
             Property(name="likely_questions", data_type=DataType.TEXT_ARRAY),

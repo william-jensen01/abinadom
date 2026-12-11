@@ -74,8 +74,8 @@ the downloaded folder and writes the table `talk_generated` into the finished
 columns change.
 
 - **One row per talk:** `talk_id`, the best-value columns and flags (§4),
-  `content_type`, the Church's original preview, kicker and title, and JSON
-  columns for `likely_questions`, `stories` and `search_terms`.
+  `content_type`, both versions of each best value (§4), and JSON columns for
+  `likely_questions`, `stories` and `search_terms`.
 - **Report:** the build report gains a `talk_metadata` section with the
   release name, the talks covered, generated values used per field, and
   talks in the db with no record (expected: 0).
@@ -112,9 +112,18 @@ that value came from Haiku.
 | topics | the Church has any (4,069) | the generated topics (1,842) |
 | title | it isn't "Untitled" | the generated title (188) |
 
-The Church's original preview, kicker and title are kept as
-`church_preview`, `church_kicker` and `church_title`. They aren't searched or
-embedded.
+Both versions are always kept, because generated metadata is there to
+enhance search, and what is generated must stay marked as generated:
+
+- the Church's originals as `church_title`, `church_preview`,
+  `church_kicker` and `church_topics` (the topics as built);
+- the record's generated values as `generated_title`, `generated_preview`,
+  `generated_kicker` and `generated_topics`, whether or not they won (null or
+  `[]` when Haiku wrote none). On SCI 55 + sci55-pv1 the release has 188
+  titles, 5,005 previews, 3,739 kickers and 1,842 topic lists, and each one
+  is also the value used.
+
+They aren't searched, filtered, embedded or returned by any tool.
 
 ## 5. Weaviate
 
@@ -127,8 +136,12 @@ embedded.
   `search_terms` are new text arrays, matched by keyword (BM25).
 - `story_paragraphs` is new: an int array parallel to `stories`, not indexed.
   `get_talk` uses it.
-- `church_preview`, `church_kicker` and `church_title` are stored but not
-  indexed.
+- `story_paragraphs` holds a story's paragraph number only when its quote
+  was found in that paragraph (see the story check below); otherwise 0, and
+  `get_talk` shows that story's label without a number.
+- `church_title`, `church_preview`, `church_kicker`, `church_topics` and the
+  four `generated_*` values (§4) are stored but not indexed
+  (`index_searchable` and `index_filterable` false).
 
 ### The talk vector
 
@@ -151,6 +164,8 @@ or Haiku's. Paragraph vectors don't change.
 
 ### Paragraph records
 
+- `title_generated` is new: the talk's flag, so paragraph results can mark a
+  generated title.
 - `stories` and `likely_questions` are new text arrays, matched by keyword.
   They hold the story labels and questions that point to this paragraph.
   Paragraph search can then land on the exact passage, for example "trusting
@@ -182,12 +197,18 @@ The schema changes, so this needs a full reload (`run_pipeline.py --force`).
 - **`search`, filtering:** a new `content_type` filter on talk search. Nothing
   is excluded by default. It describes a whole talk, so paragraph search
   doesn't get it.
-- **`search`, paragraph results:** unchanged.
+- **`search`, paragraph results:** they gain `title_generated: true` when the
+  talk's title is the generated one (absent otherwise). Decided by William
+  after review (2026-12-10): a paragraph result shows the talk's title, so a
+  generated one must be marked there too. `find_by_scripture` results carry
+  the same flag.
 - **`get_talk`:**
   - The header gains the preview, a "(descriptive title)" mark when
-    `title_generated` is true, and `content_type`.
+    `title_generated` is true, and `content_type`. A generated preview is
+    labelled `Preview (generated summary):`.
   - It gains one line listing the talk's stories with paragraph numbers, such
-    as `Stories: three men who walked 300 miles to conference (¶17); …`.
+    as `Stories: three men who walked 300 miles to conference (¶17); …`. A
+    story whose quote wasn't found in its paragraph at load has no number.
   - Each paragraph is numbered `¶n`, using `paragraph_number`.
   - The output is for the agent to read and then present to the user.
 - **Docstrings:** they say which values may be generated and that the agent
