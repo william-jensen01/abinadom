@@ -5,8 +5,8 @@ exact; the fake embedder (hashed bag of words) gives the congregational version 
 so their order can only come from the implementation's own rule."""
 import pytest
 
-from tests.hymns_world import (BOOKS, HYMNS_COLLECTION, PLAIN_TITLES, expected_stanzas, hymn_key, lines_of,
-                               run_script, topic_matches)
+from tests.hymns_world import (BOOKS, HYMNS_COLLECTION, PLAIN_TITLES, expected_notes, expected_stanzas, hymn_key,
+                               lines_of, paragraphs, plain, run_script, stanza_key, topic_matches)
 from tests.scripture_world import blob, call_tools
 
 
@@ -56,7 +56,8 @@ def test_lyric_line_finds_its_hymn_and_stanza(hymns_loaded, music_world):
     verse2 = expected_stanzas(music_world.song["the-morning-breaks"]["data"])[1]
     assert lines_of(top.get("snippet")) == [" ".join(x.split()) for x in verse2["lines"]], \
         f"the snippet must be the best-matching stanza (verse 2): {top.get('snippet')!r}"
-    assert top.get("stanza") == {"type": "Verse", "number": 2}, f"stanza: {top.get('stanza')}"
+    stanza = top.get("stanza") or {}
+    assert stanza_key(stanza) == ("Verse", 2), f"stanza needs type and (on a Verse) number; extra keys allowed: {stanza}"
 
 
 def test_one_result_per_hymn(hymns_loaded):
@@ -71,6 +72,45 @@ def test_tags_are_searched(hymns_loaded):
     _, _, env = hymns_loaded
     # fact: "happiness" is a tag of hymns #227 only, and is in no fixture hymn's title or stanzas
     assert _keys(_search(env, query="happiness", alpha=0.0, limit=5))[:1] == [("hymns", "227")]
+
+
+def test_notes_are_not_searched(hymns_loaded, music_world):
+    """A query matching only a hymn's Instructions note does not find that hymn (notes are shown by get_hymn, not
+    searched) (user, 2026-12-12)."""
+    _, _, env = hymns_loaded
+    fount = music_world.song["come-thou-fount-of-every-blessing"]["data"]
+    entry = music_world.listing[("hymns-for-home-and-church", "come-thou-fount-of-every-blessing")]
+    words = ["memorial", "battle", "remind", "stone"]       # fact: words of HFHC #1001's Instructions note
+    note = " ".join(expected_notes(fount)).lower()
+    assert all(w in note for w in words)
+    elsewhere = " ".join([plain(song["title"]) for *_, song in music_world.entries()]
+                         + [p for *_, song in music_world.entries() for v in song["verses"]
+                            if v["verseType"] != "Instructions" for p in paragraphs(v["verseBody"])]
+                         + [x for *_, e, song in music_world.entries() for x in e["tags"] + [e["bookSectionTitle"]]
+                            + paragraphs(song["fullCreditsText"]) + [t["name"] for t in song["tunes"]]]).lower()
+    assert not [w for w in words if w in elsewhere], "the words must occur only in the note, so only a note can match"
+    assert entry["songNumber"] == "1001"
+    r = _search(env, query=" ".join(words), alpha=0.0, limit=20)
+    keys = [hymn_key(x) for x in r.get("results", [])] if isinstance(r, dict) else []
+    assert isinstance(r, dict) or (isinstance(r, str) and "no results" in r.lower()), blob(r)[:300]
+    assert ("hymns-for-home-and-church", "1001") not in keys, f"found through its note: {keys}"
+
+
+def _ranked(r):
+    return [(hymn_key(x), x.get("relevance")) for x in _results(r)]
+
+
+def test_default_alpha_is_0_4(hymns_loaded):
+    """search(collection="hymns") without alpha is the same search as alpha=0.4 (user, 2026-12-12); the talk default
+    0.7 and 0.5 give different scores for this query (else the test could not tell them apart)."""
+    _, _, env = hymns_loaded
+    q = dict(query="the Lord is my shepherd in the midst of affliction", limit=20)
+    default, a04, a05, a07 = (_search(env, **q), _search(env, alpha=0.4, **q), _search(env, alpha=0.5, **q),
+                              _search(env, alpha=0.7, **q))
+    assert all(x.get("relevance") is not None for x in _results(default)), "query results carry relevance"
+    assert _ranked(default) == _ranked(a04), f"default {_ranked(default)[:4]} != alpha 0.4 {_ranked(a04)[:4]}"
+    assert _ranked(a04) != _ranked(a05) and _ranked(a04) != _ranked(a07), \
+        "control: alpha 0.4, 0.5 and 0.7 must differ on this query for the test to mean anything"
 
 
 def test_hybrid_search_runs(hymns_loaded):
@@ -135,6 +175,25 @@ def test_section_filter(hymns_loaded, music_world):
     assert want == {("hymns", "1"), ("hymns", "2"), ("hymns", "13")}   # fact: listing bookSectionTitle
     got, total = _browse(env, section="Restoration")
     assert got == want and total == len(want), sorted(got)
+
+
+@pytest.mark.parametrize("section", ["Christmas", "CHRISTMAS", "easter", "Easter and Christmas", "Christ"])
+def test_section_filter_matches_whole_words(hymns_loaded, music_world, section):
+    """section ignores capitals and matches whole words, like topic: "Easter" matches "Easter" and "Easter and
+    Christmas"; "Christ" matches neither (user, 2026-12-12)."""
+    _, _, env = hymns_loaded
+    want = _world_keys(music_world, lambda b, e: topic_matches(section, e["bookSectionTitle"]))
+    # fact: hymns #209 is in "Christmas", HFHC #1212 in "Easter and Christmas" (listing bookSectionTitle)
+    if section.lower() == "christmas":
+        assert {("hymns", "209"), ("hymns-for-home-and-church", "1212")} <= want
+    r = _search(env, query="", limit=20, section=section)
+    if not want:
+        got = set(_keys(r)) if isinstance(r, dict) else set()
+        assert isinstance(r, dict) or (isinstance(r, str) and "no results" in r.lower()), blob(r)[:300]
+        assert not got, f"section={section!r} must match whole words only: {sorted(got)}"
+        return
+    got, total = set(_keys(r)), r.get("total")
+    assert got == want and total == len(want), f"section={section!r}: missing {sorted(want - got)}, extra {sorted(got - want)}"
 
 
 def test_filters_combine(hymns_loaded, music_world):

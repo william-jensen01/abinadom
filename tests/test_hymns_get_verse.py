@@ -35,10 +35,10 @@ def test_isaiah_60_1_lists_its_hymns(hymn_tools):
     assert all(x["refs"] == ["Isa. 60:1"] and not x.get("whole_chapter") for x in h.values()), blob(one["hymns"])
     h = _hymns(span)
     assert set(h) == {("hymns", "1"), ("hymns", "265")}
-    assert all(x["refs"] == ["Isa. 60:1", "Isa. 60:2", "Isa. 60:3"] for x in h.values()), blob(span["hymns"])
+    assert all(x["refs"] == ["Isa. 60:1–3"] for x in h.values()), f"refs are compact ranges: {blob(span['hymns'])}"
     h = _hymns(chapter)
     assert set(h) == {("hymns", "1"), ("hymns", "265"), ("hymns", "227")}, f"Isa. 60 hymns: {sorted(h)}"
-    assert h[("hymns", "227")]["refs"] == ["Isa. 60:19"]
+    assert h[("hymns", "227")]["refs"] == ["Isa. 60:19"] and h[("hymns", "1")]["refs"] == ["Isa. 60:1–3"], blob(chapter["hymns"])
     assert "hymns" not in four, f"no hymn links Isa. 60:4, so the field must be absent: {blob(four.get('hymns'))}"
 
 
@@ -53,6 +53,64 @@ def test_whole_chapter_links_are_marked(hymn_tools):
     jesus = h[("hymns-for-home-and-church", "1057")]
     assert jesus["refs"] == ["Ps. 23:1"] and not jesus.get("whole_chapter"), blob(jesus)
     assert set(_hymns(six)) == {("hymns", "108"), ("hymns", "316")}, "Ps. 23:6 is covered only by the chapter links"
+
+
+def test_refs_are_compact_ranges(hymn_tools):
+    """refs: each linked range's overlap with the requested verses, in get_verse's reference form; a hymn with two
+    separate ranges overlapping the request lists each (user, 2026-12-12)."""
+    two, part, middle, chapter = hymn_tools([
+        ("get_verse", {"book": "D&C", "chapter": 76, "verse_start": 11, "verse_end": 20}),
+        ("get_verse", {"book": "D&C", "chapter": 76, "verse_start": 13, "verse_end": 25}),
+        ("get_verse", {"book": "Isaiah", "chapter": 60, "verse_start": 2}),
+        ("get_verse", {"book": "Psalms", "chapter": 23}),
+    ])
+    # fact: the-first-article-of-faith (Children's #122a) links dc/76?id=p11-p14,p20 (song record, live 2026-12-12)
+    first = ("childrens-songbook", "122a")
+    assert _hymns(two)[first]["refs"] == ["D&C 76:11–14", "D&C 76:20"], blob(two.get("hymns"))
+    assert _hymns(part)[first]["refs"] == ["D&C 76:13–14", "D&C 76:20"], blob(part.get("hymns"))
+    assert _hymns(middle)[("hymns", "1")]["refs"] == ["Isa. 60:2"], blob(middle.get("hymns"))
+    h = _hymns(chapter)          # fact: HFHC #1057 links ps/23?id=p1-p3; #108 and #316 the whole chapter
+    assert h[("hymns-for-home-and-church", "1057")]["refs"] == ["Ps. 23:1–3"]
+    assert not h[("hymns-for-home-and-church", "1057")].get("whole_chapter")
+    assert h[("hymns", "108")]["refs"] == ["Ps. 23"] and h[("hymns", "108")].get("whole_chapter") is True
+
+
+def test_parenthesised_link_counts_only_its_main_verse(hymn_tools):
+    """/scriptures/nt/matt/25?id=p21(p14-p30) is Matthew 25:21, both ways (user, 2026-12-12)."""
+    main, context = hymn_tools([("get_verse", {"book": "Matthew", "chapter": 25, "verse_start": 21}),
+                                ("get_verse", {"book": "Matthew", "chapter": 25, "verse_start": 14, "verse_end": 20})])
+    anew = ("hymns", "217")      # fact: come-let-us-anew's only Matthew link (song record, live 2026-12-12)
+    assert _hymns(main).get(anew, {}).get("refs") == ["Matt. 25:21"], blob(main.get("hymns"))
+    assert anew not in _hymns(context), f"verses 14–20 are context only: {blob(context.get('hymns'))}"
+
+
+def test_chapter_range_link_counts_each_chapter(hymn_tools):
+    """/scriptures/ot/gen/6-8 is Genesis 6, 7 and 8, each a whole-chapter link, both ways (user, 2026-12-12)."""
+    seven, thirty, jonah, eleven = hymn_tools([
+        ("get_verse", {"book": "Genesis", "chapter": 7, "verse_start": 1}),
+        ("get_verse", {"book": "Genesis", "chapter": 30, "verse_start": 5}),
+        ("get_verse", {"book": "Jonah", "chapter": 2, "verse_start": 1}),
+        ("get_verse", {"book": "Genesis", "chapter": 11, "verse_start": 1}),
+    ])
+    # fact: follow-the-prophet (Children's #110) links ot/gen/6-8, ot/gen/12-50 and ot/jonah/1-3 (live 2026-12-12)
+    follow = ("childrens-songbook", "110")
+    for r, ref in ((seven, "Gen. 7"), (thirty, "Gen. 30"), (jonah, "Jonah 2")):
+        h = _hymns(r).get(follow)
+        assert h and h["refs"] == [ref] and h.get("whole_chapter") is True, f"{ref}: {blob(r.get('hymns'))}"
+    assert follow not in _hymns(eleven), "Genesis 11 is in neither 6–8 nor 12–50"
+
+
+def test_jst_requests_list_no_hymns(hymn_tools):
+    """Hymn links name standard verses: a JST-numbered request has no hymns field (user, 2026-12-12)."""
+    standard, jst_book, jst_numbering = hymn_tools([
+        ("get_verse", {"book": "Genesis", "chapter": 9, "verse_start": 8}),
+        ("get_verse", {"book": "JST Genesis", "chapter": 9, "verse_start": 8}),
+        ("get_verse", {"book": "Genesis", "chapter": 9, "verse_start": 8, "numbering": "jst"}),
+    ])
+    assert ("hymns-for-home-and-church", "1054") in _hymns(standard), "control: standard Gen. 9:8 lists its hymns"
+    for r in (jst_book, jst_numbering):
+        assert isinstance(r, dict) and r.get("verses"), f"control: JST Genesis 9:8 must be readable: {blob(r)[:200]}"
+        assert "hymns" not in r, f"a JST-numbered request must not list hymns: {blob(r.get('hymns'))}"
 
 
 def test_one_slug_in_two_books_is_listed_per_book(hymn_tools):

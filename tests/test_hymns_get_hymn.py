@@ -4,8 +4,9 @@ The fake world (tests/fixtures/hymns/) is fetched, built against a copy of the r
 in-process server on the embedded Weaviate (no Hymns collection needed: get_hymn reads hymns.db)."""
 import pytest
 
-from tests.hymns_world import (BOOKS, PLAIN_TITLES, arrangement_pairs, build, expected_link_refs, expected_stanzas,
-                               fetch_into, hymn_key, lines_of, paragraphs, plain, same_link)
+from tests.hymns_world import (BOOKS, PLAIN_TITLES, arrangement_pairs, build, expected_link_refs, expected_notes,
+                               expected_stanzas, fetch_into, hymn_key, lines_of, norm_ws, paragraphs, plain, same_link,
+                               stanza_key)
 from tests.scripture_world import blob
 
 
@@ -17,6 +18,13 @@ def _record(tools, book, number):
 
 def _is_message(r):
     return isinstance(r, str) and "TOOL ERROR" not in r and "Traceback" not in r
+
+
+def _keys_of(r):
+    """{(book, number)} a lookup returned: one record, or its matches; empty for a message."""
+    if isinstance(r, dict) and "matches" in r:
+        return {(m["book"], m["number"]) for m in r["matches"]}
+    return {hymn_key(r)} if isinstance(r, dict) else set()
 
 
 # ---------------------------------------------------------------------------
@@ -100,8 +108,8 @@ def test_record_fields_match_the_church_data(hymn_tools, music_world):
         assert sorted(r.get("topics") or []) == sorted(entry["tags"]), f"{where}: topics must be the tags as published"
         want = expected_stanzas(song)
         got = r["stanzas"]
-        assert [(s["type"], s.get("number")) for s in got] == [(s["type"], s["number"]) for s in want], \
-            f"{where}: stanzas {[(s['type'], s.get('number')) for s in got]} != {[(s['type'], s['number']) for s in want]}"
+        assert [stanza_key(s) for s in got] == [(s["type"], s["number"]) for s in want], \
+            f"{where}: stanzas {[stanza_key(s) for s in got]} != {[(s['type'], s['number']) for s in want]}"
         for g, w in zip(got, want):
             assert lines_of(g["text"]) == [" ".join(x.split()) for x in w["lines"]], f"{where}: stanza text differs"
         assert [" ".join(c.split()) for c in r.get("credits") or []] == paragraphs(song["fullCreditsText"]), \
@@ -116,7 +124,27 @@ def test_instructions_are_not_stanzas(hymn_tools):
     r = _record(hymn_tools, "hymns-for-home-and-church", "1001")
     assert not any("Eben-ezer" in s["text"] or "About this hymn" in s["text"] for s in r["stanzas"]), \
         "the Instructions note must not be a stanza"
-    assert [(s["type"], s.get("number")) for s in r["stanzas"]] == [("Verse", 1), ("Verse", 2), ("Verse", 3)]
+    assert [stanza_key(s) for s in r["stanzas"]] == [("Verse", 1), ("Verse", 2), ("Verse", 3)]
+
+
+def test_notes_are_the_instructions(hymn_tools, music_world):
+    """`notes`: the plain text of each Instructions entry, in the Church's order; absent or empty when there is none
+    (user, 2026-12-12)."""
+    results = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in music_world.entries()])
+    with_notes = 0
+    for (b, n, slug, entry, song), r in zip(music_world.entries(), results):
+        want = expected_notes(song)
+        got = r.get("notes")
+        if not want:
+            assert not got, f"{b} #{n}: no Instructions entry, yet notes {got!r}"
+            continue
+        with_notes += 1
+        assert isinstance(got, list) and all(isinstance(x, str) for x in got), f"{b} #{n}: notes must be strings: {got!r}"
+        assert [norm_ws(x) for x in got] == [norm_ws(x) for x in want], f"{b} #{n}: notes {got!r} != {want!r}"
+    assert with_notes >= 5, "the fixture world has Instructions entries in 8 songs"
+    (fount,) = hymn_tools([("get_hymn", {"book": "hymns-for-home-and-church", "number": "1001"})])
+    # fact: HFHC #1001's Instructions entry (song record, live 2026-12-12)
+    assert norm_ws(fount["notes"][0]).startswith("The prophet Samuel set up a great stone as a memorial"), fount["notes"]
 
 
 def test_title_markup_and_empty_lists(hymn_tools):
@@ -171,6 +199,55 @@ def test_comma_lists_and_whole_chapters(hymn_tools):
     assert {x["reference"] for x in i_am["scriptures"]} >= {"D&C 76:11–14", "D&C 76:20"}
 
 
+def test_parenthesised_and_chapter_range_links(hymn_tools):
+    """A parenthesised part is context: only the main verses count. A chapter range is one whole-chapter reference per
+    chapter, each marked (user, 2026-12-12)."""
+    anew, follow = hymn_tools([("get_hymn", {"book": "hymns", "number": "217"}),
+                               ("get_hymn", {"book": "childrens-songbook", "number": "110"})])
+    # fact: come-let-us-anew links /scriptures/nt/matt/25?id=p21(p14-p30)#p21 (song record, live 2026-12-12)
+    matt = [x for x in anew["scriptures"] if (x.get("link_url") or "").startswith("/scriptures/nt/matt/25")]
+    assert [x.get("reference") for x in matt] == ["Matt. 25:21"], f"main verse only: {matt}"
+    assert (matt[0]["chapter"], matt[0]["verse_start"], matt[0].get("verse_end")) in ((25, 21, 21), (25, 21, None))
+    assert not matt[0].get("whole_chapter")
+    # fact: follow-the-prophet links /scriptures/ot/gen/6-8, /scriptures/ot/gen/12-50 and /scriptures/ot/jonah/1-3
+    want = [f"Gen. {c}" for c in (6, 7, 8)] + [f"Gen. {c}" for c in range(12, 51)] + [f"Jonah {c}" for c in (1, 2, 3)]
+    ranges = [x for x in follow["scriptures"] if x.get("link_url", "").rsplit("/", 1)[-1] in ("6-8", "12-50", "1-3")]
+    assert [x.get("reference") for x in ranges] == want, f"one reference per chapter: {[x.get('reference') for x in ranges]}"
+    assert all(x.get("whole_chapter") is True and x.get("verse_start") is None for x in ranges), \
+        "each chapter of a chapter range is a whole-chapter reference"
+    assert [x["chapter"] for x in ranges[:3]] == [6, 7, 8]
+
+
+def test_hymn_links_are_stored_by_book_chapter_verse(hymn_tools, hymns_built, music_world):
+    """hymns.db keeps each resolved reference by book, chapter and verses (table hymn_link), not only by a scripture.db
+    verse id, so a scripture.db rebuild cannot misalign them (user, 2026-12-12)."""
+    from tests.scripture_world import q
+    results = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in music_world.entries()])
+    def key(b, c, vs, ve):       # a single verse may carry verse_end = verse_start or none
+        return b, c, vs, (ve or vs) if vs is not None else None
+    want = {key(x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end"))
+            for r in results for x in r.get("scriptures") or [] if x.get("reference")}
+    assert want
+    rows = q(hymns_built, "SELECT book, chapter, verse_start, verse_end FROM hymn_link")
+    got = {key(*row) for row in rows}
+    assert got == want, f"hymn_link (book, chapter, verse_start, verse_end): missing {sorted(want - got, key=str)[:5]}, " \
+                        f"extra {sorted(got - want, key=str)[:5]}"
+
+
+def test_capo_sheet_music_stays_in_the_credits(hymn_tools, music_world):
+    """The "Guitar Capo Sheet Music" link (only in fullCreditsText) stays credit text; media are assets[] exactly
+    (user, 2026-12-12)."""
+    import re
+    capo = [(b, n, song) for b, n, s, e, song in music_world.entries() if "Capo" in song["fullCreditsText"]]
+    assert len(capo) >= 3, "fact: HFHC 1054, 1057, 1212 and Children's 103 credit a capo sheet (live 2026-12-12)"
+    results = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, _ in capo])
+    for (b, n, song), r in zip(capo, results):
+        assert any("Guitar Capo Sheet Music" in c for c in r["credits"]), f"{b} #{n}: credits {r['credits']}"
+        hrefs = set(re.findall(r'href="([^"]+)"', song["fullCreditsText"]))
+        assert hrefs and not hrefs & {m["url"] for m in r["media"]}, f"{b} #{n}: the capo sheet is not a media link"
+        assert {(m["type"], m["url"]) for m in r["media"]} == {(a["assetType"], a["distributionUrl"]) for a in song["assets"]}
+
+
 def test_every_resolved_reference_is_accepted_by_get_verse(hymn_tools, music_world):
     results = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in music_world.entries()])
     refs = {(x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end"), x["reference"])
@@ -204,13 +281,15 @@ def test_arrangements_are_linked_both_ways(hymn_tools, music_world):
         assert a["arrangement_of"].get("title") == c["title"]
         assert [x.get("number") for x in c.get("arrangements") or []] == [arr], \
             f"#{cong} must list #{arr} in arrangements: {c.get('arrangements')}"
-    linked = {arr for arr, _ in pairs} | {c for _, c in pairs}
-    for n in numbers:
-        if n not in linked:
-            r = results[n]
+    linked = {("hymns", arr) for arr, _ in pairs} | {("hymns", c) for _, c in pairs}
+    everything = list(music_world.entries())
+    others = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in everything])
+    for (b, n, *_), r in zip(everything, others):
+        if (b, n) not in linked:
+            # only the AC10 choir arrangements are linked: not alternate tunes (#173/#174), not #327 (no congregational
+            # version), not the same song in two books (Hymns #301 / Children's #2, when-i-am-baptized) (user, 2026-12-12)
             assert not r.get("arrangement_of") and not r.get("arrangements"), \
-                f"hymns #{n} is not part of an arrangement pair (#173/#174 are alternate tunes, #327 has no " \
-                f"congregational version): {r.get('arrangement_of') or r.get('arrangements')}"
+                f"{b} #{n} is not part of an arrangement pair: {r.get('arrangement_of') or r.get('arrangements')}"
 
 
 # ---------------------------------------------------------------------------
@@ -226,6 +305,16 @@ def test_number_without_book(hymn_tools):
         ("hymns", "2", "The Spirit of God"), ("childrens-songbook", "2", "I Am a Child of God")}
     assert isinstance(new, dict) and new.get("title") == "When I Am Baptized" and new["book"] == "hymns-for-home-and-church"
     assert _is_message(missing), f"an unknown number is a message, not a record: {blob(missing)[:200]}"
+
+
+def test_numbers_match_exactly(hymn_tools):
+    """A number matches only the identical string: "20" is not "20a" (user, 2026-12-12). The fixture world has
+    Children's #20a and #122a, and no #20 or #122 in any book."""
+    no_book, children, prefix = hymn_tools([("get_hymn", {"number": "20"}),
+                                            ("get_hymn", {"book": "childrens-songbook", "number": "20"}),
+                                            ("get_hymn", {"number": "122"})])
+    for r in (no_book, children, prefix):
+        assert _is_message(r), f"a number matches only identical strings, never a lettered one: {blob(r)[:200]}"
 
 
 @pytest.mark.parametrize("book", ["hymns", "Hymns"])
@@ -261,6 +350,19 @@ def test_title_lookup(hymn_tools):
     assert {(m["book"], m["number"]) for m in two["matches"]} == {("hymns", "13"), ("hymns", "328")}
     assert isinstance(narrowed, dict) and (narrowed.get("book"), narrowed.get("number")) == ("hymns", "301")
     assert {(m["book"], m["number"]) for m in both_books["matches"]} == {("hymns", "301"), ("childrens-songbook", "2")}
+
+
+def test_title_lookup_ignores_case_and_apostrophe_style(hymn_tools):
+    """Title lookup ignores case and treats ’ and ' alike; otherwise the title must be exact (user, 2026-12-12)."""
+    lower, upper, partial, children = hymn_tools([
+        ("get_hymn", {"title": "the morning breaks"}),
+        ("get_hymn", {"title": "THE MORNING BREAKS"}),
+        ("get_hymn", {"title": "The Morning"}),
+        ("get_hymn", {"title": "i am a child of god", "book": "Children's Songbook"}),
+    ])
+    assert _keys_of(lower) == _keys_of(upper) == {("hymns", "1")}, f"{blob(lower)[:200]} / {blob(upper)[:200]}"
+    assert _is_message(partial), f"a partial title is not a match: {blob(partial)[:200]}"
+    assert _keys_of(children) == {("childrens-songbook", "2")}, blob(children)[:200]
 
 
 def test_lookup_messages(hymn_tools):

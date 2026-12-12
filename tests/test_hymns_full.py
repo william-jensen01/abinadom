@@ -10,9 +10,9 @@ import re
 
 import pytest
 
-from config.scripture_books import BOOK_CROSSWALK
-from tests.hymns_world import (BOOKS, arrangement_pairs, dbs_at, expected_link_refs, expected_stanzas, lines_of,
-                               paragraphs, plain, same_link, stored_listing)
+from tests.hymns_world import (BOOKS, arrangement_pairs, dbs_at, expected_link_refs, expected_link_spans,
+                               expected_notes, expected_stanzas, expected_verse_hymn, lines_of, norm_ws, paragraphs,
+                               plain, same_link, stanza_key, stored_listing)
 from tests.scripture_world import blob, call_tools, q
 
 
@@ -84,7 +84,7 @@ def test_every_record_matches_the_church_data(full, records):
         if sorted(r.get("topics") or []) != sorted(e["tags"]):
             problems.append("topics")
         want = expected_stanzas(song)
-        if [(s["type"], s.get("number"), tuple(lines_of(s["text"]))) for s in r["stanzas"]] != \
+        if [stanza_key(s) + (tuple(lines_of(s["text"])),) for s in r["stanzas"]] != \
                 [(s["type"], s["number"], tuple(" ".join(x.split()) for x in s["lines"])) for s in want]:
             problems.append("stanzas")
         if [" ".join(c.split()) for c in r.get("credits") or []] != paragraphs(song["fullCreditsText"]):
@@ -94,19 +94,11 @@ def test_every_record_matches_the_church_data(full, records):
             problems.append("media")
         if r.get("lang") != "eng":
             problems.append("lang")
+        if [norm_ws(x) for x in r.get("notes") or []] != [norm_ws(x) for x in expected_notes(song)]:
+            problems.append("notes")
         if problems:
             bad.append(f"{b} #{n}: {', '.join(problems)}")
     assert not bad, f"{len(bad)} records differ from the Church data: {bad[:10]}"
-
-
-_RANGE = re.compile(r"^/scriptures/(?P<vol>[a-z-]+)/(?P<book>[a-z0-9-]+)/(?P<a>\d+)-(?P<b>\d+)$")
-
-
-def _chapter_range_refs(url):
-    """["Gen. 6", "Gen. 7", "Gen. 8"] for a chapter-range link such as /scriptures/ot/gen/6-8, else None."""
-    m = _RANGE.match(url)
-    cite = m and (BOOK_CROSSWALK.get((m["vol"], m["book"])) or (None,))[0]
-    return [f"{cite} {c}" for c in range(int(m["a"]), int(m["b"]) + 1)] if cite else None
 
 
 def test_every_scripture_link_is_resolved_or_reported(full, records):
@@ -125,72 +117,66 @@ def test_every_scripture_link_is_resolved_or_reported(full, records):
             if why:
                 unresolved.append(f"{b} #{n} {link['linkUrl']}: {why[0]}")
             want = expected_link_refs(link["linkUrl"])
-            if want is not None and ok != want:
+            if want is not None and ok != want:          # parenthesised: main verses; chapter range: each chapter
                 bad.append(f"{b} #{n} {link['linkUrl']}: {ok} != {want}")
-            span = _chapter_range_refs(link["linkUrl"])
-            if span is not None and ok and ok != span:   # open question 3: resolved, it is each chapter of the range
-                bad.append(f"{b} #{n} {link['linkUrl']}: {ok} != {span}")
+            for x in mine:
+                if x.get("reference") and ":" not in x["reference"] and x.get("whole_chapter") is not True:
+                    bad.append(f"{b} #{n} {link['linkUrl']}: {x['reference']} is a chapter, not marked whole_chapter")
     print(f"{total} links, {len(unresolved)} unresolved:", *unresolved[:30], sep="\n  ")
     assert total > 0
     assert not bad, f"{len(bad)} links: {bad[:10]}"
 
 
 def test_links_work_both_ways(full, records, weaviate_env, scripture_copy):
-    """For every resolved reference of every hymn, get_verse on it lists that hymn, and every hymn get_verse lists has
-    a resolved reference covering one of the requested verses (or the chapter)."""
-    db = full[0]
-    _, env = weaviate_env
-    by_ref: dict = {}
-    for key, r in records.items():
-        for x in (r.get("scriptures") or []) if isinstance(r, dict) else []:
-            if x.get("reference"):
-                by_ref.setdefault((x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end"), x["reference"]),
-                                  set()).add(key)
-    assert by_ref, "no resolved scripture reference"
-    refs = sorted(by_ref, key=str)
+    """For every span any link resolves to (from the stored Church data), get_verse on it lists exactly the hymns whose
+    links overlap it, each with its compact refs (user, 2026-12-12): the overlap of each linked range with the request,
+    or the chapter reference with whole_chapter for a whole-chapter link."""
+    db, lists, listing, entries, songs = full
+    spans = {}                      # (book, number) -> [(cite, chapter, first, last)]
+    for (b, n), e in entries.items():
+        spans[(b, n)] = [s for link in songs[e["slug"]]["scriptures"] for s in (expected_link_spans(link["linkUrl"]) or [])]
+    asks = sorted({s for v in spans.values() for s in v}, key=str)
+    assert asks, "no scripture link"
     calls = []
-    for book, chapter, vs, ve, _ in refs:
-        args = {"book": book, "chapter": chapter, "include_footnotes": False}
-        if vs is not None:
-            args.update(verse_start=vs, verse_end=ve if ve is not None else vs)
+    for cite, chapter, lo, hi in asks:
+        args = {"book": cite, "chapter": chapter, "include_footnotes": False}
+        if lo is not None:
+            args.update(verse_start=lo, verse_end=hi)
         calls.append(("get_verse", args))
+    _, env = weaviate_env
     with dbs_at(db, scripture_copy):
         outs = call_tools(env, calls)
-
-    def covers(rec, cite, chapter, verses):
-        for x in rec.get("scriptures") or []:
-            if not x.get("reference") or x["chapter"] != chapter or not x["reference"].startswith(cite + " "):
-                continue
-            if x.get("whole_chapter") or x.get("verse_start") is None:
-                return True
-            lo, hi = x["verse_start"], x.get("verse_end") or x["verse_start"]
-            if any(lo <= v <= hi for v in verses):
-                return True
-        return False
-
     bad = []
-    for (book, chapter, vs, ve, ref), out in zip(refs, outs):
+    for (cite, chapter, lo, hi), out in zip(asks, outs):
+        where = f"{cite} {chapter}" + (f":{lo}-{hi}" if lo is not None else "")
         if not isinstance(out, dict):
-            bad.append(f"get_verse rejects {ref}: {blob(out)[:100]}")
+            bad.append(f"get_verse rejects {where}: {blob(out)[:100]}")
             continue
-        cite = ref.rsplit(" ", 1)[0]
-        listed = {(h["book"], h["number"]): h for h in out.get("hymns", [])}
-        for key in by_ref[(book, chapter, vs, ve, ref)]:
-            h = listed.get(key)
-            if h is None:
-                bad.append(f"{ref}: {key} links it but get_verse does not list it")
-            elif vs is None:
-                if not (h.get("whole_chapter") is True and f"{cite} {chapter}" in h["refs"]):
-                    bad.append(f"{ref}: {key} is a whole-chapter link, refs {h['refs']}")
-            else:
-                need = {f"{cite} {chapter}:{v}" for v in range(vs, (ve or vs) + 1)}
-                if not need <= set(h["refs"]):
-                    bad.append(f"{ref}: {key} refs {h['refs']} lack {sorted(need - set(h['refs']))[:3]}")
         verses = [v["verse"] for v in out["verses"]]
-        for key in listed:
-            if key not in records or not covers(records[key], cite, chapter, verses):
-                bad.append(f"{ref}: get_verse lists {key}, which has no reference covering it")
+        rlo, rhi = (lo, hi) if lo is not None else (min(verses), max(verses))
+        want = {k: w for k, v in spans.items() if (w := expected_verse_hymn(v, cite, chapter, rlo, rhi))}
+        listed = {(h["book"], h["number"]): h for h in out.get("hymns", [])}
+        if set(listed) != set(want):
+            bad.append(f"{where}: lists {sorted(set(listed) - set(want))[:3]} extra, {sorted(set(want) - set(listed))[:3]} missing")
+        for k in set(listed) & set(want):
+            refs, whole = want[k]
+            h = listed[k]
+            if h["refs"] != refs or bool(h.get("whole_chapter")) != whole:
+                bad.append(f"{where}: {k} refs {h['refs']} whole_chapter {h.get('whole_chapter')}, want {refs} {whole}")
+    print(f"{len(asks)} spans checked")
     assert not bad, f"{len(bad)} inconsistencies: {bad[:10]}"
+
+
+def test_hymn_links_are_stored_by_book_chapter_verse(full, records):
+    """hymn_link holds every resolved reference by book, chapter and verses (user, 2026-12-12)."""
+    db = full[0]
+
+    def key(b, c, vs, ve):
+        return b, c, vs, (ve or vs) if vs is not None else None
+    want = {key(x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end"))
+            for r in records.values() if isinstance(r, dict) for x in r.get("scriptures") or [] if x.get("reference")}
+    got = {key(*row) for row in q(db, "SELECT book, chapter, verse_start, verse_end FROM hymn_link")}
+    assert want and got == want, f"missing {sorted(want - got, key=str)[:5]}, extra {sorted(got - want, key=str)[:5]}"
 
 
 def test_arrangement_pairs(full, records):
@@ -218,3 +204,48 @@ def test_colliding_numbers(full, weaviate_env, scripture_copy):
     # start at 1001 (songBookData, live 2026-12-12)
     assert {(m["book"], m["number"], m["title"]) for m in two["matches"]} == {
         ("hymns", "2", "The Spirit of God"), ("childrens-songbook", "2", "I Am a Child of God")}
+
+
+def test_numbers_match_exactly(full, weaviate_env, scripture_copy):
+    """Every number, and every lettered number's bare prefix, looked up without a book: the books with that exact
+    number string, never a lettered one (user, 2026-12-12). Hymns has #20; the Children's Songbook only #20a/#20b."""
+    db, lists, *_ = full
+    books_of = {}
+    for b in BOOKS:
+        for s in lists[b]:
+            books_of.setdefault(s["songNumber"], set()).add(b)
+    asks = sorted(set(books_of) | {re.sub(r"[a-z]+$", "", n) for n in books_of})
+    _, env = weaviate_env
+    with dbs_at(db, scripture_copy):
+        outs = call_tools(env, [("get_hymn", {"number": n}) for n in asks])
+    bad = []
+    for n, r in zip(asks, outs):
+        want = {(b, n) for b in books_of.get(n, ())}
+        got = {(m["book"], m["number"]) for m in r["matches"]} if isinstance(r, dict) and "matches" in r else \
+            ({(r.get("book"), r.get("number"))} if isinstance(r, dict) else set())
+        if got != want:
+            bad.append(f"number {n!r}: {sorted(got)} != {sorted(want)}")
+    # fact: Hymns #20 is god-of-power-god-of-right; the Children's Songbook has #20a and #20b, no #20 (live 2026-12-12)
+    assert books_of.get("20") == {"hymns"} and {"20a", "20b"} <= set(books_of)
+    assert not bad, f"{len(bad)} numbers: {bad[:10]}"
+
+
+def test_title_lookup_ignores_case_and_apostrophe_style(full, weaviate_env, scripture_copy):
+    """Every title with an apostrophe, typed with the other apostrophe and in lower case, finds its hymn (user,
+    2026-12-12)."""
+    db, lists, listing, entries, songs = full
+    titled = [(k, plain(songs[e["slug"]]["title"])) for k, e in entries.items()
+              if re.search(r"[’']", plain(songs[e["slug"]]["title"]))]
+    assert titled, "fact: titles such as “God’s Daily Care” carry an apostrophe"
+    swap = {ord("’"): "'", ord("'"): "’"}
+    _, env = weaviate_env
+    with dbs_at(db, scripture_copy):
+        outs = call_tools(env, [("get_hymn", {"title": t.translate(swap).lower()}) for _, t in titled])
+    bad = []
+    for (k, title), r in zip(titled, outs):
+        got = {(m["book"], m["number"]) for m in r["matches"]} if isinstance(r, dict) and "matches" in r else \
+            ({(r.get("book"), r.get("number"))} if isinstance(r, dict) else set())
+        if k not in got:
+            bad.append(f"{title!r} as {title.translate(swap).lower()!r}: {blob(r)[:80]}")
+    print(f"{len(titled)} titles with an apostrophe")
+    assert not bad, f"{len(bad)} titles: {bad[:10]}"

@@ -46,34 +46,48 @@ Fixed so the tests can call them; chosen to mirror how scriptures were added. An
   e.g. `hymns@500`; never the JSON filter) and `song` (identifier = the song slug). `json` is the response body,
   unmodified (a page as served, not pages merged); `content_hash` its sha256 hex digest.
 - Table `hymn`: one row per record, with at least `book_slug`, `number` (text), `slug`, `lang` (`"eng"`).
+- Table `hymn_link`: one row per resolved reference, with at least `book` (the cite abbreviation, as in get_hymn's
+  `scriptures[].book`), `chapter`, `verse_start`, `verse_end` (both NULL for a whole chapter), besides whatever names
+  the hymn. Links are kept by book, chapter and verses, not only by a scripture.db verse id.
 
 **MCP outputs** (JSON unless a message)
 
 - `get_hymn(book=None, number=None, title=None)` → one record:
-  `{book, number, title, slug, lang, section, topics, stanzas, credits, tune, scriptures, media, arrangement_of?, arrangements?}`
+  `{book, number, title, slug, lang, section, topics, stanzas, notes?, credits, tune, scriptures, media, arrangement_of?, arrangements?}`
   - `book`: slug. `number`: string. `title`: plain text. `section`: the listing's `bookSectionTitle`.
     `topics`: the listing's `tags`, as published. `tune`: `tunes[0].name` (every song has exactly one).
   - `stanzas`: `[{type, number?, text}]`, one per `verses[]` entry whose `verseType` is not `Instructions`, in the
     Church's order (repeated choruses stay repeated). `type` is the `verseType` (`Verse`, `Chorus`, `Bridge`);
-    `number` (the `verseNumber`) only on `Verse`. `text`: the stanza's lines (each `<p>`) joined by `\n`.
+    `number` (the `verseNumber`) required on `Verse` (other keys allowed; a number elsewhere is not compared).
+    `text`: the stanza's lines (each `<p>`) joined by `\n`.
+  - `notes`: the plain text of each `Instructions` entry, in the Church's order; absent or empty when there is none.
   - `credits`: the plain text of each `<p>` of `fullCreditsText`, in order (e.g.
-    `["Text: Parley P. Pratt, 1807–1857", "Music: George Careless, 1839–1932"]`).
+    `["Text: Parley P. Pratt, 1807–1857", "Music: George Careless, 1839–1932"]`); a "Guitar Capo Sheet Music" link
+    there stays credit text.
   - `scriptures`: one item per verse range or chapter a link names, each with the link's `link_url` (the Church's
     `linkUrl`, verbatim) and `link_text` (its `linkText`; tests compare it after the normalisation below). Resolved: `reference` (get_verse's form: `"Isa. 60:1–3"`, `"D&C 76:20"`, `"Ps. 23"`), `book` (the
     cite abbreviation, e.g. `"Isa."`), `chapter`, `verse_start`, `verse_end`; a whole-chapter link has
-    `whole_chapter: true` and no verses. Unresolved: `unresolved` (a non-empty reason) instead of `reference`.
-  - `media`: `[{type, url}]`: the song record's `assets[]` (`assetType`, `distributionUrl`).
+    `whole_chapter: true` and no verses. A parenthesised part (`?id=p21(p14-p30)`) is context: only the main verses
+    count (`"Matt. 25:21"`). A chapter range (`/scriptures/ot/gen/6-8`) is one whole-chapter item per chapter (`"Gen. 6"`,
+    `"Gen. 7"`, `"Gen. 8"`). Unresolved: `unresolved` (a non-empty reason) instead of `reference`.
+  - `media`: `[{type, url}]`: the song record's `assets[]` (`assetType`, `distributionUrl`), exactly.
   - `arrangement_of: {book, number, title}` on a choir arrangement; `arrangements: [{book, number, title}]` on its
-    congregational version. Absent otherwise.
+    congregational version. Absent otherwise: no other links (not alternate tunes, not the same song in two books).
+  - `number` matches only the identical string (`"20"` is Hymns #20, never Children's #20a/#20b). `title` matches the
+    whole title, ignoring case and treating ’ and ' alike.
   - Several matches → `{"matches": [{book, number, title}]}`. Not found, unknown book, no arguments → a plain
     message (an unknown book's message names the three books).
 - `get_verse(...)` adds `hymns: [{book, number, title, refs, whole_chapter?}]` when any hymn links the requested
-  verses; `refs` lists the requested verses the hymn links (`"Isa. 60:1"`), and the chapter reference (`"Ps. 23"`)
-  for a whole-chapter link, which also sets `whole_chapter: true`. No hymn → no `hymns` key, output byte-identical
-  to before.
+  verses. `refs`, in verse order: the overlap of each of the hymn's linked ranges with the requested verses, in
+  get_verse's reference form (60:1–3 requested, link 60:1–3 → `"Isa. 60:1–3"`; only 60:2 requested → `"Isa. 60:2"`;
+  link `p11-p14,p20` and 76:11–20 requested → `"D&C 76:11–14"`, `"D&C 76:20"`); a whole-chapter link gives the chapter
+  reference (`"Ps. 23"`) and `whole_chapter: true`. A JST-numbered request (`"JST Genesis"`, `numbering="jst"`) has
+  no `hymns`. No hymn → no `hymns` key, output byte-identical to before.
 - `search(collection="hymns", query, book?, topic?, section?, alpha?, limit?, offset?)` → the usual envelope
-  `{search_mode, results, total, has_more}`; each result `{book, number, title, section, topics, snippet, stanza, relevance?, score_type?}`
-  with `snippet` the text of the best-matching stanza and `stanza` its `{type, number?}`. Browse (empty query plus a
+  `{search_mode, results, total, has_more}`; each result `{book, number, title, section, topics, snippet, stanza, relevance, score_type?}`
+  (`relevance` on query results, as in the other collections) with `snippet` the text of the best-matching stanza
+  and `stanza` its `{type, number?}` (same key rule as `stanzas`). Default `alpha` 0.4. Title, stanzas and tags are
+  searched; notes are not. `topic` and `section` ignore case and match whole words, in sequence. Browse (empty query plus a
   filter) works as for the other collections, `total` counting the filtered hymns.
 - Hymns absent (no hymns.db, or no `Hymns` collection for search): `get_hymn`/`search` return a message containing
   "hymn" and "not available".
@@ -92,21 +106,21 @@ space; characters otherwise as published (curly quotes stay).
 | AC5 | An HTTP error, or a listing that lacks a song the book list names, fails the run naming the song. | D5 | `test_hymns_fetch.py::test_http_error_fails_loudly`, `::test_listing_missing_a_listed_song_fails_loudly` |
 | AC6 | Requests are sequential, ≥0.2 s apart, with the project User-Agent; English only. | D1; `utils/church_api.py` | `test_hymns_fetch.py::test_first_fetch_reads_the_three_lists_and_every_song` |
 | AC7 | One record per (book, number) the lists name, and no other: counts come from the lists (never hard-coded); `when-i-am-baptized` is two records (HFHC #1054, Children's #103); a song a list drops is gone after the next fetch and build. `lang` is `eng` on every record. | D1, D4, D8; songBookData | `test_hymns_get_hymn.py::test_hymn_table_has_one_row_per_listed_song`, `::test_every_listed_song_is_a_record`, `::test_same_slug_in_two_books_is_two_records`, `::test_counts_come_from_the_lists`, `test_hymns_update.py::test_dropped_song_leaves_hymns_db_and_weaviate` |
-| AC8 | Record content as in Interfaces: plain title (Children's #296 "Air from <i>Orpheus</i>" → "Air from Orpheus"), section, topics exactly the tags, stanzas (no `Instructions`), credits, tune, media links only (nothing downloaded). | D2, D6, D7; song records | `test_hymns_get_hymn.py::test_the_morning_breaks`, `::test_record_fields_match_the_church_data`, `::test_instructions_are_not_stanzas`, `::test_title_markup_and_empty_lists`, `::test_media_are_links_only` |
-| AC9 | Each `scriptures[].linkUrl` becomes references in get_verse's form: `?id=p1-p3` a range, `?id=p11-p14,p20` two references, no `?id=` the whole chapter (marked); a link that cannot be resolved is kept with a reason, never dropped; every resolved reference is accepted by get_verse and gives the same reference back. | D3 | `test_hymns_get_hymn.py::test_scripture_links_resolve_to_get_verse_references`, `::test_comma_lists_and_whole_chapters`, `::test_every_resolved_reference_is_accepted_by_get_verse` |
-| AC10 | Choir arrangements are separate records linked both ways to their congregational version. Rule (from the data): in Hymns (1985), a song whose slug ends in `-mens-choir`, `-women` or `-men` is an arrangement of the song with the same title whose slug has no such suffix. Same-title alternate tunes (#173/#174, #176/#177) and choir pieces without a congregational version (#327, #330, #335) are not linked. | D4; songsFilteredList hymns | `test_hymns_get_hymn.py::test_arrangements_are_linked_both_ways` |
-| AC11 | `get_hymn`: book+number; a number alone returns the record when unique and every match when not (`"2"` → Hymns #2 "The Spirit of God" and Children's #2 "I Am a Child of God"); `book` takes the slug or the plain title ("Hymns for Home and Church", "Hymns", "Children’s Songbook", also with a straight apostrophe); numbers are strings (`"20a"`); title lookup (several matches listed, `book` narrows); messages for not found, unknown book, no arguments. | D6 | `test_hymns_get_hymn.py::test_number_without_book`, `::test_book_by_*`, `::test_numbers_are_strings`, `::test_title_lookup`, `::test_lookup_messages` |
-| AC12 | `get_verse` lists the hymns linking the requested verses, with `refs`; a whole-chapter link counts for every verse of the chapter and is marked; one slug in two books is listed per book; listed whatever the flags; the rest of the output is unchanged. Isaiah 60:1 → Hymns #1 "The Morning Breaks" and #265 "Arise, O God, and Shine" (#227 links 60:19 only). | D3, D6; song records | `test_hymns_get_verse.py::test_isaiah_60_1_lists_its_hymns`, `::test_whole_chapter_links_are_marked`, `::test_one_slug_in_two_books_is_listed_per_book`, `::test_hymns_are_listed_whatever_the_flags`, `::test_the_rest_of_get_verse_is_unchanged` |
+| AC8 | Record content as in Interfaces: plain title (Children's #296 "Air from <i>Orpheus</i>" → "Air from Orpheus"), section, topics exactly the tags, stanzas (no `Instructions`; `type`, and `number` on a Verse, extra keys allowed), `notes` from the `Instructions` entries, credits (capo sheet links stay credit text), tune, media exactly `assets[]` (links only, nothing downloaded). | D2, D6, D7; user, 2026-12-12; song records | `test_hymns_get_hymn.py::test_the_morning_breaks`, `::test_record_fields_match_the_church_data`, `::test_instructions_are_not_stanzas`, `::test_notes_are_the_instructions`, `::test_title_markup_and_empty_lists`, `::test_media_are_links_only`, `::test_capo_sheet_music_stays_in_the_credits` |
+| AC9 | Each `scriptures[].linkUrl` becomes references in get_verse's form: `?id=p1-p3` a range, `?id=p11-p14,p20` two references, no `?id=` the whole chapter (marked), `?id=p21(p14-p30)` the main verse only (21), a chapter range `gen/6-8` each chapter (each marked); a link that cannot be resolved is kept with a reason, never dropped; every resolved reference is accepted by get_verse and gives the same reference back; hymns.db keeps them by book, chapter and verses (`hymn_link`). | D3; user, 2026-12-12 | `test_hymns_get_hymn.py::test_scripture_links_resolve_to_get_verse_references`, `::test_comma_lists_and_whole_chapters`, `::test_parenthesised_and_chapter_range_links`, `::test_every_resolved_reference_is_accepted_by_get_verse`, `::test_hymn_links_are_stored_by_book_chapter_verse` |
+| AC10 | Choir arrangements are separate records linked both ways to their congregational version. Rule (from the data): in Hymns (1985), a song whose slug ends in `-mens-choir`, `-women` or `-men` is an arrangement of the song with the same title whose slug has no such suffix. Nothing else is linked: not same-title alternate tunes (#173/#174, #176/#177), not choir pieces without a congregational version (#327, #330, #335), not the same song in two books (Hymns #301 / Children's #2). | D4; user, 2026-12-12; songsFilteredList hymns | `test_hymns_get_hymn.py::test_arrangements_are_linked_both_ways` |
+| AC11 | `get_hymn`: book+number; a number alone returns the record when unique and every match when not (`"2"` → Hymns #2 "The Spirit of God" and Children's #2 "I Am a Child of God"); `book` takes the slug or the plain title ("Hymns for Home and Church", "Hymns", "Children’s Songbook", also with a straight apostrophe); numbers are strings (`"20a"`) and match only identical strings (`"20"` without a book is Hymns #20 alone); title lookup of the whole title, ignoring case and ’ vs ' (several matches listed: "An Angel from on High" is #13 and #328; `book` narrows); messages for not found, unknown book, no arguments. | D6; user, 2026-12-12 | `test_hymns_get_hymn.py::test_number_without_book`, `::test_numbers_match_exactly`, `::test_book_by_*`, `::test_numbers_are_strings`, `::test_title_lookup`, `::test_title_lookup_ignores_case_and_apostrophe_style`, `::test_lookup_messages`; `test_hymns_full.py::test_numbers_match_exactly`, `::test_title_lookup_ignores_case_and_apostrophe_style` |
+| AC12 | `get_verse` lists the hymns linking the requested verses, with compact `refs` (Interfaces); a whole-chapter link counts for every verse of the chapter and is marked; a parenthesised link counts only its main verses, a chapter range each of its chapters; one slug in two books is listed per book; listed whatever the flags, but never on a JST-numbered request; the rest of the output is unchanged. Isaiah 60:1 → Hymns #1 "The Morning Breaks" and #265 "Arise, O God, and Shine" (#227 links 60:19 only). | D3, D6; user, 2026-12-12; song records | `test_hymns_get_verse.py::test_isaiah_60_1_lists_its_hymns`, `::test_whole_chapter_links_are_marked`, `::test_refs_are_compact_ranges`, `::test_parenthesised_link_counts_only_its_main_verse`, `::test_chapter_range_link_counts_each_chapter`, `::test_one_slug_in_two_books_is_listed_per_book`, `::test_hymns_are_listed_whatever_the_flags`, `::test_jst_requests_list_no_hymns`, `::test_the_rest_of_get_verse_is_unchanged` |
 | AC13 | `get_verse`'s hymns need neither the embedder nor the `Hymns` collection. | D6 | `test_hymns_get_verse.py::test_get_verse_hymns_need_no_embedder_or_hymns_collection` |
 | AC14 | Byte-identical to before (recorded from main @ 59c3e9a in `tests/fixtures/hymns/get_verse_golden.json`) when hymns.db is absent, and when it is present but no hymn links the verses. | D6, storage | `test_hymns_get_verse.py::test_get_verse_is_byte_identical_without_hymns_db`, `::test_get_verse_is_byte_identical_when_no_hymn_links_the_verses` |
 | AC15 | Hymns are optional: without hymns.db or the collection the server starts and existing tools work; `get_hymn` works from hymns.db alone; hymn search without the collection says "not available". | storage | `test_hymns_optional.py` |
 | AC16 | `Hymns` holds one object per record; reloading does not duplicate; an update that finds a new song fetches, builds and loads it so search finds it; a song a list drops leaves `Hymns` (no object, no search hit) and hymns.db. | D6, D8 | `test_hymns_search.py::test_one_object_per_record`, `test_hymns_update.py::test_new_song_is_fetched_built_and_loaded`, `::test_dropped_song_leaves_hymns_db_and_weaviate` |
-| AC17 | Hymn search returns one result per hymn, showing the best-matching stanza; title, stanzas and tags are searched. | D6 | `test_hymns_search.py::test_lyric_line_finds_its_hymn_and_stanza`, `::test_one_result_per_hymn`, `::test_tags_are_searched`, `::test_hybrid_search_runs` |
-| AC18 | Filters `book` (slug or plain title), `topic` (ignores capitals, whole words: "faith" matches "Articles of Faith"; "christ" does not match "Christmas"; multi-word topics match in sequence), `section`; they combine; an unknown book is refused naming the books. | D6, D7 | `test_hymns_search.py::test_book_filter*`, `::test_topic_filter_*`, `::test_section_filter`, `::test_filters_combine`, `::test_unknown_book_is_a_message` |
+| AC17 | Hymn search returns one result per hymn, showing the best-matching stanza; title, stanzas and tags are searched, notes are not; default alpha 0.4. | D6; user, 2026-12-12 | `test_hymns_search.py::test_lyric_line_finds_its_hymn_and_stanza`, `::test_one_result_per_hymn`, `::test_tags_are_searched`, `::test_notes_are_not_searched`, `::test_default_alpha_is_0_4`, `::test_hybrid_search_runs` |
+| AC18 | Filters `book` (slug or plain title), `topic` (ignores capitals, whole words: "faith" matches "Articles of Faith"; "christ" does not match "Christmas"; multi-word topics match in sequence), `section` (the same rule: "Easter" matches "Easter" and "Easter and Christmas", "Christ" neither); they combine; an unknown book is refused naming the books. | D6, D7; user, 2026-12-12 | `test_hymns_search.py::test_book_filter*`, `::test_topic_filter_*`, `::test_section_filter`, `::test_section_filter_matches_whole_words`, `::test_filters_combine`, `::test_unknown_book_is_a_message` |
 | AC19 | Talk-only and scripture-only parameters with `collection="hymns"` are refused by name; `topic`/`section` on other collections are refused by name. | D6 | `test_hymns_search.py::test_other_collections_parameters_are_refused`, `::test_hymn_filters_are_refused_elsewhere` |
 | AC20 | For a query matching both, the congregational version ranks above its arrangement (their stanzas are identical, so this needs an explicit rule). | D4 | `test_hymns_search.py::test_congregational_ranks_above_its_arrangement` |
-| AC21 | On the real hymns.db: per-book counts equal the stored `songBookData` lists, which match `songsFilteredList`; every listed song is a record matching the Church data (title, section, topics, stanzas, credits, media, lang); every link is resolved or reported with a reason; hymn→verse and verse→hymn agree for every resolved reference; the arrangement pairs equal the AC10 rule; #2 is ambiguous. | D1–D8 | `test_hymns_full.py` |
-| AC22 | Scenarios for the MCP tools (book+number → title; a hymn's references; verse → hymns; a lyric line → its hymn at alpha 0.3; ambiguous number; congregational above arrangement), expected values from the Church data, known_fail on prod until deployed. New check types `in_top_where`, `ranks_above`. | brief | `scenarios/hymns.toml`, `test_hymns_scenarios.py` |
+| AC21 | On the real hymns.db: per-book counts equal the stored `songBookData` lists, which match `songsFilteredList`; every listed song is a record matching the Church data (title, section, topics, stanzas, notes, credits, media, lang); every link is resolved as AC9 says, or reported with a reason; for every span a link names, get_verse lists exactly the hymns linking it, with their compact refs; `hymn_link` holds every resolved reference; the arrangement pairs equal the AC10 rule and nothing else is linked; every number matches exactly; every title with an apostrophe is found with the other one, in lower case; #2 is ambiguous. | D1–D8; user, 2026-12-12 | `test_hymns_full.py` |
+| AC22 | Scenarios for the MCP tools (book+number → title; a hymn's references; verse → hymns; a lyric line → its hymn at alpha 0.3; ambiguous number; congregational above arrangement), expected values from the Church data, known_fail on prod until deployed. get_verse scenarios check their hymns with `subset` (a later batch may link the same verses); exactness is AC21. New check types `in_top_where`, `ranks_above`. | brief; user, 2026-12-12 | `scenarios/hymns.toml`, `test_hymns_scenarios.py` |
 
 Existing suites keep passing (AC14 covers get_verse; the rest of the server is untouched by the tests).
 
@@ -143,28 +157,13 @@ responses alone.
    does not keep). `<i>` in 61 lyric lines of 15 songs and in one title. 195 `Instructions` entries (notes, some
    with links) in 183 song records.
 
-## Open questions (not tested; tests accept either option)
+## Decisions (user, 2026-12-12)
 
-1. **Parenthesised links** (`Matthew 25:21 (14–30)`): recommend the main verses only (21), as the citing-talks code
-   already reads the footnote "Moses 6:21 (21–68)" as Moses 6:21. Tests require only that the link is resolved or reported, consistently both ways.
-2. **Chapter-range links** (`Genesis 6–8`): recommend one whole-chapter reference per chapter (Gen. 6, Gen. 7,
-   Gen. 8). Tests accept that or "unresolved" with a reason.
-3. **Section filter:** exact title (case-insensitive) or whole words like `topic`? Hymns has "Easter" and "Christmas",
-   HFHC "Easter and Christmas". Recommend whole words, as for `topic`. Tests use only a full section title.
-4. **Title lookup:** recommend ignoring case and treating ’ and ' alike (people type "God's Daily Care"). Tests use
-   exact published titles.
-5. **Lettered numbers and a bare number:** Hymns has #20 "God of Power, God of Right"; the Children's Songbook has
-   no #20, only #20a "A Song of Thanks" and #20b "Thanks to Our Father". Does `number="20"` with no book return
-   Hymns #20 only (exact match), or list Children's #20a/#20b too? And `book="childrens-songbook", number="20"`: not
-   found, or #20a and #20b as matches? Recommend exact matches only without a book (Hymns #20), and the lettered
-   numbers as matches when the book has no exact one. Untested.
-6. **`Instructions` notes:** recommend exposing them in get_hymn as `notes` (not searched). Untested.
-7. **Default alpha for hymn search:** recommend 0.4 (lyrics are quoted verbatim, like KJV verses). Tests pass alpha.
-8. **Other "same song" links:** alternate tunes (#173/#174, #176/#177) and the same song in two books with different
-   slugs (Hymns #301 / Children's #2 "I Am a Child of God"; 8 such titles): recommend no link for now. Tests forbid
-   arrangement links between them only.
-9. **JST-numbered get_verse requests:** recommend no `hymns` (links name standard verses). Untested.
-10. **Guitar capo PDFs** (only inside credits HTML): recommend leaving them as credit text. Tests require `media` to
-    equal `assets[]` exactly, so adding them needs a decision and a test change.
-11. **Storage:** recommend keeping links by book, chapter and verse (not only scripture.db's `verse_id`), so a
-    scripture.db rebuild cannot misalign them.
+The open questions of the first draft, all decided as recommended and encoded above: parenthesised links count their
+main verses (AC9, AC12); chapter ranges are each chapter (AC9, AC12); `section` matches whole words, ignoring case
+(AC18); title lookup ignores case and ’ vs ' (AC11); numbers match exactly (AC11); `Instructions` entries are
+`notes`, not searched (AC8, AC17); default alpha 0.4 (AC17); only the AC10 arrangements are linked (AC10); JST requests
+list no hymns (AC12); capo sheets stay in credits, media are `assets[]` (AC8); links kept by book, chapter, verses
+(AC9); get_verse scenarios use `subset` (AC22). Kept as drafted: tags are searched (AC17), `stanza` needs `type` and a
+Verse's `number` with extra keys allowed (AC8, AC17), "An Angel from on High" lists #13 and #328 (AC11), `refs` are
+compact ranges (AC12).

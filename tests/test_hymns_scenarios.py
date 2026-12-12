@@ -63,6 +63,16 @@ def test_hymns_scenarios_load():
             assert s.get("known_fail_targets") in (None, ["prod"]), f"{s['id']}: known_fail_targets without known_fail"
 
 
+def test_get_verse_scenarios_check_hymns_by_subset():
+    """A later batch may link the same verses: get_verse scenarios check that their hymns are included, never that
+    they are the only ones (user, 2026-12-12)."""
+    hymns = [s for s in scn.load_scenarios([HYMNS_TOML]) if s["tool"] == "get_verse"]
+    assert hymns
+    for s in hymns:
+        on_hymns = [c for c in s["checks"] if c.get("path", "").startswith("hymns")]
+        assert on_hymns and all(c["type"] == "subset" for c in on_hymns), f"{s['id']}: {on_hymns}"
+
+
 def test_scenario_values_agree_with_the_recorded_church_data():
     """Spot-check scenario expectations against the fixture copies of the Church responses."""
     song = json.loads((FIXTURE_DIR / "song.the-morning-breaks.json").read_text())["data"]

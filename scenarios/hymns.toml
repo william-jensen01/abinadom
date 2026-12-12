@@ -66,25 +66,24 @@ checks = [
 [[scenario]]
 id = "hymns.get_verse.isa_60_1"
 tool = "get_verse"
-source = "every song record's scriptures[]: only hymns #1 the-morning-breaks and #265 arise-o-god-and-shine link Isaiah 60:1 (both ?id=p1-p3); #227 links 60:19; no whole-chapter link to Isaiah 60"
+source = "song records' scriptures[]: hymns #1 the-morning-breaks and #265 arise-o-god-and-shine link Isaiah 60:1 (both ?id=p1-p3). subset, not set_eq: a later batch may link this verse too (user, 2026-12-12); exactness is tests/test_hymns_full.py"
 known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
 known_fail_targets = ["prod"]
 args = { book = "Isaiah", chapter = 60, verse_start = 1 }
 checks = [
-  { type = "set_eq", path = "hymns", fields = ["book", "number"], values = [["hymns", "1"], ["hymns", "265"]] },
+  { type = "subset", path = "hymns", fields = ["book", "number"], values = [["hymns", "1"], ["hymns", "265"]] },
   { type = "subset", path = "hymns", fields = ["number", "title"], values = [["1", "The Morning Breaks"], ["265", "Arise, O God, and Shine"]] },
-  { type = "all", path = "hymns[].refs", op = "eq", value = ["Isa. 60:1"], min_items = 2 },
 ]
 
 [[scenario]]
 id = "hymns.get_verse.ps_23_1"
 tool = "get_verse"
-source = "every song record's scriptures[]: /scriptures/ot/ps/23 (whole chapter) in HFHC 1014, 1038 and hymns 108, 109, 316; ?id=p1-p3 in HFHC 1057; hymns 72 links only 23:6"
+source = "song records' scriptures[]: /scriptures/ot/ps/23 (whole chapter) in HFHC 1014, 1038 and hymns 108, 109, 316; ?id=p1-p3 in HFHC 1057. subset, not set_eq (user, 2026-12-12)"
 known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
 known_fail_targets = ["prod"]
 args = { book = "Psalms", chapter = 23, verse_start = 1 }
 checks = [
-  { type = "set_eq", path = "hymns", fields = ["book", "number"], values = [["hymns-for-home-and-church", "1014"], ["hymns-for-home-and-church", "1038"], ["hymns-for-home-and-church", "1057"], ["hymns", "108"], ["hymns", "109"], ["hymns", "316"]] },
+  { type = "subset", path = "hymns", fields = ["book", "number"], values = [["hymns-for-home-and-church", "1014"], ["hymns-for-home-and-church", "1038"], ["hymns-for-home-and-church", "1057"], ["hymns", "108"], ["hymns", "109"], ["hymns", "316"]] },
   { type = "subset", path = "hymns", fields = ["number", "whole_chapter"], values = [["1014", true], ["1038", true], ["108", true], ["109", true], ["316", true]] },
 ]
 

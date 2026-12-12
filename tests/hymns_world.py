@@ -257,6 +257,12 @@ def expected_stanzas(song: dict) -> list[dict]:
     return out
 
 
+def stanza_key(stanza: dict) -> tuple:
+    """(type, number) of a stanza or a search result's `stanza`: number only on a Verse (other keys are allowed, and a
+    number on a Chorus or Bridge is not compared) (user, 2026-12-12)."""
+    return stanza.get("type"), stanza.get("number") if stanza.get("type") == "Verse" else None
+
+
 def lines_of(text: str) -> list[str]:
     """A stanza text as normalized lines (whitespace runs as one space), for comparing with `expected_stanzas`."""
     return [" ".join(x.split()) for x in (text or "").split("\n") if x.strip()]
@@ -292,29 +298,32 @@ def same_link(item: dict, link: dict) -> bool:
     return item.get("link_url") == link["linkUrl"] or plain(item.get("link_text") or "") == plain(link["linkText"])
 
 
-_LINK = re.compile(r"^/scriptures/(?P<vol>[a-z-]+)/(?P<book>[a-z0-9-]+(?:/fac)?)/(?P<ch>\d+)"
+_LINK = re.compile(r"^/scriptures/(?P<vol>[a-z-]+)/(?P<book>[a-z0-9-]+(?:/fac)?)/(?P<ch>\d+)(?:-(?P<ch_end>\d+))?"
                    r"(?:\?id=(?P<ids>[^#]*))?(?:#.*)?$")
 
 
 def parse_link(url: str):
-    """(volume, book path, chapter, ranges, has_parenthesis) for a study-path linkUrl, or None when it is not one.
-    ranges is None for a whole-chapter link (no ?id=), else [(first, last)] from "p7-p8,p36" ([(7, 8), (36, 36)]).
-    A parenthesised part ("p21(p14-p30)") is dropped from ranges and flagged: ACCEPTANCE.md leaves its meaning open."""
+    """(volume, book path, first chapter, last chapter, ranges) for a study-path linkUrl, or None when it is not one.
+    ranges is None for a whole-chapter link (no ?id=, or a chapter range such as /gen/6-8), else [(first, last)] from
+    "p7-p8,p36" ([(7, 8), (36, 36)]). A parenthesised part ("p21(p14-p30)", context) is dropped: only the main
+    verses count (user, 2026-12-12)."""
     m = _LINK.match(url)
     if not m:
         return None
+    ch = int(m.group("ch"))
+    ch_end = int(m.group("ch_end")) if m.group("ch_end") else ch
     ids = m.group("ids")
     if ids is None:
-        return m.group("vol"), m.group("book"), int(m.group("ch")), None, False
-    paren = "(" in ids
-    ids = re.sub(r"\([^)]*\)", "", ids)
+        return m.group("vol"), m.group("book"), ch, ch_end, None
+    if ch_end != ch:
+        return None
     ranges = []
-    for part in ids.split(","):
+    for part in re.sub(r"\([^)]*\)", "", ids).split(","):
         nums = [int(x) for x in re.findall(r"p(\d+)", part)]
         if not nums or len(nums) > 2:
             return None
         ranges.append((nums[0], nums[-1]))
-    return m.group("vol"), m.group("book"), int(m.group("ch")), ranges, paren
+    return m.group("vol"), m.group("book"), ch, ch_end, ranges
 
 
 def cite_reference(cite: str, chapter: int, first=None, last=None) -> str:
@@ -324,19 +333,50 @@ def cite_reference(cite: str, chapter: int, first=None, last=None) -> str:
     return f"{cite} {chapter}:{first}" if last in (None, first) else f"{cite} {chapter}:{first}–{last}"
 
 
-def expected_link_refs(url: str):
-    """The references (get_verse form) a linkUrl must resolve to, or None when this helper cannot say (not a study
-    path, a book outside config/scripture_books.py, or a parenthesised part). A whole-chapter link is the chapter."""
+def expected_link_spans(url: str):
+    """[(cite, chapter, first verse, last verse)] a linkUrl must resolve to (verses None for a whole chapter: one per
+    chapter of a chapter range), or None when this helper cannot say (not a study path, or a book outside
+    config/scripture_books.py)."""
     p = parse_link(url)
-    if p is None or p[4]:
+    if p is None:
         return None
-    vol, book, ch, ranges, _ = p
+    vol, book, ch, ch_end, ranges = p
     cite = (BOOK_CROSSWALK.get((vol, book)) or (None,))[0]
     if cite is None:
         return None
     if ranges is None:
-        return [cite_reference(cite, ch)]
-    return [cite_reference(cite, ch, a, b) for a, b in ranges]
+        return [(cite, c, None, None) for c in range(ch, ch_end + 1)]
+    return [(cite, ch, a, b) for a, b in ranges]
+
+
+def expected_link_refs(url: str):
+    """The references (get_verse form) a linkUrl must resolve to, or None (see expected_link_spans)."""
+    spans = expected_link_spans(url)
+    return None if spans is None else [cite_reference(c, ch, a, b) for c, ch, a, b in spans]
+
+
+def expected_verse_hymn(spans, cite: str, chapter: int, lo: int, hi: int):
+    """(refs, whole_chapter) get_verse must give for one hymn whose links resolve to `spans` when verses lo..hi of
+    `cite` `chapter` are requested, or None when the hymn links none of them (user, 2026-12-12): a whole-chapter link
+    gives the chapter reference and whole_chapter; otherwise each linked range overlapping the request gives the
+    overlap, in verse order."""
+    mine = [(a, b) for c, ch, a, b in spans if c == cite and ch == chapter]
+    if not mine:
+        return None
+    if any(a is None for a, _ in mine):
+        return [cite_reference(cite, chapter)], True
+    refs = [cite_reference(cite, chapter, max(a, lo), min(b, hi)) for a, b in sorted(set(mine)) if a <= hi and b >= lo]
+    return (refs, False) if refs else None
+
+
+def expected_notes(song: dict) -> list[str]:
+    """get_hymn's `notes`: the plain text of each "Instructions" entry of a song record, in the Church's order
+    (paragraphs joined by a space; compare with whitespace runs as one space)."""
+    return [" ".join(paragraphs(v["verseBody"])) for v in song["verses"] if v["verseType"] == "Instructions"]
+
+
+def norm_ws(text: str) -> str:
+    return " ".join((text or "").split())
 
 
 ARRANGEMENT_SUFFIXES = ("-mens-choir", "-women", "-men")   # fact: slugs of the choir arrangements in hymns, live
