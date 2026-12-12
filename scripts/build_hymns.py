@@ -218,7 +218,7 @@ def hymn_row(book: str, number: str, slug: str, entry: dict, song: dict, scriptu
                 "text": "\n".join(paragraphs(v["verseBody"]))}
                for v in song["verses"] if v["verseType"] != "Instructions"]
     notes = [note_text(v["verseBody"]) for v in song["verses"] if v["verseType"] == "Instructions"]
-    items = [dict(link_url=link["linkUrl"], link_text=link["linkText"], **ref)
+    items = [dict(link_url=link["linkUrl"], link_text=plain(link["linkText"]), **ref)
              for link in song["scriptures"] for ref in scriptures.resolve(link["linkUrl"])]
     row = dict(book_slug=book, number=number, slug=slug, lang=LANG, title=plain(song["title"]),
                section=entry["bookSectionTitle"], tune=song["tunes"][0]["name"] if song["tunes"] else None,
