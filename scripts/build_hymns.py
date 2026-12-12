@@ -86,11 +86,15 @@ class Scriptures:
         try:
             self.books = {uri: (book_id, cite) for book_id, uri, cite in
                           self.conn.execute("SELECT book_id, uri, cite_abbr FROM book")}
+            self.build_id = (self.conn.execute("SELECT value FROM build_meta WHERE key = 'build_id'").fetchone()
+                             or (None,))[0]
         except sqlite3.DatabaseError as e:
+            self.conn.close()
             raise BuildError(f"{path} is not a built scripture.db: {e}")
-        self.build_id = (self.conn.execute("SELECT value FROM build_meta WHERE key = 'build_id'").fetchone()
-                         or (None,))[0]
         self._verses = {}
+
+    def close(self) -> None:
+        self.conn.close()
 
     def last_verse(self, book_id: int, chapter: int):
         """The chapter's last verse number, 0 for a chapter without verses, None when there is no such chapter."""
@@ -244,6 +248,7 @@ def build(db_path: str, scripture_path: str) -> int:
         print(f"ERROR: {db_path} does not exist; run scripts/fetch_hymns.py first", file=sys.stderr)
         return 1
     conn = sqlite3.connect(db_path, isolation_level=None)
+    scriptures = None
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'raw_latest'").fetchone():
             raise BuildError(f"{db_path} has no raw layer; run scripts/fetch_hymns.py first")
@@ -287,6 +292,8 @@ def build(db_path: str, scripture_path: str) -> int:
         return 1
     finally:
         conn.close()
+        if scriptures is not None:
+            scriptures.close()
     print("build ok: " + ", ".join(f"{b}={len(lists[b])}" for b in BOOKS)
           + f"; links: {links} resolved, {unresolved} unresolved; arrangements: {len(arranged)}")
     for line in report[:SAMPLE]:
