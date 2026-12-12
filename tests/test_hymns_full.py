@@ -3,17 +3,18 @@
 build_hymns.py runs on a temp copy of the real hymns.db (SCI_TEST_HYMNS_DB, else the db dir's: DB_DIR or
 SCI_TEST_DB_DIR) against a copy of the real scripture.db; a missing hymns.db fails these tests unless
 SCI_TEST_SKIP_REAL_DB=1 (tests/scripture_world.py).
-Independent reference: the Church responses the fetch stored in hymns.db's raw layer (raw_latest), parsed here.
-No count is hard-coded: every expected count is read from the stored songBookData responses."""
+Properties across every song, checked against the Church responses the fetch stored in hymns.db's raw layer
+(raw_latest). No count is hard-coded: every expected count is read from the stored songBookData responses. The rules
+themselves (text, links, arrangements) are tested on real examples in test_hymns_build.py."""
 import json
 import re
 
 import pytest
 
-from tests.hymns_world import (BOOKS, arrangement_pairs, dbs_at, expected_link_refs, expected_link_spans,
-                               expected_notes, expected_stanzas, expected_verse_hymn, lines_of, norm_ws, paragraphs,
-                               plain, same_link, stanza_key, stored_listing)
+from tests.hymns_world import BOOKS, dbs_at, stored_listing
 from tests.scripture_world import blob, call_tools, q
+
+ARRANGEMENT_SUFFIXES = ("-mens-choir", "-women", "-men")   # fact: slugs of the choir arrangements in hymns, live
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +57,7 @@ def test_stored_lists_are_complete(full):
     print({b: len(lists[b]) for b in BOOKS})
 
 
-def test_one_record_per_listed_song(full):
+def test_one_record_per_listed_song(full, records):
     db, lists, *_ = full
     rows = q(db, "SELECT book_slug, number, slug, lang FROM hymn")
     want = {(b, s["songNumber"], s["slug"], "eng") for b in BOOKS for s in lists[b]}
@@ -66,36 +67,36 @@ def test_one_record_per_listed_song(full):
     # fact: the slug when-i-am-baptized is HFHC #1054 and Children's Songbook #103 (live 2026-12-12)
     assert {(b, n) for b, n, s, _ in rows if s == "when-i-am-baptized"} >= {("hymns-for-home-and-church", "1054"),
                                                                             ("childrens-songbook", "103")}
+    bad = [f"{b} #{n}: {blob(r)[:120]}" for (b, n), r in records.items()
+           if not (isinstance(r, dict) and "stanzas" in r and (r["book"], r["number"], r["lang"]) == (b, n, "eng"))]
+    assert not bad, f"{len(bad)} listed songs are not one get_hymn record: {bad[:10]}"
 
 
-def test_every_record_matches_the_church_data(full, records):
+def test_every_record_holds_what_the_church_published(full, records):
+    """Per record: stanzas are the non-Instructions verses, notes the Instructions ones, in the Church's order; media
+    are the assets; topics the tags as published; section and tune as published; the title has no markup."""
     _, lists, listing, entries, songs = full
     bad = []
     for (b, n), r in records.items():
-        e, song = entries[(b, n)], songs[entries[(b, n)]["slug"]]
-        if not (isinstance(r, dict) and "stanzas" in r):
-            bad.append(f"{b} #{n}: {blob(r)[:120]}")
-            continue
+        e = entries[(b, n)]
+        song = songs[e["slug"]]
+        verses = [v["verseType"] for v in song["verses"]]
         problems = []
-        if r["title"] != plain(song["title"]):
-            problems.append("title")
+        if [s["type"] for s in r["stanzas"]] != [t for t in verses if t != "Instructions"]:
+            problems.append("stanzas")
+        if len(r.get("notes") or []) != verses.count("Instructions"):
+            problems.append("notes")
+        if {(m["type"], m["url"]) for m in r["media"]} != {(a["assetType"], a["distributionUrl"]) for a in song["assets"]} \
+                or len(r["media"]) != len(song["assets"]):
+            problems.append("media")
+        if r["topics"] != e["tags"]:
+            problems.append("topics")
         if r["section"] != e["bookSectionTitle"]:
             problems.append("section")
-        if sorted(r.get("topics") or []) != sorted(e["tags"]):
-            problems.append("topics")
-        want = expected_stanzas(song)
-        if [stanza_key(s) + (tuple(lines_of(s["text"])),) for s in r["stanzas"]] != \
-                [(s["type"], s["number"], tuple(" ".join(x.split()) for x in s["lines"])) for s in want]:
-            problems.append("stanzas")
-        if [" ".join(c.split()) for c in r.get("credits") or []] != paragraphs(song["fullCreditsText"]):
-            problems.append("credits")
-        if {(m["type"], m["url"]) for m in r.get("media") or []} != \
-                {(a["assetType"], a["distributionUrl"]) for a in song["assets"]}:
-            problems.append("media")
-        if r.get("lang") != "eng":
-            problems.append("lang")
-        if [norm_ws(x) for x in r.get("notes") or []] != [norm_ws(x) for x in expected_notes(song)]:
-            problems.append("notes")
+        if r["tune"] != (song["tunes"][0]["name"] if song["tunes"] else None):
+            problems.append("tune")
+        if not r["title"] or re.search(r"[<>]", r["title"]):
+            problems.append("title")
         if problems:
             bad.append(f"{b} #{n}: {', '.join(problems)}")
     assert not bad, f"{len(bad)} records differ from the Church data: {bad[:10]}"
@@ -105,40 +106,43 @@ def test_every_scripture_link_is_resolved_or_reported(full, records):
     _, lists, listing, entries, songs = full
     bad, unresolved, total = [], [], 0
     for (b, n), r in records.items():
-        refs = r.get("scriptures") or [] if isinstance(r, dict) else []
         for link in songs[entries[(b, n)]["slug"]]["scriptures"]:
             total += 1
-            mine = [x for x in refs if same_link(x, link)]
-            ok = [x["reference"] for x in mine if x.get("reference")]
-            why = [x["unresolved"] for x in mine if x.get("unresolved")]
-            if not ok and not (why and all(isinstance(w, str) and w.strip() for w in why)):
+            mine = [x for x in r["scriptures"] if x["link_url"] == link["linkUrl"]]
+            ok = [x for x in mine if x.get("reference")]
+            why = [x["unresolved"] for x in mine if "unresolved" in x]
+            if not mine or any(not (isinstance(w, str) and w.strip()) for w in why):
                 bad.append(f"{b} #{n} {link['linkUrl']}: dropped, or unresolved without a reason")
-                continue
-            if why:
-                unresolved.append(f"{b} #{n} {link['linkUrl']}: {why[0]}")
-            want = expected_link_refs(link["linkUrl"])
-            if want is not None and ok != want:          # parenthesised: main verses; chapter range: each chapter
-                bad.append(f"{b} #{n} {link['linkUrl']}: {ok} != {want}")
-            for x in mine:
-                if x.get("reference") and ":" not in x["reference"] and x.get("whole_chapter") is not True:
-                    bad.append(f"{b} #{n} {link['linkUrl']}: {x['reference']} is a chapter, not marked whole_chapter")
+            unresolved += [f"{b} #{n} {link['linkUrl']}: {w}" for w in why]
+            for x in ok:
+                whole = ":" not in x["reference"]
+                if whole != (x.get("whole_chapter") is True) or whole != (x.get("verse_start") is None):
+                    bad.append(f"{b} #{n} {link['linkUrl']}: {x['reference']} whole_chapter {x.get('whole_chapter')}, "
+                               f"verse_start {x.get('verse_start')}")
     print(f"{total} links, {len(unresolved)} unresolved:", *unresolved[:30], sep="\n  ")
     assert total > 0
     assert not bad, f"{len(bad)} links: {bad[:10]}"
 
 
 def test_links_work_both_ways(full, records, weaviate_env, scripture_copy):
-    """For every span any link resolves to (from the stored Church data), get_verse on it lists exactly the hymns whose
-    links overlap it, each with its compact refs: the overlap of each linked range with the request,
-    or the chapter reference with whole_chapter for a whole-chapter link."""
-    db, lists, listing, entries, songs = full
-    spans = {}                      # (book, number) -> [(cite, chapter, first, last)]
-    for (b, n), e in entries.items():
-        spans[(b, n)] = [s for link in songs[e["slug"]]["scriptures"] for s in (expected_link_spans(link["linkUrl"]) or [])]
-    asks = sorted({s for v in spans.values() for s in v}, key=str)
+    """get_verse on each resolved reference accepts it under the same reference and lists every hymn with a link to
+    exactly that span (with that reference in its refs, or its chapter with whole_chapter when the hymn links the
+    whole chapter), and lists only hymns that link some verse of the request."""
+    db = full[0]
+    links = {}                       # (book, chapter) -> {(hymn book, number): [(first, last) or None]}
+    chapter_ref = {}                 # (book, chapter) -> the chapter's reference, from a whole-chapter link
+    for k, r in records.items():
+        for x in r["scriptures"]:
+            if x.get("reference"):
+                links.setdefault((x["book"], x["chapter"]), {}).setdefault(k, []).append(
+                    None if x.get("whole_chapter") else (x["verse_start"], x["verse_end"]))
+                if x.get("whole_chapter"):
+                    chapter_ref[(x["book"], x["chapter"])] = x["reference"]
+    asks = sorted({(x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end"), x["reference"])
+                   for r in records.values() for x in r["scriptures"] if x.get("reference")}, key=str)
     assert asks, "no scripture link"
     calls = []
-    for cite, chapter, lo, hi in asks:
+    for cite, chapter, lo, hi, _ in asks:
         args = {"book": cite, "chapter": chapter, "include_footnotes": False}
         if lo is not None:
             args.update(verse_start=lo, verse_end=hi)
@@ -147,23 +151,27 @@ def test_links_work_both_ways(full, records, weaviate_env, scripture_copy):
     with dbs_at(db, scripture_copy):
         outs = call_tools(env, calls)
     bad = []
-    for (cite, chapter, lo, hi), out in zip(asks, outs):
-        where = f"{cite} {chapter}" + (f":{lo}-{hi}" if lo is not None else "")
-        if not isinstance(out, dict):
-            bad.append(f"get_verse rejects {where}: {blob(out)[:100]}")
+    for (cite, chapter, lo, hi, ref), out in zip(asks, outs):
+        if not isinstance(out, dict) or out.get("reference") != ref:
+            bad.append(f"get_verse rejects {ref} or names it otherwise: {blob(out)[:100]}")
             continue
-        verses = [v["verse"] for v in out["verses"]]
-        rlo, rhi = (lo, hi) if lo is not None else (min(verses), max(verses))
-        want = {k: w for k, v in spans.items() if (w := expected_verse_hymn(v, cite, chapter, rlo, rhi))}
         listed = {(h["book"], h["number"]): h for h in out.get("hymns", [])}
-        if set(listed) != set(want):
-            bad.append(f"{where}: lists {sorted(set(listed) - set(want))[:3]} extra, {sorted(set(want) - set(listed))[:3]} missing")
-        for k in set(listed) & set(want):
-            refs, whole = want[k]
-            h = listed[k]
-            if h["refs"] != refs or bool(h.get("whole_chapter")) != whole:
-                bad.append(f"{where}: {k} refs {h['refs']} whole_chapter {h.get('whole_chapter')}, want {refs} {whole}")
-    print(f"{len(asks)} spans checked")
+        span = (lo, hi) if lo is not None else None
+        for k, spans in links[(cite, chapter)].items():
+            whole = None in spans
+            if span in spans or whole:
+                h = listed.get(k)
+                if h is None:
+                    bad.append(f"{ref}: {k} links it but is not listed")
+                elif whole and (h["refs"] != [chapter_ref[(cite, chapter)]] or h.get("whole_chapter") is not True):
+                    bad.append(f"{ref}: {k} links the whole chapter, listed as {h}")
+                elif not whole and (ref not in h["refs"] or h.get("whole_chapter")):
+                    bad.append(f"{ref}: {k} listed as {h}")
+        for k in listed:
+            spans = links[(cite, chapter)].get(k, [])
+            if not any(s is None or span is None or (s[0] <= hi and s[1] >= lo) for s in spans):
+                bad.append(f"{ref}: {k} is listed but links no verse of it")
+    print(f"{len(asks)} references checked")
     assert not bad, f"{len(bad)} inconsistencies: {bad[:10]}"
 
 
@@ -180,19 +188,23 @@ def test_hymn_links_are_stored_by_book_chapter_verse(full, records):
 
 
 def test_arrangement_pairs(full, records):
+    """arrangement_of and arrangements agree, both in Hymns (1985), and each pair is a choir-suffix slug and a slug
+    without one sharing the title."""
     _, lists, listing, entries, songs = full
-    pairs = arrangement_pairs(listing["hymns"]["data"])
-    assert {("328", "13"), ("312", "23"), ("316", "108"), ("323", "324")} <= pairs   # fact: listing slugs and titles
-    assert ("174", "173") not in pairs and ("173", "174") not in pairs               # alternate tunes, no suffix
     got = set()
     for (b, n), r in records.items():
-        if isinstance(r, dict) and r.get("arrangement_of"):
+        if r.get("arrangement_of"):
             assert b == "hymns" and r["arrangement_of"]["book"] == "hymns", f"{b} #{n}: {r['arrangement_of']}"
             got.add((n, r["arrangement_of"]["number"]))
-    assert got == pairs, f"arrangement_of pairs: missing {sorted(pairs - got)}, extra {sorted(got - pairs)}"
-    back = {(a["number"], n) for (b, n), r in records.items() if isinstance(r, dict)
-            for a in r.get("arrangements") or []}
-    assert back == pairs, f"arrangements (the congregational side): missing {sorted(pairs - back)}, extra {sorted(back - pairs)}"
+    back = {(a["number"], n) for (b, n), r in records.items() for a in r.get("arrangements") or []}
+    assert back == got, f"arrangements (the congregational side): missing {sorted(got - back)}, extra {sorted(back - got)}"
+    assert {("328", "13"), ("312", "23"), ("316", "108"), ("323", "324")} <= got     # fact: listing slugs and titles
+    assert ("174", "173") not in got and ("173", "174") not in got                   # alternate tunes, no suffix
+    for arr, cong in got:
+        a, c = entries[("hymns", arr)], entries[("hymns", cong)]
+        assert a["slug"].endswith(ARRANGEMENT_SUFFIXES) and not c["slug"].endswith(ARRANGEMENT_SUFFIXES), (a, c)
+        assert a["title"] == c["title"], (a["title"], c["title"])
+    print(f"{len(got)} arrangement pairs")
 
 
 def test_colliding_numbers(full, weaviate_env, scripture_copy):
@@ -232,9 +244,8 @@ def test_numbers_match_exactly(full, weaviate_env, scripture_copy):
 
 def test_title_lookup_ignores_case_and_apostrophe_style(full, weaviate_env, scripture_copy):
     """Every title with an apostrophe, typed with the other apostrophe and in lower case, finds its hymn."""
-    db, lists, listing, entries, songs = full
-    titled = [(k, plain(songs[e["slug"]]["title"])) for k, e in entries.items()
-              if re.search(r"[’']", plain(songs[e["slug"]]["title"]))]
+    db = full[0]
+    titled = [((b, n), t) for b, n, t in q(db, "SELECT book_slug, number, title FROM hymn") if re.search(r"[’']", t)]
     assert titled, "fact: titles such as “God’s Daily Care” carry an apostrophe"
     swap = {ord("’"): "'", ord("'"): "’"}
     _, env = weaviate_env

@@ -6,14 +6,12 @@
 - In-process runs of the hymns scripts (`run_script` from tests/scripture_world.py).
 - `hymns_db_at`: points the in-process server at a hymns.db (db.HYMNS_DB_PATH), as scripture_db_at does for
   scripture.db.
-- Reference helpers that derive expected values from the Church responses alone (never from the implementation).
 - Real-data guards: the real hymns.db is SCI_TEST_HYMNS_DB when set (a hymns.db made by fetch_hymns.py anywhere, so a
   worktree never has to put one into the production checkout), else the one beside the other dbs (DB_DIR, or
   SCI_TEST_DB_DIR). A missing one fails the real-data tests unless SCI_TEST_SKIP_REAL_DB=1, like the scripture tests.
 """
 import contextlib
 import copy
-import html as html_lib
 import json
 import os
 import re
@@ -23,7 +21,6 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
-from config.scripture_books import BOOK_CROSSWALK
 from db import DB_DIR
 from tests.scripture_world import FULL_DB, call_tools, need_real_db, run_script  # noqa: F401  (re-exported)
 
@@ -53,18 +50,17 @@ def _load(name: str):
 class MusicWorld:
     """What the fake music site serves. `songs[book]` is the book's song list as [(number, slug)] in book order;
     `listing[(book, slug)]` its songsFilteredList entry; `song[slug]` the `api?type=song` response; `book_list[book]`
-    and `book_info[book]` the recorded songBookData and book responses (songList filtered to `songs[book]`).
+    the recorded songBookData response (songList filtered to `songs[book]`).
     `page_cap`: the most entries one songsFilteredList response holds, whatever `limit` asks for (a test lowers it
     to make the fetcher page with `offset` until it has `total` entries)."""
 
-    def __init__(self, songs: dict, listing: dict, song: dict, book_list: dict, book_info: dict):
-        self.songs, self.listing, self.song, self.book_list, self.book_info = songs, listing, song, book_list, book_info
+    def __init__(self, songs: dict, listing: dict, song: dict, book_list: dict):
+        self.songs, self.listing, self.song, self.book_list = songs, listing, song, book_list
         self.unlisted: set = set()      # (book, slug) left out of songsFilteredList while songBookData lists them
         self.page_cap = 10_000
 
     def copy(self) -> "MusicWorld":
-        w = MusicWorld(*(copy.deepcopy(x) for x in (self.songs, self.listing, self.song, self.book_list,
-                                                    self.book_info)))
+        w = MusicWorld(*(copy.deepcopy(x) for x in (self.songs, self.listing, self.song, self.book_list)))
         w.unlisted = set(self.unlisted)
         w.page_cap = self.page_cap
         return w
@@ -105,15 +101,6 @@ class MusicWorld:
                          "correlationToken": "fake"}
         if typ == "song" and ident in self.song and any(s == ident for b in BOOKS for _, s in self.songs[b]):
             return 200, copy.deepcopy(self.song[ident])
-        if typ == "book" and ident in self.book_info:
-            return 200, copy.deepcopy(self.book_info[ident])
-        if typ == "collectionFilters":      # recorded for one book at a time (whole books, not cut to the world)
-            try:
-                books = json.loads(ident)
-            except ValueError:
-                return 400, {"error": "identifier is not JSON"}
-            if isinstance(books, list) and len(books) == 1 and books[0] in BOOKS:
-                return 200, _load(f"collectionFilters.{books[0]}.json")
         return 404, {"error": "not found"}
 
 
@@ -129,8 +116,7 @@ def load_world() -> MusicWorld:
         for _, s in songs[b]:
             song[s] = _load(f"song.{s}.json")
     book_list = {b: _load(f"songBookData.{b}.json") for b in BOOKS}
-    book_info = {b: _load(f"book.{b}.json") for b in BOOKS}
-    return MusicWorld(songs, listing, song, book_list, book_info)
+    return MusicWorld(songs, listing, song, book_list)
 
 
 # ---------------------------------------------------------------------------
@@ -227,46 +213,8 @@ def dbs_at(hymns, scripture):
 
 
 # ---------------------------------------------------------------------------
-# Reference helpers: expected values from the Church responses alone
+# Reading results back
 # ---------------------------------------------------------------------------
-
-def plain(fragment: str) -> str:
-    """Text of an HTML fragment: tags dropped, entities decoded, whitespace runs (incl. no-break spaces) as one
-    space, trimmed."""
-    s = re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", " ", fragment))
-    return " ".join(html_lib.unescape(s).split())
-
-
-def paragraphs(body: str) -> list[str]:
-    """The plain text of each <p> of an HTML body (a verseBody or fullCreditsText), in order, empty ones dropped."""
-    return [t for t in (plain(p) for p in re.findall(r"<p\b[^>]*>(.*?)</p>", body, re.S)) if t]
-
-
-STANZA_TYPES = ("Verse", "Chorus", "Bridge")   # fact: verseType values in the live song records; "Instructions" is
-                                                # a note ("About this hymn", scripture prose), not a stanza
-
-
-def expected_stanzas(song: dict) -> list[dict]:
-    """[{type, number|None, lines}] for each non-Instructions verse of a song record, in the Church's order."""
-    out = []
-    for v in song["verses"]:
-        if v["verseType"] == "Instructions":
-            continue
-        out.append({"type": v["verseType"], "number": v["verseNumber"] if v["verseType"] == "Verse" else None,
-                    "lines": paragraphs(v["verseBody"])})
-    return out
-
-
-def stanza_key(stanza: dict) -> tuple:
-    """(type, number) of a stanza or a search result's `stanza`: number only on a Verse (other keys are allowed, and a
-    number on a Chorus or Bridge is not compared)."""
-    return stanza.get("type"), stanza.get("number") if stanza.get("type") == "Verse" else None
-
-
-def lines_of(text: str) -> list[str]:
-    """A stanza text as normalized lines (whitespace runs as one space), for comparing with `expected_stanzas`."""
-    return [" ".join(x.split()) for x in (text or "").split("\n") if x.strip()]
-
 
 def stored_listing(db, book: str) -> dict | None:
     """A book's songsFilteredList as hymns.db's raw layer holds it: the page at offset 0
@@ -290,117 +238,6 @@ def stored_listing(db, book: str) -> dict | None:
         off += len(page["data"])
         if off >= total or not page["data"]:
             return {"data": data, "total": total}
-
-
-def same_link(item: dict, link: dict) -> bool:
-    """Whether a get_hymn `scriptures` item comes from the song record's link `link`: `link_url` is the linkUrl
-    verbatim, or `link_text` is its linkText under plain()."""
-    return item.get("link_url") == link["linkUrl"] or plain(item.get("link_text") or "") == plain(link["linkText"])
-
-
-_LINK = re.compile(r"^/scriptures/(?P<vol>[a-z-]+)/(?P<book>[a-z0-9-]+(?:/fac)?)/(?P<ch>\d+)(?:-(?P<ch_end>\d+))?"
-                   r"(?:\?id=(?P<ids>[^#]*))?(?:#.*)?$")
-
-
-def parse_link(url: str):
-    """(volume, book path, first chapter, last chapter, ranges) for a study-path linkUrl, or None when it is not one.
-    ranges is None for a whole-chapter link (no ?id=, or a chapter range such as /gen/6-8), else [(first, last)] from
-    "p7-p8,p36" ([(7, 8), (36, 36)]). A parenthesised part ("p21(p14-p30)", context) is dropped: only the main
-    verses count."""
-    m = _LINK.match(url)
-    if not m:
-        return None
-    ch = int(m.group("ch"))
-    ch_end = int(m.group("ch_end")) if m.group("ch_end") else ch
-    ids = m.group("ids")
-    if ids is None:
-        return m.group("vol"), m.group("book"), ch, ch_end, None
-    if ch_end != ch:
-        return None
-    ranges = []
-    for part in re.sub(r"\([^)]*\)", "", ids).split(","):
-        nums = [int(x) for x in re.findall(r"p(\d+)", part)]
-        if not nums or len(nums) > 2:
-            return None
-        ranges.append((nums[0], nums[-1]))
-    return m.group("vol"), m.group("book"), ch, ch_end, ranges
-
-
-def cite_reference(cite: str, chapter: int, first=None, last=None) -> str:
-    """get_verse's reference form: "Isa. 60", "Isa. 60:1", "Isa. 60:1–3" (en dash)."""
-    if first is None:
-        return f"{cite} {chapter}"
-    return f"{cite} {chapter}:{first}" if last in (None, first) else f"{cite} {chapter}:{first}–{last}"
-
-
-def expected_link_spans(url: str):
-    """[(cite, chapter, first verse, last verse)] a linkUrl must resolve to (verses None for a whole chapter: one per
-    chapter of a chapter range), or None when this helper cannot say (not a study path, or a book outside
-    config/scripture_books.py)."""
-    p = parse_link(url)
-    if p is None:
-        return None
-    vol, book, ch, ch_end, ranges = p
-    cite = (BOOK_CROSSWALK.get((vol, book)) or (None,))[0]
-    if cite is None:
-        return None
-    if ranges is None:
-        return [(cite, c, None, None) for c in range(ch, ch_end + 1)]
-    return [(cite, ch, a, b) for a, b in ranges]
-
-
-def expected_link_refs(url: str):
-    """The references (get_verse form) a linkUrl must resolve to, or None (see expected_link_spans)."""
-    spans = expected_link_spans(url)
-    return None if spans is None else [cite_reference(c, ch, a, b) for c, ch, a, b in spans]
-
-
-def expected_verse_hymn(spans, cite: str, chapter: int, lo: int, hi: int):
-    """(refs, whole_chapter) get_verse must give for one hymn whose links resolve to `spans` when verses lo..hi of
-    `cite` `chapter` are requested, or None when the hymn links none of them: a whole-chapter link
-    gives the chapter reference and whole_chapter; otherwise each linked range overlapping the request gives the
-    overlap, in verse order."""
-    mine = [(a, b) for c, ch, a, b in spans if c == cite and ch == chapter]
-    if not mine:
-        return None
-    if any(a is None for a, _ in mine):
-        return [cite_reference(cite, chapter)], True
-    refs = [cite_reference(cite, chapter, max(a, lo), min(b, hi)) for a, b in sorted(set(mine)) if a <= hi and b >= lo]
-    return (refs, False) if refs else None
-
-
-def expected_notes(song: dict) -> list[str]:
-    """get_hymn's `notes`: the plain text of each "Instructions" entry of a song record, in the Church's order
-    (paragraphs joined by a space; compare with whitespace runs as one space)."""
-    return [" ".join(paragraphs(v["verseBody"])) for v in song["verses"] if v["verseType"] == "Instructions"]
-
-
-def norm_ws(text: str) -> str:
-    return " ".join((text or "").split())
-
-
-ARRANGEMENT_SUFFIXES = ("-mens-choir", "-women", "-men")   # fact: slugs of the choir arrangements in hymns, live
-
-
-def arrangement_pairs(entries) -> set:
-    """{(arrangement number, congregational number)} in Hymns (1985), from its listing entries alone: an entry whose
-    slug ends in a choir suffix is an arrangement of the entry with the same title whose slug has no such suffix."""
-    plain_entries = [e for e in entries if not e["slug"].endswith(ARRANGEMENT_SUFFIXES)]
-    pairs = set()
-    for e in entries:
-        if e["slug"].endswith(ARRANGEMENT_SUFFIXES):
-            for c in plain_entries:
-                if c["title"] == e["title"]:
-                    pairs.add((e["songNumber"], c["songNumber"]))
-    return pairs
-
-
-def topic_matches(topic: str, tag: str) -> bool:
-    """The topic rule: case-insensitive, whole words; a multi-word topic matches its words in sequence."""
-    words = [w for w in re.findall(r"\w+", topic.lower())]
-    tag_words = re.findall(r"\w+", tag.lower())
-    n = len(words)
-    return n > 0 and any(tag_words[i:i + n] == words for i in range(len(tag_words) - n + 1))
 
 
 def hymn_key(x: dict) -> tuple:

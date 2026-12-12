@@ -4,6 +4,7 @@ The checks are proved on hand-made results (each must pass the right result and 
 are then run on the fixture world, which holds every song they name except for ps_23_1 (it needs HFHC #1014, #1038 and
 Hymns #109, outside the fixture world)."""
 import json
+import re
 
 import pytest
 
@@ -85,6 +86,22 @@ def test_scenario_values_agree_with_the_recorded_church_data():
     assert {"songNumber": "2", "slug": "i-am-a-child-of-god-wolford"} in lists["childrens-songbook"]
     assert {"songNumber": "1212", "slug": "a-quiet-night"} in lists["hymns-for-home-and-church"]
     assert {"songNumber": "328", "slug": "an-angel-from-on-high-mens-choir"} in lists["hymns"]
+
+
+@pytest.mark.parametrize("line,congregational,arrangement", [
+    ("It speaks of Joseph’s seed", "an-angel-from-on-high", "an-angel-from-on-high-mens-choir"),   # fact: verse 3 of both
+    ("In the midst of affliction my table is spread", "the-lord-is-my-shepherd",
+     "the-lord-is-my-shepherd-women"),                                                            # fact: verse 3 of both
+])
+def test_ranks_above_scenarios_query_a_verse_both_versions_share(line, congregational, arrangement):
+    """The ranks_above scenarios query a verse the congregational version and its arrangement share word for word, so
+    only the congregational-first rule can order them."""
+    def verse3(slug):
+        verses = json.loads((FIXTURE_DIR / f"song.{slug}.json").read_text())["data"]["verses"]
+        return next(v["verseBody"] for v in verses if v["verseType"] == "Verse" and v["verseNumber"] == 3)
+    a, b = verse3(congregational), verse3(arrangement)
+    assert line in a and line in b
+    assert re.sub(r'data-aid="[^"]*"', "", a) == re.sub(r'data-aid="[^"]*"', "", b)
 
 
 def test_hymns_scenarios_pass_on_the_fixture_world(hymns_loaded):

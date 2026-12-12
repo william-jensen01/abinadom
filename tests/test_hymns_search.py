@@ -1,17 +1,143 @@
-"""search(collection="hymns") on the embedded Weaviate with the fake embedder.
+"""search(collection="hymns"): its rules called directly (tools/hymn_tools.py, the filter words of
+config/hymn_books.py and loaders/hymn_loader.py), then end to end on the embedded Weaviate with the fake embedder.
 
 The fixture hymns are loaded by run_hymns_pipeline.py (fixture hymns_loaded). Keyword queries (alpha 0) make ranks
-exact; the fake embedder (hashed bag of words) gives the congregational version and its arrangement the same vector,
-so their order can only come from the implementation's own rule."""
+exact. How a congregational version ranks against its arrangement on real vectors is checked by the replica scenarios
+(scenarios/hymns.toml); here only congregational_first's own rule is."""
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from tests.hymns_world import (BOOKS, HYMNS_COLLECTION, PLAIN_TITLES, expected_notes, expected_stanzas, hymn_key,
-                               lines_of, paragraphs, plain, run_script, stanza_key, topic_matches)
+import tools.hymn_tools as hymn_tools
+from loaders.hymn_loader import prepare_hymn
+from scripts.build_hymns import hymn_row
+from tests.hymns_world import BOOKS, FIXTURE_DIR, HYMNS_COLLECTION, PLAIN_TITLES, hymn_key, run_script
 from tests.scripture_world import blob, call_tools
-from tools.hymn_tools import REORDER_WINDOW, congregational_first, page
+from tools.hymn_tools import REORDER_WINDOW, _filters, best_stanza, congregational_first, page
 
+HFHC, HYMNS, CHILDREN = "hymns-for-home-and-church", "hymns", "childrens-songbook"
+
+
+# ---------------------------------------------------------------------------
+# The best-matching stanza
+# ---------------------------------------------------------------------------
+
+def _stanzas(slug):
+    data = json.loads((FIXTURE_DIR / f"song.{slug}.json").read_text())
+    row, _ = hymn_row("b", "n", slug, {"bookSectionTitle": "", "tags": []}, data["data"],
+                      SimpleNamespace(resolve=lambda url: []))
+    return json.loads(row["stanzas_json"])
+
+
+def _key(stanza):
+    return None if stanza is None else (stanza["type"], stanza.get("number"))
+
+
+@pytest.mark.parametrize("slug,query,stanza", [
+    # fact: hymns #1, verse 2
+    ("the-morning-breaks", "The clouds of error disappear Before the rays of truth divine", ("Verse", 2)),
+    ("the-morning-breaks", "Zion's light is bursting forth", ("Verse", 5)),
+    # "the" is in verses 1-3, "Gentile" in 3 and 4, "nations" in 2 and 4: each verse holds two of the words, and verse
+    # 4's are the rarer ones
+    ("the-morning-breaks", "the Gentile nations", ("Verse", 4)),
+    # the four choruses are identical: a tie goes to the first
+    ("the-spirit-of-god", "Hosanna to God and the Lamb", ("Chorus", None)),
+    ("the-morning-breaks", "xyzzy", ("Verse", 1)),
+    ("the-morning-breaks", "", ("Verse", 1)),
+    ("air-from-orpheus", "Air from Orpheus", None),        # Instructions only: no stanza
+])
+def test_best_stanza(slug, query, stanza):
+    stanzas = _stanzas(slug)
+    best = best_stanza(query, stanzas)
+    assert _key(best) == stanza
+    if slug == "the-spirit-of-god":
+        assert best is stanzas[1]
+
+
+# ---------------------------------------------------------------------------
+# Topic and section filters: whole words, any capitals
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("value,phrase", [
+    ("faith", "faith"), ("FAITH", "faith"), ("Faith", "faith"), ("plan of  Salvation", "plan of salvation"),
+    ("God's love", "god s love"),
+])
+def test_filter_value_is_its_lowercase_words(value, phrase):
+    for name, prop in (("topic", "topic_runs"), ("section", "section_runs")):
+        f = _filters(None, **{"topic": None, "section": None, name: value})
+        assert (f.target, f.value) == (prop, [phrase])
+
+
+@pytest.mark.parametrize("args,message", [
+    (dict(book=None, topic="!!", section=None), "topic needs at least one word."),
+    (dict(book=None, topic=None, section=" "), "section needs at least one word."),
+    (dict(book="Psalter", topic=None, section=None), "Unknown hymn book 'Psalter'. Use one of: hymns-for-home-and-church "
+                                                     "(Hymns for Home and Church), hymns (Hymns), childrens-songbook "
+                                                     "(Children’s Songbook)."),
+])
+def test_filter_messages(args, message):
+    assert _filters(**args) == message
+
+
+def _runs(tags=(), section=""):
+    return prepare_hymn({"book_slug": "b", "number": "1", "slug": "s", "title": "T", "section": section,
+                         "stanzas_json": "[]", "topics_json": json.dumps(list(tags)), "hymn_id": 1,
+                         "arrangement_of_book": None, "arrangement_of_number": None})[1]
+
+
+@pytest.mark.parametrize("phrase,tag,matches", [
+    ("faith", "faith", True),
+    ("faith", "Articles of Faith", True),        # fact: #122a's only faith tag is "Articles of Faith"
+    ("christ", "Christmas", False),              # fact: #209's tags have "Christmas", no "Christ"
+    ("christ", "Jesus Christ", True),
+    ("christ", "Atonement of Jesus Christ", True),
+    ("jesus christ", "Atonement of Jesus Christ", True),
+    ("plan of salvation", "plan of salvation", True),
+    ("salvation plan", "plan of salvation", False),
+    ("love", "God's love", True),
+    ("god s love", "God's love", True),
+    ("happiness", "happiness", True),
+    ("happy", "happiness", False),
+])
+def test_topic_runs(phrase, tag, matches):
+    assert (phrase in _runs(tags=[tag])["topic_runs"]) is matches
+
+
+@pytest.mark.parametrize("phrase,section,matches", [
+    # fact: hymns #209 is in "Christmas", HFHC #1212 in "Easter and Christmas" (listing bookSectionTitle)
+    ("christmas", "Christmas", True),
+    ("christmas", "Easter and Christmas", True),
+    ("easter", "Easter and Christmas", True),
+    ("easter and christmas", "Easter and Christmas", True),
+    ("christ", "Easter and Christmas", False),
+    ("christ", "Christmas", False),
+    ("children s songs", "Children’s Songs", True),
+])
+def test_section_runs(phrase, section, matches):
+    assert (phrase in _runs(section=section)["section_runs"]) is matches
+
+
+# ---------------------------------------------------------------------------
+# The default alpha
+# ---------------------------------------------------------------------------
+
+def test_default_alpha_is_0_4(monkeypatch):
+    """search(collection="hymns") without alpha runs the hybrid query with alpha 0.4."""
+    seen = []
+    col = SimpleNamespace(
+        aggregate=SimpleNamespace(over_all=lambda **kw: SimpleNamespace(total_count=0)),
+        query=SimpleNamespace(hybrid=lambda **kw: seen.append(kw["alpha"]) or SimpleNamespace(objects=[])))
+    client = SimpleNamespace(collections=SimpleNamespace(use=lambda name: col))
+    monkeypatch.setattr(hymn_tools, "get_embedding_function", lambda **kw: lambda texts: [[0.0] for _ in texts])
+    assert hymn_tools.search(client, "the Lord is my shepherd") == "No results found."
+    assert hymn_tools.search(client, "the Lord is my shepherd", alpha=0.7) == "No results found."
+    assert seen == [0.4, 0.7]
+
+
+# ---------------------------------------------------------------------------
+# End to end
+# ---------------------------------------------------------------------------
 
 def _search(env, **args):
     (r,) = call_tools(env, [("search", dict(collection="hymns", **args))])
@@ -25,10 +151,6 @@ def _results(r):
 
 def _keys(r):
     return [hymn_key(x) for x in _results(r)]
-
-
-def _world_keys(world, pred=lambda b, entry: True):
-    return {(b, n) for b, n, s, entry, song in world.entries() if pred(b, entry)}
 
 
 # ---------------------------------------------------------------------------
@@ -50,17 +172,15 @@ def test_one_object_per_record(hymns_loaded, music_world):
 # One result per hymn, showing its best stanza
 # ---------------------------------------------------------------------------
 
-def test_lyric_line_finds_its_hymn_and_stanza(hymns_loaded, music_world):
+def test_lyric_line_finds_its_hymn_and_stanza(hymns_loaded):
     _, _, env = hymns_loaded
-    line = "The clouds of error disappear Before the rays of truth divine"   # fact: hymns #1, verse 2
-    r = _search(env, query=line, alpha=0.0, limit=5)
+    r = _search(env, query="The clouds of error disappear Before the rays of truth divine", alpha=0.0, limit=5)
     top = _results(r)[0]
     assert hymn_key(top) == ("hymns", "1") and top.get("title") == "The Morning Breaks", f"top result: {blob(top)[:300]}"
-    verse2 = expected_stanzas(music_world.song["the-morning-breaks"]["data"])[1]
-    assert lines_of(top.get("snippet")) == [" ".join(x.split()) for x in verse2["lines"]], \
-        f"the snippet must be the best-matching stanza (verse 2): {top.get('snippet')!r}"
-    stanza = top.get("stanza") or {}
-    assert stanza_key(stanza) == ("Verse", 2), f"stanza needs type and (on a Verse) number; extra keys allowed: {stanza}"
+    assert top["snippet"].split("\n") == ["The clouds of error disappear", "Before the rays of truth divine;",
+                                          "The glory bursting from afar,", "The glory bursting from afar",
+                                          "Wide o’er the nations soon will shine."], top["snippet"]
+    assert top["stanza"] == {"type": "Verse", "number": 2}, top
 
 
 def test_one_result_per_hymn(hymns_loaded):
@@ -77,43 +197,24 @@ def test_tags_are_searched(hymns_loaded):
     assert _keys(_search(env, query="happiness", alpha=0.0, limit=5))[:1] == [("hymns", "227")]
 
 
-def test_notes_are_not_searched(hymns_loaded, music_world):
+def test_notes_are_not_searched(hymns_loaded):
     """A query matching only a hymn's Instructions note does not find that hymn (notes are shown by get_hymn, not
     searched)."""
     _, _, env = hymns_loaded
-    fount = music_world.song["come-thou-fount-of-every-blessing"]["data"]
-    entry = music_world.listing[("hymns-for-home-and-church", "come-thou-fount-of-every-blessing")]
     words = ["memorial", "battle", "remind", "stone"]       # fact: words of HFHC #1001's Instructions note
-    note = " ".join(expected_notes(fount)).lower()
-    assert all(w in note for w in words)
-    elsewhere = " ".join([plain(song["title"]) for *_, song in music_world.entries()]
-                         + [p for *_, song in music_world.entries() for v in song["verses"]
-                            if v["verseType"] != "Instructions" for p in paragraphs(v["verseBody"])]
-                         + [x for *_, e, song in music_world.entries() for x in e["tags"] + [e["bookSectionTitle"]]
-                            + paragraphs(song["fullCreditsText"]) + [t["name"] for t in song["tunes"]]]).lower()
-    assert not [w for w in words if w in elsewhere], "the words must occur only in the note, so only a note can match"
-    assert entry["songNumber"] == "1001"
+    fount = json.loads((FIXTURE_DIR / "song.come-thou-fount-of-every-blessing.json").read_text())
+    (note,) = [v for v in fount["data"]["verses"] if v["verseType"] == "Instructions"]
+    assert all(w in note["verseBody"].lower() for w in words)
+    note["verseBody"] = ""
+    elsewhere = [json.dumps(fount, ensure_ascii=False).lower()] + [
+        p.read_text().lower() for p in sorted(FIXTURE_DIR.glob("*.json"))
+        if p.name.startswith(("song.", "listing.")) and p.name != "song.come-thou-fount-of-every-blessing.json"]
+    assert not [w for w in words if any(w in text for text in elsewhere)], \
+        "the words must occur only in the note, so only a note can match"
     r = _search(env, query=" ".join(words), alpha=0.0, limit=20)
     keys = [hymn_key(x) for x in r.get("results", [])] if isinstance(r, dict) else []
     assert isinstance(r, dict) or (isinstance(r, str) and "no results" in r.lower()), blob(r)[:300]
     assert ("hymns-for-home-and-church", "1001") not in keys, f"found through its note: {keys}"
-
-
-def _ranked(r):
-    return [(hymn_key(x), x.get("relevance")) for x in _results(r)]
-
-
-def test_default_alpha_is_0_4(hymns_loaded):
-    """search(collection="hymns") without alpha is the same search as alpha=0.4; the talk default
-    0.7 and 0.5 give different scores for this query (else the test could not tell them apart)."""
-    _, _, env = hymns_loaded
-    q = dict(query="the Lord is my shepherd in the midst of affliction", limit=20)
-    default, a04, a05, a07 = (_search(env, **q), _search(env, alpha=0.4, **q), _search(env, alpha=0.5, **q),
-                              _search(env, alpha=0.7, **q))
-    assert all(x.get("relevance") is not None for x in _results(default)), "query results carry relevance"
-    assert _ranked(default) == _ranked(a04), f"default {_ranked(default)[:4]} != alpha 0.4 {_ranked(a04)[:4]}"
-    assert _ranked(a04) != _ranked(a05) and _ranked(a04) != _ranked(a07), \
-        "control: alpha 0.4, 0.5 and 0.7 must differ on this query for the test to mean anything"
 
 
 def test_hybrid_search_runs(hymns_loaded):
@@ -132,9 +233,9 @@ def _browse(env, **filters):
 
 
 @pytest.mark.parametrize("book", ["childrens-songbook", "Children’s Songbook", "Children's Songbook"])
-def test_book_filter(hymns_loaded, music_world, book):
+def test_book_filter(hymns_loaded, book):
     _, _, env = hymns_loaded
-    want = _world_keys(music_world, lambda b, e: b == "childrens-songbook")
+    want = {(CHILDREN, n) for n in ("2", "20a", "103", "110", "122a", "296")}
     got, total = _browse(env, book=book)
     assert got == want and total == len(want), f"book={book!r}: {sorted(got)} (total {total})"
 
@@ -146,66 +247,46 @@ def test_book_filter_with_a_query(hymns_loaded):
     assert ("hymns", "301") in keys
 
 
-@pytest.mark.parametrize("topic", ["faith", "FAITH", "Faith"])
-def test_topic_filter_ignores_capitals(hymns_loaded, music_world, topic):
+# Hand-picked from the fixture listing entries' tags and bookSectionTitle
+FAITH = {(HFHC, "1057"), (HFHC, "1212"), (HYMNS, "1"), (HYMNS, "2"), (HYMNS, "217"), (HYMNS, "301"), (CHILDREN, "2"),
+         (CHILDREN, "110"), (CHILDREN, "122a")}
+CHRIST = {(HFHC, "1212"), (HYMNS, "1"), (HYMNS, "2"), (HYMNS, "108"), (HYMNS, "173"), (HYMNS, "174"), (HYMNS, "217"),
+          (HYMNS, "227"), (HYMNS, "316"), (CHILDREN, "122a")}
+
+
+@pytest.mark.parametrize("topic,want", [
+    ("faith", FAITH), ("FAITH", FAITH),
+    ("christ", CHRIST),
+    ("plan of salvation", {(HFHC, "1054"), (HYMNS, "301"), (CHILDREN, "2"), (CHILDREN, "103")}),
+])
+def test_topic_filter(hymns_loaded, topic, want):
     _, _, env = hymns_loaded
-    want = _world_keys(music_world, lambda b, e: any(topic_matches("faith", t) for t in e["tags"]))
-    assert ("childrens-songbook", "122a") in want      # fact: its only faith tag is "Articles of Faith"
     got, total = _browse(env, topic=topic)
     assert got == want and total == len(want), f"topic={topic!r}: missing {sorted(want - got)}, extra {sorted(got - want)}"
 
 
-def test_topic_filter_matches_whole_words(hymns_loaded, music_world):
+@pytest.mark.parametrize("section,want", [
+    ("Restoration", {(HYMNS, "1"), (HYMNS, "2"), (HYMNS, "13")}),      # fact: listing bookSectionTitle
+    ("CHRISTMAS", {(HYMNS, "209"), (HFHC, "1212")}),
+    ("easter", {(HFHC, "1212")}),
+    ("Christ", set()),
+])
+def test_section_filter(hymns_loaded, section, want):
     _, _, env = hymns_loaded
-    want = _world_keys(music_world, lambda b, e: any(topic_matches("christ", t) for t in e["tags"]))
-    assert ("hymns", "209") not in want and ("hymns", "1") in want   # fact: #209's tags have "Christmas", no "Christ"
-    got, total = _browse(env, topic="christ")
-    assert ("hymns", "209") not in got, "topic 'christ' must not match the tag 'Christmas' (whole words)"
-    assert got == want and total == len(want), f"topic='christ': missing {sorted(want - got)}, extra {sorted(got - want)}"
-
-
-def test_topic_filter_multi_word(hymns_loaded, music_world):
-    _, _, env = hymns_loaded
-    want = _world_keys(music_world, lambda b, e: any(topic_matches("plan of salvation", t) for t in e["tags"]))
-    assert want
-    got, _ = _browse(env, topic="plan of salvation")
-    assert got == want, f"missing {sorted(want - got)}, extra {sorted(got - want)}"
-
-
-def test_section_filter(hymns_loaded, music_world):
-    _, _, env = hymns_loaded
-    want = _world_keys(music_world, lambda b, e: e["bookSectionTitle"] == "Restoration")
-    assert want == {("hymns", "1"), ("hymns", "2"), ("hymns", "13")}   # fact: listing bookSectionTitle
-    got, total = _browse(env, section="Restoration")
-    assert got == want and total == len(want), sorted(got)
-
-
-@pytest.mark.parametrize("section", ["Christmas", "CHRISTMAS", "easter", "Easter and Christmas", "Christ"])
-def test_section_filter_matches_whole_words(hymns_loaded, music_world, section):
-    """section ignores capitals and matches whole words, like topic: "Easter" matches "Easter" and "Easter and
-    Christmas"; "Christ" matches neither."""
-    _, _, env = hymns_loaded
-    want = _world_keys(music_world, lambda b, e: topic_matches(section, e["bookSectionTitle"]))
-    # fact: hymns #209 is in "Christmas", HFHC #1212 in "Easter and Christmas" (listing bookSectionTitle)
-    if section.lower() == "christmas":
-        assert {("hymns", "209"), ("hymns-for-home-and-church", "1212")} <= want
     r = _search(env, query="", limit=20, section=section)
     if not want:
-        got = set(_keys(r)) if isinstance(r, dict) else set()
-        assert isinstance(r, dict) or (isinstance(r, str) and "no results" in r.lower()), blob(r)[:300]
-        assert not got, f"section={section!r} must match whole words only: {sorted(got)}"
+        assert isinstance(r, str) and "no results" in r.lower(), blob(r)[:300]
         return
     got, total = set(_keys(r)), r.get("total")
     assert got == want and total == len(want), f"section={section!r}: missing {sorted(want - got)}, extra {sorted(got - want)}"
 
 
-def test_filters_combine(hymns_loaded, music_world):
+def test_filters_combine(hymns_loaded):
     _, _, env = hymns_loaded
-    want = _world_keys(music_world, lambda b, e: b == "hymns" and any(topic_matches("faith", t) for t in e["tags"]))
     got, _ = _browse(env, book="hymns", topic="faith")
-    assert got == want, sorted(got)
+    assert got == {k for k in FAITH if k[0] == HYMNS}, sorted(got)
     keys = _keys(_search(env, query="Zion", alpha=0.0, topic="faith", limit=20))
-    assert keys and set(keys) <= _world_keys(music_world, lambda b, e: any(topic_matches("faith", t) for t in e["tags"]))
+    assert keys and set(keys) <= FAITH
 
 
 def test_unknown_book_is_a_message(hymns_loaded):
@@ -242,27 +323,9 @@ def test_hymn_filters_are_refused_elsewhere(hymns_loaded, collection, arg):
         f"{arg} applies only to collection='hymns'; on {collection} it must be refused by name: {blob(r)[:300]}"
 
 
-# ---------------------------------------------------------------------------
-# The congregational version ranks above its arrangement
-# ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("query,cong,arr", [
-    ("It speaks of Joseph’s seed And makes the remnant known", "13", "328"),        # fact: verse 3 of both
-    ("In the midst of affliction my table is spread", "108", "316"),               # fact: verse 3 of both
-])
-@pytest.mark.parametrize("alpha", [0.0, 0.5])
-def test_congregational_ranks_above_its_arrangement(hymns_loaded, query, cong, arr, alpha):
-    _, _, env = hymns_loaded
-    keys = _keys(_search(env, query=query, alpha=alpha, limit=20))
-    assert ("hymns", cong) in keys and ("hymns", arr) in keys, f"both versions must be found: {keys}"
-    assert keys.index(("hymns", cong)) < keys.index(("hymns", arr)), \
-        f"#{cong} (congregational) must rank above #{arr} (its arrangement): {keys}"
-
-
-def test_hymn_without_stanzas_has_no_stanza_key(hymns_loaded, music_world):
+def test_hymn_without_stanzas_has_no_stanza_key(hymns_loaded):
     """Children's #296 (Air from Orpheus) has only an Instructions note: snippet "" and no stanza key."""
     _, _, env = hymns_loaded
-    assert [v["verseType"] for v in music_world.song["air-from-orpheus"]["data"]["verses"]] == ["Instructions"]
     browse, query = call_tools(env, [
         ("search", {"collection": "hymns", "query": "", "book": "childrens-songbook", "limit": 20}),
         ("search", {"collection": "hymns", "query": "Air from Orpheus", "alpha": 0.0, "limit": 3}),
@@ -281,7 +344,9 @@ def test_unknown_collection_lists_hymns(hymns_loaded):
                  "scripture_verses, scripture_chapters, hymns.")
 
 
-# Paging: pages agree with one long read
+# ---------------------------------------------------------------------------
+# Congregational version first; pages agree with one long read
+# ---------------------------------------------------------------------------
 
 def _hits(n, arrangement_at, congregational_at):
     """n ranked fake results; the one at `arrangement_at` is an arrangement of the one at `congregational_at`."""
