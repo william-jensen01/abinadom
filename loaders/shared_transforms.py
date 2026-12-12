@@ -7,7 +7,10 @@ No DB-client dependencies — pure data transforms using stdlib and project mode
 """
 
 import logging
+import re
 import sys
+import unicodedata
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -50,31 +53,58 @@ def rich_metadata(meta: dict[str, Any]) -> dict[str, Any]:
 # =============================================================================
 
 
+def talk_vector_text(title: str | None, preview: str | None, kicker: str | None, topics: list[str] | None,
+                     stories: list[str] | None = None) -> str:
+    """Text embedded as the talk vector: title, blank line, preview, kicker, topics, story labels. Empty parts are
+    left out."""
+    text = title or ""
+    body = [line for line in (preview, kicker) if line]
+    if topics:
+        body.append(f"Topics: {', '.join(topics)}")
+    if stories:
+        body.append(f"Stories: {'; '.join(' '.join(label.split()) for label in stories)}")
+    if body:
+        text += "\n\n" + "\n".join(body)
+    return text
+
+
+UNCHECKED_STORY_PARAGRAPH = 0
+
+
 def prepare_talk_record(
     metadata: TalkMetadata,
     annotation_texts: list[str],
     embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
+    paragraphs: TalkParagraphs | None = None,
 ) -> tuple[str, dict[str, Any], str, list[float] | None]:
     """
     Transform a TalkMetadata into a (document, metadata, id, vector|None) tuple.
 
     Uses rich_metadata() so list fields (topics) are preserved as native Python lists.
+    The generated questions and stories become flat arrays: likely_questions
+    holds the question texts, stories the labels, story_paragraphs each story's paragraph.
+    A story's paragraph number is kept only when the story passes the quote check against
+    `paragraphs` (story_outcome() is "attached"); otherwise it is UNCHECKED_STORY_PARAGRAPH, so get_talk
+    never points at a paragraph the quote wasn't found in.
 
     Args:
         metadata:         Talk metadata output for this talk.
         annotation_texts: Text strings from annotation paragraphs (may be empty).
         embed_fn:         Optional callable (list[str]) -> list[list[float]]. When None, vector is None.
+        paragraphs:       The talk's paragraphs, for the story quote check.
 
     Returns:
         (document, metadata_dict, doc_id, vector|None)
     """
-    if metadata.talk_preview:
-        document = f"{metadata.title}\n\n{metadata.talk_preview}"
-    else:
-        document = metadata.title
-    if metadata.topics:
-        document += f"\nTopics: {', '.join(metadata.topics)}"
+    by_number = {p.paragraph_number: p for p in paragraphs.paragraphs} if paragraphs is not None else {}
+    document = talk_vector_text(metadata.title, metadata.talk_preview, metadata.kicker, metadata.topics,
+                                [st["label"] for st in metadata.stories])
     raw_meta = asdict(metadata)
+    raw_meta["likely_questions"] = [q["q"] for q in metadata.likely_questions]
+    raw_meta["stories"] = [st["label"] for st in metadata.stories]
+    raw_meta["story_paragraphs"] = [
+        st["paragraph"] if story_outcome(st, by_number) == "attached" else UNCHECKED_STORY_PARAGRAPH for st in metadata.stories
+    ]
     meta = rich_metadata(raw_meta)
     if annotation_texts:
         meta["annotations"] = "|".join(annotation_texts)
@@ -83,10 +113,98 @@ def prepare_talk_record(
     return document, meta, doc_id, vector
 
 
+def quote_text(s: str) -> str:
+    """Normalise text for the story-quote check.
+
+    The same rule the generation check used (scripts/talk_metadata/checks.py loose()):
+    format characters (Unicode category Cf: soft hyphens, zero-width spaces) are dropped,
+    curly quotes become straight, whitespace runs become one space.
+    Case and punctuation still have to match. On SCI 55 + sci55-pv1, 21,786 of the 21,789
+    quotes match exactly and the other 3 differ only in a curly apostrophe.
+    """
+    if not s.isascii():
+        s = "".join(c for c in s if c < "\x80" or unicodedata.category(c) != "Cf")
+        s = s.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def story_outcome(story: dict[str, Any], by_number: dict[int, Any]) -> str:
+    """Where a story's pointer lands: "attached" when its quote appears in its paragraph's text
+    (quote_text() on both sides), else "missing_paragraph", "annotation" or "quote_not_found".
+    by_number maps paragraph_number -> paragraph."""
+    para = by_number.get(story["paragraph"])
+    if para is None:
+        return "missing_paragraph"
+    if para.source_type == "annotation":
+        return "annotation"
+    if quote_text(story["quote"]) not in quote_text(para.text):
+        return "quote_not_found"
+    return "attached"
+
+
+def attach_talk_pointers(
+    metadata: TalkMetadata | None,
+    paragraphs: TalkParagraphs,
+    stats: Counter | None = None,
+) -> dict[int, dict[str, list[str]]]:
+    """
+    Map paragraph_number -> {"stories": [labels], "likely_questions": [questions]}.
+
+    A story attaches to its paragraph only when its quote appears in that paragraph's text
+    (quote_text() on both sides). A question attaches to its evidence paragraph. Pointers to
+    an annotation paragraph (no paragraph record) or to a paragraph that doesn't exist stay
+    on the talk only. Every pointer is counted in stats under "<stories|questions>_<outcome>",
+    outcome one of attached, quote_not_found, annotation, missing_paragraph.
+    """
+    attached: dict[int, dict[str, list[str]]] = {}
+    if metadata is None or not (metadata.stories or metadata.likely_questions):
+        return attached
+    stats = stats if stats is not None else Counter()
+    by_number = {p.paragraph_number: p for p in paragraphs.paragraphs}
+
+    def target(number: int, kind: str):
+        para = by_number.get(number)
+        if para is None:
+            stats[f"{kind}_missing_paragraph"] += 1
+        elif para.source_type == "annotation":
+            stats[f"{kind}_annotation"] += 1
+        else:
+            return para
+        return None
+
+    for st in metadata.stories:
+        outcome = story_outcome(st, by_number)
+        stats[f"stories_{outcome}"] += 1
+        if outcome == "attached":
+            attached.setdefault(st["paragraph"], {}).setdefault("stories", []).append(st["label"])
+    for q in metadata.likely_questions:
+        para = target(q["evidence"], "questions")
+        if para is None:
+            continue
+        stats["questions_attached"] += 1
+        attached.setdefault(para.paragraph_number, {}).setdefault("likely_questions", []).append(q["q"])
+    return attached
+
+
+def format_pointer_stats(stats: Counter) -> list[str]:
+    """Load-summary lines for attach_talk_pointers() counts (empty when nothing was counted)."""
+    lines = []
+    for kind in ("stories", "questions"):
+        outcomes = {k[len(kind) + 1:]: v for k, v in sorted(stats.items()) if k.startswith(kind + "_")}
+        if not outcomes:
+            continue
+        total = sum(outcomes.values())
+        attached = outcomes.pop("attached", 0)
+        missed = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in outcomes.items()) or "none"
+        lines.append(f"{kind.capitalize()} on paragraphs: {attached} of {total} attached (talk only: {missed})")
+    return lines
+
+
 def prepare_paragraph_records(
     paragraphs: TalkParagraphs,
     talk_metadata: TalkMetadata | None = None,
     embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
+    pointer_stats: Counter | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any], str, list[float] | None]], list[str]]:
     """
     Transform TalkParagraphs into records, splitting by source_type.
@@ -99,14 +217,19 @@ def prepare_paragraph_records(
         paragraphs:    Paragraph extraction output container.
         talk_metadata: Optional talk metadata. When provided, speaker_name,
             title, conference_year, and conference_month are injected into each
-            paragraph record's metadata.
+            paragraph record's metadata (with title_generated, true when that
+            title is the generated one), and the talk's stories and likely
+            questions that point at a paragraph are attached to it
+            (attach_talk_pointers).
         embed_fn:      Optional callable (list[str]) -> list[list[float]]. When None, vector is None.
+        pointer_stats: Optional Counter that attach_talk_pointers() adds its counts to.
 
     Returns:
         (list_of_records, annotation_texts)
     """
     records: list[tuple[str, dict[str, Any], str, list[float] | None]] = []
     annotation_texts: list[str] = []
+    pointers = attach_talk_pointers(talk_metadata, paragraphs, pointer_stats)
     for para in paragraphs.paragraphs:
         if para.source_type == "annotation":
             annotation_texts.append(para.text)
@@ -117,8 +240,10 @@ def prepare_paragraph_records(
         if talk_metadata is not None:
             meta["speaker_name"] = talk_metadata.speaker_name
             meta["title"] = talk_metadata.title
+            meta["title_generated"] = talk_metadata.title_generated
             meta["conference_year"] = talk_metadata.conference_year
             meta["conference_month"] = talk_metadata.conference_month
+        meta.update(pointers.get(para.paragraph_number, {}))
         doc_id = f"para_{para.paragraph_id}"
         vector = embed_fn([document])[0] if embed_fn is not None else None
         records.append((document, meta, doc_id, vector))
@@ -192,6 +317,7 @@ def prepare_talk_bundle(
     footnotes: TalkFootnotes,
     validation_report: ValidationReport,
     embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
+    pointer_stats: Counter | None = None,
 ) -> dict[str, list[tuple[str, dict[str, Any], str, list[float] | None]]]:
     """
     Prepare a complete set of Weaviate/Qdrant records for a single talk across all 4 collections.
@@ -212,6 +338,7 @@ def prepare_talk_bundle(
         footnotes:          Footnote extraction output.
         validation_report:  Validation output.
         embed_fn:           Optional callable (list[str]) -> list[list[float]]. When None, vector is None.
+        pointer_stats:      Optional Counter for the story/question attachment counts (attach_talk_pointers).
 
     Returns:
         dict with keys "talks", "paragraphs", "citations", "footnotes",
@@ -227,9 +354,9 @@ def prepare_talk_bundle(
 
     # Phase 1: prepare all records WITHOUT embedding (embed_fn=None)
     paragraph_records, annotation_texts = prepare_paragraph_records(
-        paragraphs, talk_metadata=metadata, embed_fn=None
+        paragraphs, talk_metadata=metadata, embed_fn=None, pointer_stats=pointer_stats
     )
-    talk_record = prepare_talk_record(metadata, annotation_texts, embed_fn=None)
+    talk_record = prepare_talk_record(metadata, annotation_texts, embed_fn=None, paragraphs=paragraphs)
     citation_records = prepare_citation_records(citations, embed_fn=None)
     footnote_records = prepare_footnote_records(footnotes, embed_fn=None)
 

@@ -5,7 +5,7 @@ Provides type-safe representation of talk metadata with validation.
 """
 
 from dataclasses import dataclass, field, asdict
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, TypedDict
 from datetime import datetime
 import sys
 from pathlib import Path
@@ -21,6 +21,18 @@ from utils.validators import (
     validate_speaker_name,
     validate_positive_int,
 )
+
+
+class LikelyQuestion(TypedDict):
+    q: str
+    evidence: int
+
+
+class Story(TypedDict):
+    label: str
+    kind: str
+    paragraph: int
+    quote: str
 
 
 @dataclass
@@ -73,10 +85,26 @@ class TalkMetadata:
     corpus: str = "E"
     speaker_role_id: Optional[int] = None
 
-    # Enriched metadata (from talk_metadata table)
     kicker: Optional[str] = None
     talk_preview: Optional[str] = None
     topics: List[str] = field(default_factory=list)
+
+    title_generated: bool = False
+    preview_generated: bool = False
+    kicker_generated: bool = False
+    topics_generated: bool = False
+    content_type: Optional[str] = None
+    church_title: Optional[str] = None
+    church_preview: Optional[str] = None
+    church_kicker: Optional[str] = None
+    church_topics: List[str] = field(default_factory=list)
+    generated_title: Optional[str] = None
+    generated_preview: Optional[str] = None
+    generated_kicker: Optional[str] = None
+    generated_topics: List[str] = field(default_factory=list)
+    likely_questions: List[LikelyQuestion] = field(default_factory=list)
+    stories: List[Story] = field(default_factory=list)
+    search_terms: List[str] = field(default_factory=list)
 
     start_page_num: Optional[int] = None
     end_page_num: Optional[int] = None
@@ -263,6 +291,22 @@ def create_talk_metadata_from_db_row(row: Dict[str, Any]) -> TalkMetadata:
         kicker=row.get("kicker"),
         talk_preview=row.get("talk_preview"),
         topics=row.get("topics", []),
+        title_generated=row.get("title_generated", False),
+        preview_generated=row.get("preview_generated", False),
+        kicker_generated=row.get("kicker_generated", False),
+        topics_generated=row.get("topics_generated", False),
+        content_type=row.get("content_type"),
+        church_title=row.get("church_title"),
+        church_preview=row.get("church_preview"),
+        church_kicker=row.get("church_kicker"),
+        church_topics=row.get("church_topics", []),
+        generated_title=row.get("generated_title"),
+        generated_preview=row.get("generated_preview"),
+        generated_kicker=row.get("generated_kicker"),
+        generated_topics=row.get("generated_topics", []),
+        likely_questions=row.get("likely_questions", []),
+        stories=row.get("stories", []),
+        search_terms=row.get("search_terms", []),
         start_page_num=row.get("start_page_num"),
         end_page_num=row.get("end_page_num"),
         # Extraction metadata (auto-populated)

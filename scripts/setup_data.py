@@ -5,10 +5,13 @@
     setup_data.py scriptures
     setup_data.py hymns
 
-talks       fetch_sci.py --version <N>, then build.py --version <N>, then prints the .env line SCI_DB_VERSION=<N>.
+talks       fetch_sci.py --version <N>, fetch_talk_metadata.py --version <N>, then build.py --version <N>, then prints
+            the .env line SCI_DB_VERSION=<N>.
             N is --version, `latest` (the newest release on the site, found as fetch_sci.py finds it) or, without
             --version, SCI_DB_VERSION (else 55). --force goes to build.py only, to overwrite an existing build; it
-            does not download the release again (that is fetch_sci.py --force).
+            does not download either release again (that is fetch_sci.py / fetch_talk_metadata.py --force).
+            fetch_talk_metadata.py installs the generated talk metadata for N, else the newest earlier release, else
+            nothing (the build then runs without it); TALK_METADATA_BASE_URL / TALK_METADATA_API_URL override its URLs.
             After the build, warns when the build report lists SCI talks that have no Church data.
 scriptures  fetch_scriptures.py, then build_scriptures.py.
 hymns       fetch_hymns.py, then build_hymns.py (links are resolved against scripture.db, so build that first).
@@ -60,6 +63,9 @@ def talks(args) -> int:
     code = step("fetch_sci.py", "--version", n, "--base-url", args.base_url)
     if code:
         return code
+    code = step("fetch_talk_metadata.py", "--version", n)
+    if code:
+        return code
     code = step("build.py", "--version", n, *(["--force"] if args.force else []))
     if code:
         return code
@@ -87,7 +93,7 @@ def hymns(_args) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Prepare one category of data per run (never loads Weaviate).")
     sub = ap.add_subparsers(dest="category", required=True)
-    t = sub.add_parser("talks", help="fetch an SCI release and build the talk dbs from it")
+    t = sub.add_parser("talks", help="fetch an SCI release and its talk metadata, and build the talk dbs from them")
     t.add_argument("--version", type=fetch_sci.version_arg,
                    help="release number, or 'latest' to find the newest (default: SCI_DB_VERSION, else 55)")
     t.add_argument("--base-url", default=fetch_sci.DEFAULT_BASE_URL,

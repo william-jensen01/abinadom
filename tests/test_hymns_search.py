@@ -222,7 +222,8 @@ def test_unknown_book_is_a_message(hymns_loaded):
 @pytest.mark.parametrize("arg,value", [("speaker", "Holland"), ("year", 2020), ("season", "April"),
                                        ("session", "Sun AM"), ("cites_scripture", True), ("year_from", 2000),
                                        ("year_to", 2010), ("volume", "Book of Mormon"), ("chapter", 1),
-                                       ("variant", "jst"), ("group_by_talk", True)])
+                                       ("variant", "jst"), ("group_by_talk", True),
+                                       ("content_type", "sermon")])
 def test_other_collections_parameters_are_refused(hymns_loaded, arg, value):
     _, _, env = hymns_loaded
     r = _search(env, query="faith", **{arg: value})
