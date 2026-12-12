@@ -27,8 +27,8 @@ SEARCH_NOT_AVAILABLE = (
     "run_hymns_pipeline.py). get_hymn and the other tools are unaffected."
 )
 DEFAULT_ALPHA = 0.4
-# Results past the requested page that are read too, so a congregational version just below the page can still be
-# placed above its arrangement.
+# How far below its arrangement a congregational version may rank and still be moved up to just above it. Search
+# reads this many results past the requested page, so every page sees the same order.
 REORDER_WINDOW = 20
 
 
@@ -141,21 +141,28 @@ def best_stanza(query: str, stanzas: list[dict]) -> dict:
     return stanzas[max(range(len(stanzas)), key=lambda i: (scores[i], -i))]
 
 
-def _congregational_first(objects: list) -> list:
-    """Each arrangement directly after its congregational version, when both are among the results."""
-    by_key = {(o.properties["book"], o.properties["number"]): o for o in objects}
+def congregational_first(objects: list) -> list:
+    """The results with each arrangement directly after its congregational version when that ranks at most
+    REORDER_WINDOW places below it. The first n places depend only on the first n + REORDER_WINDOW results, so pages
+    read with that many extra results agree with each other."""
+    rank = {(o.properties["book"], o.properties["number"]): i for i, o in enumerate(objects)}
     out, placed = [], set()
-    for o in objects:
+    for i, o in enumerate(objects):
         key = (o.properties["book"], o.properties["number"])
         if key in placed:
             continue
         of = tuple((o.properties.get("arrangement_of") or "").split("/", 1))
-        if of in by_key and of not in placed:
-            out.append(by_key[of])
+        if of not in placed and i < rank.get(of, -1) <= i + REORDER_WINDOW:
+            out.append(objects[rank[of]])
             placed.add(of)
         out.append(o)
         placed.add(key)
     return out
+
+
+def page(objects: list, offset: int, limit: int) -> list:
+    """One page of ranked results, read as the first offset + limit + REORDER_WINDOW of them."""
+    return congregational_first(objects[:offset + limit + REORDER_WINDOW])[offset:offset + limit]
 
 
 def _format(props: dict, query: str, relevance=None, score_type=None) -> dict:
@@ -218,7 +225,7 @@ def search(client, query: str, *, book=None, topic=None, section=None, alpha=Non
         result = col.query.hybrid(query=query, vector=query_vector, alpha=alpha, target_vector="default",
                                   return_metadata=MetadataQuery(score=True), **window, **keyword)
         score = ("hybrid_fusion", lambda m: m.score)
-    objects = _congregational_first(result.objects)[offset:offset + limit]
+    objects = page(result.objects, offset, limit)
     if not objects:
         return "No results found."
     results = [_format(o.properties, query, relevance=score[1](o.metadata), score_type=score[0]) for o in objects]
