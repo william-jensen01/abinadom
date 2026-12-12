@@ -26,6 +26,7 @@ __pycache__/
 !skills/**/*.json
 !skills/**/*.txt
 db/sci/
+db/talk-metadata/
 data/
 output/
 tasks/

@@ -77,6 +77,7 @@ from config.pipeline_config import (
 )
 from config.embedding import resolve_embedding_url, get_embedding_function
 from db.scripture import open_scripture_db
+from loaders.shared_transforms import UNCHECKED_STORY_PARAGRAPH
 from tools import scripture_tools
 from tools.scripture_tools import NOT_AVAILABLE as SCRIPTURE_NOT_AVAILABLE, ScriptureStore
 
@@ -104,9 +105,8 @@ class AppContext:
 
 
 # Per-collection property extractor: maps collection key -> text snippet from Weaviate properties.
-# Paragraphs have a 'text' field. Talks, citations, and footnotes use different property names.
+# Talk results have no snippet (their preview, kicker and topics are separate fields).
 _SNIPPET_PROP = {
-    "talks": lambda p: (p.get("title", "") + ("\n\n" + p.get("talk_preview", "") if p.get("talk_preview") else "")),
     "paragraphs": lambda p: p.get("text", ""),
     "citations": lambda p: p.get("context_window", "") or p.get("citation_text_raw", ""),
     "footnotes": lambda p: p.get("context_window", "") or p.get("footnote_text_raw", ""),
@@ -120,6 +120,8 @@ _SORT_PROP = {
     "talks": "talk_date",
     "paragraphs": "conference_year",
 }
+
+CONTENT_TYPES = ("sermon", "brief_remarks", "report", "read_for_speaker", "prayer", "sustaining", "other")
 
 
 # ---------------------------------------------------------------------------
@@ -228,10 +230,11 @@ def _scripture_status(client, scripture: ScriptureStore | None) -> tuple[bool, d
 # ---------------------------------------------------------------------------
 
 
-def _build_weaviate_filters(year, season, speaker, *, session=None, cites_scripture=None, year_from=None, year_to=None):
+def _build_weaviate_filters(year, season, speaker, *, session=None, cites_scripture=None, year_from=None, year_to=None,
+                            content_type=None):
     """
     Build a combined Weaviate Filter from optional year, season, speaker, session,
-    cites_scripture, year_from, and year_to params.
+    cites_scripture, year_from, year_to and content_type (talks only) params.
 
     Returns None when no filters are provided. All filters use native
     Weaviate property filters — no post-filter workaround needed.
@@ -251,6 +254,8 @@ def _build_weaviate_filters(year, season, speaker, *, session=None, cites_script
         conditions.append(Filter.by_property("conference_year").greater_or_equal(year_from))
     if year_to:
         conditions.append(Filter.by_property("conference_year").less_or_equal(year_to))
+    if content_type:
+        conditions.append(Filter.by_property("content_type").equal(content_type))
     if not conditions:
         return None
     result = conditions[0]
@@ -266,38 +271,57 @@ def _format_search_result(
     relevance=None,
     score_type=None,
     distance=None,
+    talk=False,
 ) -> dict:
     """
     Build the public result dict from a document snippet + Weaviate properties.
 
-    Base fields (always present): snippet, speaker_name, title, conference_year,
-    conference_month, talk_id.
-    Optional fields (present only when passed): relevance, score_type, distance.
-    Conditional metadata: topics (non-empty list), citation_count (non-None int).
-
-    Snippet fallback: if document is empty/whitespace, falls back to meta title.
+    Paragraph, citation and footnote results: snippet (the document; the title when it is empty), speaker_name,
+    title, conference_year, conference_month, talk_id.
+    Talk results (talk=True) have no snippet: title, speaker_name, conference fields, talk_id, then content_type,
+    preview, kicker, topics and stories, each only when present.
+    A generated value carries its flag right after it, only when true: title_generated, preview_generated,
+    kicker_generated, topics_generated. Story labels are always generated: stories (talk results: the talk's
+    labels; paragraph results: the labels pointing at that paragraph) comes with stories_generated: true.
+    Optional fields (present only when passed): relevance, score_type, distance. citation_count when not None.
+    Questions, search terms and the church_*/generated_* values are never returned.
 
     D-04: NO pipeline-internal fields (paragraph_id, word_count, text, text_raw,
     source_type, speaker_id, conference_id, etc.).
     """
-    snippet = document if (document and document.strip()) else meta.get("title", "")
-    result = {
-        "snippet": snippet,
+    result = {}
+    if not talk:
+        result["snippet"] = document if (document and document.strip()) else meta.get("title", "")
+    result["title"] = meta.get("title", "")
+    if meta.get("title_generated") is True:
+        result["title_generated"] = True
+    result.update({
         "speaker_name": meta.get("speaker_name", ""),
-        "title": meta.get("title", ""),
         "conference_year": int(meta.get("conference_year", 0)),
         "conference_month": meta.get("conference_month", ""),
         "talk_id": f"talk_{int(meta.get('talk_id', 0))}",
-    }
+    })
     if relevance is not None:
         result["relevance"] = relevance
     if score_type is not None:
         result["score_type"] = score_type
     if distance is not None:
         result["distance"] = distance
-    # Optional metadata — only when present and non-empty
+    if talk and meta.get("content_type"):
+        result["content_type"] = meta["content_type"]
+    fields = [("preview", "talk_preview", "preview_generated"), ("kicker", "kicker", "kicker_generated")] if talk else []
+    for out_key, prop, flag in fields:
+        if meta.get(prop):
+            result[out_key] = meta[prop]
+            if meta.get(flag) is True:
+                result[flag] = True
     if meta.get("topics") and isinstance(meta["topics"], list):
         result["topics"] = list(meta["topics"])
+        if talk and meta.get("topics_generated") is True:
+            result["topics_generated"] = True
+    if meta.get("stories") and isinstance(meta["stories"], list):
+        result["stories"] = [" ".join(label.split()) for label in meta["stories"]]
+        result["stories_generated"] = True
     if "citation_count" in meta and meta["citation_count"] is not None:
         result["citation_count"] = int(meta["citation_count"])
     return result
@@ -345,6 +369,9 @@ MCP_INSTRUCTIONS = (
     "footnotes, the JST). Look in the database before answering from training data; if you "
     "add something from your own knowledge, say so. Put quotation marks only around text a tool "
     "returned, and give the speaker, talk title, month and year with every quote from a talk. "
+    "Values flagged *_generated (story labels always; titles marked \"(descriptive title)\" or a "
+    "\"generated summary\" preview) were written by a model to help search: present them as summaries, "
+    "never as the Church's words. "
     "Tools: search (hybrid semantic and keyword search over talks, their paragraphs, citations "
     "and footnotes, and scripture verses and chapters; talk text is in the paragraphs, so search "
     "paragraphs for wording), get_talk (full text of a talk), get_talk_citations (scriptures one "
@@ -442,6 +469,7 @@ async def search(
     volume: str | None = None,
     chapter: int | None = None,
     variant: str | None = None,
+    content_type: str | None = None,
     ctx: Context = None,
 ) -> str:
     """Search LDS General Conference content by meaning.
@@ -451,6 +479,15 @@ async def search(
     Use collection='scripture_verses' to search the scripture text itself (KJV wording
     matters, so alpha=0.0 gives exact-phrase keyword search) and 'scripture_chapters'
     to find which chapter is about a topic.
+
+    Talk results carry title, preview, kicker, topics, stories and content_type (each when known), no snippet.
+    The title, preview, kicker and topics may be generated (written by a model, not the Church): each is then
+    followed by title_generated, preview_generated, kicker_generated or topics_generated (present only when true).
+    stories are short labels of the stories the talk tells, always generated (stories_generated: true).
+    Paragraph results carry the paragraph text as snippet, their talk's title (title_generated: true when it is
+    a descriptive title for a talk the Church calls "Untitled"), and the generated labels of any story told in
+    that paragraph (stories, stories_generated: true). Present generated values as summaries, never as the
+    Church's words; quote only snippets.
 
     Args:
         query: Natural language search query.
@@ -470,6 +507,10 @@ async def search(
         year_from: Optional inclusive lower bound on conference_year.
         year_to: Optional inclusive upper bound on conference_year.
         query_properties: Optional list of property names to restrict BM25/hybrid keyword matching.
+            To find a story or a question rather than exact wording, search paragraphs with
+            ["stories"] (generated story labels) or ["likely_questions"] (generated questions the
+            paragraph answers; not returned); talks also have "search_terms" (not returned). Default search
+            barely weighs these fields, so name them when that is what you are looking for.
         offset: Number of results to skip for pagination (default 0).
         sort_by: Sort order for browse path only — 'date_desc' (newest first) or 'date_asc' (oldest first).
         results_per_talk: Max passages per talk when group_by_talk=True (default 3, max 10).
@@ -477,6 +518,9 @@ async def search(
         volume: Scripture collections only. Volume title or short name ("Book of Mormon", "bofm").
         chapter: Scripture collections only. Chapter or section number.
         variant: scripture_verses only. "standard" (default), "jst" or "both".
+        content_type: talks only. Keep only talks of this kind: "sermon", "brief_remarks", "report",
+            "read_for_speaker" (a talk read by someone else), "prayer", "sustaining" or "other". Default: all
+            talks. It describes a whole talk, so any other collection returns an error message.
     """
     app: AppContext = ctx.lifespan_context["app"]
 
@@ -492,6 +536,12 @@ async def search(
         return "speaker, year, season, session, cites_scripture and year_from/to apply only to talk collections."
     if scripture_key == "chapters" and variant is not None:
         return "variant applies only to the scripture_verses collection."
+
+    if content_type is not None:
+        if collection != "talks":
+            return "content_type applies only to the talks collection."
+        if content_type not in CONTENT_TYPES:
+            return f"Unknown content_type '{content_type}'. Valid: {', '.join(CONTENT_TYPES)}."
 
     if group_by_talk and collection != "paragraphs":
         return "group_by_talk is only supported for the paragraphs collection."
@@ -516,9 +566,14 @@ async def search(
             cites_scripture=cites_scripture,
             year_from=year_from,
             year_to=year_to,
+            content_type=content_type,
         )
+        if collection == "talks":
+            fmt = lambda snippet, props, **kw: _format_search_result(snippet, props, talk=True, **kw)  # noqa: E731
     col = app.client.collections.use(col_name)
     snippet_fn = _SNIPPET_PROP.get(collection, lambda p: "")
+    if content_type is not None and "content_type" not in {p.name for p in col.config.get().properties}:
+        return "content_type is not available: the talks were loaded without the generated talk metadata."
 
     # Compute total count for pagination envelope (best-effort; None on failure)
     total = None
@@ -542,7 +597,7 @@ async def search(
         if sort_by is not None and sort_prop is None:
             return f"sort_by is not supported for the '{collection}' collection (no chronological field). Use 'talks' or 'paragraphs'."
         if weaviate_filter is None and sort_prop is None:
-            return "Provide a query, at least one filter (speaker, year, year_from/to, season, session, cites_scripture), or sort_by."
+            return "Provide a query, at least one filter (speaker, year, year_from/to, season, session, cites_scripture, content_type), or sort_by."
         sort_arg = None
         if sort_prop is not None:
             sort_arg = Sort.by_property(sort_prop, ascending=(sort_by == "date_asc"))
@@ -725,6 +780,14 @@ async def get_talk(
 
     Use search to find a talk_id first, then call this to retrieve full text.
 
+    Output: header lines (Speaker, Title, Conference, Session, then Content type and Preview when known), a
+    blank line, a "Stories: <label> (¶n); ..." line and a blank line when the talk has stories, then the
+    paragraphs, separated by blank lines, each starting with its number "¶n ".
+    The title, preview and story labels may be generated (written by a model, not the Church): a generated
+    title is marked "(descriptive title)", a generated preview is labelled "Preview (generated summary):",
+    and the story labels are always generated. A story shows its ¶ only when its quote was found in that
+    paragraph. Present generated text as summaries, never as the Church's words; quote only the paragraph text.
+
     Args:
         talk_id: Talk identifier (e.g. "talk_8820" or "8820").
     """
@@ -740,12 +803,22 @@ async def get_talk(
         return f"No talk found with ID '{talk_id}'."
 
     tm = talk_obj.properties
-    header = (
-        f"Speaker: {tm.get('speaker_name', '')}\n"
-        f"Title: {tm.get('title', '')}\n"
-        f"Conference: {tm.get('conference_month', '')} {tm.get('conference_year', '')}\n"
-        f"Session: {tm.get('session_description', '')}"
-    )
+    title = tm.get("title", "") + (" (descriptive title)" if tm.get("title_generated") is True else "")
+    header_lines = [
+        f"Speaker: {tm.get('speaker_name', '')}",
+        f"Title: {title}",
+        f"Conference: {tm.get('conference_month', '')} {tm.get('conference_year', '')}",
+        f"Session: {tm.get('session_description', '')}",
+    ]
+    if tm.get("content_type"):
+        header_lines.append(f"Content type: {tm['content_type']}")
+    if tm.get("talk_preview"):
+        label = "Preview (generated summary)" if tm.get("preview_generated") is True else "Preview"
+        header_lines.append(f"{label}: " + " ".join(tm["talk_preview"].split()))
+    header = "\n".join(header_lines)
+    stories = _stories_line(tm.get("stories"), tm.get("story_paragraphs"))
+    if stories:
+        header += "\n\n" + stories
 
     paras_col = app.client.collections.use(WEAVIATE_COLLECTION_NAMES["paragraphs"])
     para_result = paras_col.query.fetch_objects(
@@ -757,8 +830,27 @@ async def get_talk(
     if not para_result.objects:
         return f"No paragraphs found for talk_id '{talk_id}'."
 
-    body = "\n\n".join(obj.properties.get("text", "") for obj in para_result.objects)
+    body = "\n\n".join(_numbered(obj.properties) for obj in para_result.objects)
     return f"{header}\n\n{body}"
+
+
+def _numbered(props: dict) -> str:
+    """A paragraph's text prefixed "¶n " with its paragraph_number (no prefix when it has none)."""
+    number = props.get("paragraph_number")
+    text = props.get("text", "")
+    return f"¶{number} {text}" if number is not None else text
+
+
+def _stories_line(labels, paragraphs) -> str:
+    """'Stories: <label> (¶n); ...' from the talk's parallel stories/story_paragraphs arrays; '' when none."""
+    if not labels:
+        return ""
+    paragraphs = list(paragraphs or [])
+    items = []
+    for i, label in enumerate(labels):
+        number = paragraphs[i] if i < len(paragraphs) else UNCHECKED_STORY_PARAGRAPH
+        items.append(" ".join(label.split()) if number == UNCHECKED_STORY_PARAGRAPH else f"{' '.join(label.split())} (¶{number})")
+    return "Stories: " + "; ".join(items)
 
 
 # ---------------------------------------------------------------------------
@@ -838,6 +930,10 @@ async def find_by_scripture(
         verse_end: Optional ending verse (inclusive). Defaults to verse_start when
             verse_start is provided but verse_end is omitted (single-verse lookup).
         limit: Maximum number of citation hits to return (default 10).
+
+    Returns a JSON list of {speaker_name, title, conference_year, talk_id, scripture_ref, context_window}, plus
+    title_generated: true when the talk's title was written by a model (a descriptive title for a talk the
+    Church calls "Untitled"); present it as a description, not the Church's title.
     """
     app: AppContext = ctx.lifespan_context["app"]
 
@@ -878,16 +974,17 @@ async def find_by_scripture(
         props = obj.properties
         talk_id_int = int(props.get("talk_id", 0))
         talk = talk_map.get(talk_id_int, {})
-        results.append(
-            {
-                "speaker_name": talk.get("speaker_name", ""),
-                "title": talk.get("title", ""),
-                "conference_year": int(talk.get("conference_year", 0)),
-                "talk_id": f"talk_{talk_id_int}",
-                "scripture_ref": props.get("scripture_ref", ""),
-                "context_window": props.get("context_window", ""),
-            }
-        )
+        entry = {
+            "speaker_name": talk.get("speaker_name", ""),
+            "title": talk.get("title", ""),
+            "conference_year": int(talk.get("conference_year", 0)),
+            "talk_id": f"talk_{talk_id_int}",
+            "scripture_ref": props.get("scripture_ref", ""),
+            "context_window": props.get("context_window", ""),
+        }
+        if talk.get("title_generated") is True:
+            entry["title_generated"] = True
+        results.append(entry)
 
     return json.dumps(results, ensure_ascii=False, indent=2)
 
@@ -909,6 +1006,9 @@ async def corpus_stats(
         group_by: Optional property name to group by (e.g. "speaker_name", "conference_year", "conference_month";
             for the scripture collections "volume" or "book", and "variant" or "has_jst" on scripture_verses).
         limit: Maximum number of groups to return when group_by is set (default 20).
+
+    On talks, title, topics and the other talk values hold the best value, which may be generated (written by a
+    model, not the Church); group_by="topics_generated" or "title_generated" separates them.
 
     For the scripture collections a grouped result also carries "total" (all objects) and, when some objects
     have no value for group_by (e.g. front-matter pages in scripture_chapters have no book), "ungrouped".

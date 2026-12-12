@@ -69,3 +69,6 @@ CHROMADB_COLLECTION_NAMES = {
     "citations": "conference_talk_citations",
     "footnotes": "conference_talk_footnotes",
 }
+
+TALK_METADATA_PROMPT_VERSION = 1
+TALK_METADATA_RELEASE_PREFIX = "talk-metadata-generated"

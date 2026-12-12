@@ -112,7 +112,7 @@ docker compose run --rm tools scripts/setup_data.py talks --version 55
 docker compose run --rm tools scripts/setup_data.py talks --version latest   # or: the newest release on the site
 ```
 
-It runs `fetch_sci.py` to download the release, then `build.py` for that release, and ends by printing the line for `.env`, for example `SCI_DB_VERSION=55`: set `SCI_DB_VERSION` in `.env` to what it prints. Without `--version` it uses `SCI_DB_VERSION` (default `55`). Add `--force` to overwrite an existing build (it does not download the release again). It never touches Weaviate; loading is Step 5.
+It runs `fetch_sci.py` to download the release, `fetch_talk_metadata.py` to download the generated talk metadata for it, then `build.py` for that release, and ends by printing the line for `.env`, for example `SCI_DB_VERSION=55`: set `SCI_DB_VERSION` in `.env` to what it prints. Without `--version` it uses `SCI_DB_VERSION` (default `55`). Add `--force` to overwrite an existing build (it does not download either release again). It never touches Weaviate; loading is Step 5.
 
 The finished files appear as `db/core.<N>.db` and `db/content.<N>.db`, with `db/build_report.<N>.json` beside them (rebuilding overwrites it). See [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md) for what `build` does.
 
@@ -123,6 +123,7 @@ About the release download:
 - Releases come from `https://scriptures.byu.edu/sci.<N>.zip`; the site has no index. `latest` starts at the higher of `SCI_DB_VERSION` (default `55`) and the newest release already in `db/sci/`, tries the next three numbers past the newest one found, and stops after three misses in a row. There was never a release 54.
 - The release is installed in `db/sci/` as `core.<N>.db`, `content.<N>.db`, `lucene.<N>/` (the release's search index: kept, but nothing uses it) and `sci.<N>.json` (a download record). Other releases there are left alone, and the build never modifies any of it.
 - Re-running downloads nothing unless the release changed on the site (it compares the ETag in `sci.<N>.json`). A release you put in `db/sci/` by hand, without a record, is kept as it is. `fetch_sci.py --force` downloads it again.
+- The generated talk metadata comes from this repository's public GitHub release `talk-metadata-generated-sci<N>-pv<V>` and is installed in `db/talk-metadata/`. Right after a new SCI release there is none for `<N>` yet, so the newest earlier one is installed and the new talks go without until it is published; with none at all, the build runs without it. An installed release is never downloaded again (`fetch_talk_metadata.py --force` does).
 - A failed or cut-off download, or a zip that does not look right, leaves `db/sci/` as it was.
 
 The same work as separate steps:
@@ -303,6 +304,8 @@ docker compose run --rm tools scripts/verify_weaviate_scripture.py --db /data/sc
 mv db/scripture.new.db db/scripture.db
 docker compose up -d --force-recreate mcp-server                 # picks up the new SCI_DB_VERSION
 ```
+
+When the talk metadata for `<N>` is published later, run `setup_data.py talks --version <N> --force` and `run_pipeline.py --force` again.
 
 The same applies here: until the container is recreated, the running server answers talk queries with the reloaded Weaviate objects and the old `core.<N>.db`/`content.<N>.db`. See [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md) for what each command does.
 

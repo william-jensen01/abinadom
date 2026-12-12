@@ -11,6 +11,7 @@ Tests cover:
 - Talk metadata edge cases via in-memory SQLite (QUAL-05)
 """
 
+import json
 import unittest
 import sqlite3
 import sys
@@ -737,6 +738,111 @@ class TestTopicsField(unittest.TestCase):
         metadata = extract_talk_metadata(result)
         self.assertEqual(sorted(metadata.topics), ["Atonement", "Faith"])
         conn.close()
+
+
+TALK_GENERATED_DDL = """CREATE TABLE talk_generated (
+  talk_id INTEGER PRIMARY KEY,
+  title TEXT, title_generated INTEGER NOT NULL,
+  talk_preview TEXT, preview_generated INTEGER NOT NULL,
+  kicker TEXT, kicker_generated INTEGER NOT NULL,
+  topics TEXT, topics_generated INTEGER NOT NULL,
+  content_type TEXT NOT NULL,
+  church_title TEXT, church_preview TEXT, church_kicker TEXT,
+  church_topics TEXT NOT NULL,
+  generated_title TEXT, generated_preview TEXT, generated_kicker TEXT,
+  generated_topics TEXT NOT NULL,
+  likely_questions TEXT NOT NULL, stories TEXT NOT NULL, search_terms TEXT NOT NULL,
+  release TEXT NOT NULL
+)"""
+
+
+class TestTalkGenerated(unittest.TestCase):
+    """The extractor's LEFT JOIN on talk_generated."""
+
+    def setUp(self):
+        self.conn = _build_in_memory_db(
+            talk_rows=[
+                (1, 'G', None, 'Untitled', '1971-04-05', 1, None, None, None, None, None),
+                (2, 'G', None, 'Faith', '1971-04-05', 1, None, None, None, None, None),
+            ],
+            speaker_rows=[(1, 'John', 'Doe', 'JD', '', 'Doe, John')],
+            conference_rows=[(1, 'April 1971', 'A71', 1971, 1, '1971-04-01')],
+            session_rows=[(1, 'Saturday Morning', 'SM', '1971-04-04', 1, 1)],
+            conf_talk_rows=[(1, 1, 1, 5, 1), (2, 1, 6, 9, 2)],
+            talk_metadata_rows=[(1, None, None, None, None, 'Opening lines.', None),
+                                (2, None, None, None, 'A Church kicker.', 'Church summary.', None)],
+        )
+        self.conn.execute("INSERT INTO conference_topic VALUES (1, 'Faith')")
+        self.conn.execute("INSERT INTO talk_topic VALUES (2, 1)")
+        self.db = InMemoryDatabase(self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+
+    def _add_generated_row(self):
+        self.conn.execute(TALK_GENERATED_DDL)
+        self.conn.execute(
+            "INSERT INTO talk_generated VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, 'Trusting inspired leaders', 1, 'A generated summary.', 1, 'A key line.', 1,
+             json.dumps(['inspiration']), 1, 'sermon', 'Untitled', 'Opening lines.', None,
+             json.dumps(['church topic as built']),
+             'Trusting inspired leaders', 'A generated summary.', 'A key line.', json.dumps(['inspiration']),
+             json.dumps([{"q": "Why trust?", "evidence": 3}]),
+             json.dumps([{"label": "the sugar factory", "kind": "historical", "paragraph": 2, "quote": "We will"}]),
+             json.dumps(['sugar factory']), 'talk-metadata-generated-sci55-pv1'),
+        )
+
+    def _extract(self, talk_id):
+        from extractors.talk_metadata import fetch_talk_by_id, extract_talk_metadata
+        return extract_talk_metadata(fetch_talk_by_id(self.db, talk_id))
+
+    def _assert_church_values(self, m, title, preview, kicker, topics):
+        self.assertEqual((m.title, m.talk_preview, m.kicker, m.topics), (title, preview, kicker, topics))
+        self.assertEqual((m.church_title, m.church_preview, m.church_kicker), (title, preview, kicker))
+        self.assertEqual(m.church_topics, topics)
+        self.assertEqual((m.generated_title, m.generated_preview, m.generated_kicker, m.generated_topics),
+                         (None, None, None, []))
+        self.assertFalse(m.title_generated or m.preview_generated or m.kicker_generated or m.topics_generated)
+        self.assertIsNone(m.content_type)
+        self.assertEqual((m.likely_questions, m.stories, m.search_terms), ([], [], []))
+
+    def test_missing_table_reads_as_no_rows(self):
+        from extractors.talk_metadata import has_talk_generated
+        self.assertFalse(has_talk_generated(self.db))
+        self._assert_church_values(self._extract(1), 'Untitled', 'Opening lines.', None, [])
+
+    def test_empty_table_reads_as_no_rows(self):
+        self.conn.execute(TALK_GENERATED_DDL)
+        self._assert_church_values(self._extract(2), 'Faith', 'Church summary.', 'A Church kicker.', ['Faith'])
+
+    def test_row_gives_best_values_flags_and_generated_fields(self):
+        self._add_generated_row()
+        m = self._extract(1)
+        self.assertEqual(m.title, 'Trusting inspired leaders')
+        self.assertEqual(m.talk_preview, 'A generated summary.')
+        self.assertEqual(m.kicker, 'A key line.')
+        self.assertEqual(m.topics, ['inspiration'])
+        self.assertTrue(m.title_generated and m.preview_generated and m.kicker_generated and m.topics_generated)
+        self.assertEqual(m.content_type, 'sermon')
+        self.assertEqual((m.church_title, m.church_preview, m.church_kicker), ('Untitled', 'Opening lines.', None))
+        self.assertEqual(m.church_topics, ['church topic as built'])
+        self.assertEqual((m.generated_title, m.generated_preview, m.generated_kicker, m.generated_topics),
+                         ('Trusting inspired leaders', 'A generated summary.', 'A key line.', ['inspiration']))
+        self.assertEqual(m.likely_questions, [{"q": "Why trust?", "evidence": 3}])
+        self.assertEqual(m.stories[0]["paragraph"], 2)
+        self.assertEqual(m.search_terms, ['sugar factory'])
+        self.assertTrue(m.validate_against_schema()[0])
+
+    def test_talk_without_row_keeps_church_values(self):
+        self._add_generated_row()
+        self._assert_church_values(self._extract(2), 'Faith', 'Church summary.', 'A Church kicker.', ['Faith'])
+
+    def test_fetch_all_talks_joins_too(self):
+        from extractors.talk_metadata import fetch_all_talks, extract_talk_metadata
+        self._add_generated_row()
+        by_id = {r["talk_id"]: extract_talk_metadata(r) for r in fetch_all_talks(self.db)}
+        self.assertTrue(by_id[1].title_generated)
+        self.assertFalse(by_id[2].title_generated)
 
 
 def _build_in_memory_db(

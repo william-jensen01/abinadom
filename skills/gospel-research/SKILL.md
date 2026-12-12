@@ -14,7 +14,9 @@ outside conference. Every answer about what a talk or a scripture says starts fr
 - **Database before memory.** Call a tool before saying what a talk or verse says. If you then add something from
   your own knowledge, say so in so many words ("from my general knowledge, not the database").
 - **Quote only returned text.** Quotation marks go around text a tool returned in this conversation, nothing else.
-  Give speaker, title, and month and year with every quote from a talk.
+  Give speaker, title, and month and year with every quote from a talk. A talk's preview, kicker, topics, story
+  labels and a "(descriptive title)" may be generated (flagged `*_generated` in `search`): present them as
+  summaries, never as the Church's or the speaker's words, and quote only paragraph text.
 - **Read before you characterise.** A paragraph snippet is one paragraph. Before you state what a talk argues, or
   that a speaker held a view, read the talk with `get_talk`.
 - **A result is not a match.** `search` with a query and any alpha above 0 fills the page (up to `limit`) whenever
@@ -41,7 +43,7 @@ study-scripture-passage skill; for helping someone prepare their own talk or les
 
 | You need | Use | Not |
 |---|---|---|
-| Wording or an idea inside talks | `search` on `paragraphs` | `collection="talks"`: a talk is indexed by its title, preview and topics, never its text, and before about 1971 by its title alone |
+| Wording or an idea inside talks | `search` on `paragraphs` | `collection="talks"`: a talk is indexed by its title, preview, kicker and topics, and by keyword also by generated questions, story labels and search terms, never its text |
 | Every talk by a speaker, or how many | `search(query="", speaker="...", collection="talks", sort_by="date_asc")`: `total` is the exact count, `offset` pages | `corpus_stats`, which has no filters |
 | Who cited a verse, with the words around the citation | `find_by_scripture` | |
 | Every talk citing a verse, with a count | `get_citing_talks` | `find_by_scripture`, which stops at `limit` hits |
@@ -97,7 +99,8 @@ When the user asks whether a speaker said something:
 3. Read the strongest talk in each window with `get_talk` before saying what it teaches.
 4. Present a timeline, with the speaker and the month and year by every point; then say what stayed, what changed,
    and what the evidence cannot show. A change in vocabulary is not by itself a change in teaching.
-5. Do not filter on topics for the early decades: talks before about 1971 have none.
+5. Topics on talks before about 1971 are generated (`topics_generated`), not the Church's tags: do not treat them
+   as how the Church classed those talks.
 6. To keep a speaker's view apart from scripture, take the verses the talk relies on from `get_talk_citations`, read
    them with `get_verse`, and say where the talk goes beyond the text.
 

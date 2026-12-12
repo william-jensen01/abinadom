@@ -1,10 +1,12 @@
 """scripts/setup_data.py prepares one category of data per run and never loads Weaviate.
 
-  setup_data.py talks [--version N|latest] [--base-url URL] [--force]   fetch_sci.py, then build.py --version <N>
+  setup_data.py talks [--version N|latest] [--base-url URL] [--force]   fetch_sci.py, fetch_talk_metadata.py, then
+                                                                         build.py --version <N>
   setup_data.py scriptures                                               fetch_scriptures.py, then build_scriptures.py
 
 Runs in a copy of the code tree whose build, scripture and load/verify scripts are replaced by stubs that record how
-they were run (each step runs as its own script). fetch_sci.py is the real one, against the local fake release site.
+they were run (each step runs as its own script). fetch_sci.py and fetch_talk_metadata.py are the real ones, against
+the local fake release sites (talk metadata: an empty fake GitHub unless a test publishes a release).
 """
 import json
 import os
@@ -13,7 +15,8 @@ import re
 import pytest
 
 from tests.deploy_helpers import PY, clean_env, copy_code_tree, run
-from tests.sci_server import SciServer, release_zip
+from tests.sci_server import SciServer, closed_port_url, release_zip
+from tests.talk_metadata_server import TalkMetaServer, name_for, release_tar
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SCI_TEST_DEPLOY") != "1",
@@ -30,7 +33,9 @@ STUB = r'''
 import json, os, sys
 name = os.path.basename(__file__)
 with open(os.environ["SETUP_RECORD"], "a") as f:
-    f.write(json.dumps({"script": name, "argv": sys.argv[1:], "SCI_DB_DIR": os.environ.get("SCI_DB_DIR")}) + "\n")
+    meta = os.path.join(os.environ.get("SCI_DB_DIR") or "", "talk-metadata")
+    f.write(json.dumps({"script": name, "argv": sys.argv[1:], "SCI_DB_DIR": os.environ.get("SCI_DB_DIR"),
+                        "talk_metadata": sorted(os.listdir(meta)) if os.path.isdir(meta) else []}) + "\n")
 spec = os.environ.get("STUB_REPORT")
 if name == "build.py" and spec:
     n = sys.argv[sys.argv.index("--version") + 1]
@@ -66,8 +71,20 @@ def ctx(tmp_path):
     return vol, tmp_path / "record.jsonl"
 
 
-def setup(tree, vol, record, args, **extra):
-    env = clean_env(SCI_DB_DIR=vol, SETUP_RECORD=record, **extra)
+EMPTY_GITHUB = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def empty_github():
+    with TalkMetaServer() as s:
+        EMPTY_GITHUB[:] = [s.base, s.api]
+        yield s
+
+
+def setup(tree, vol, record, args, meta=None, **extra):
+    base, api = meta or EMPTY_GITHUB
+    env = clean_env(SCI_DB_DIR=vol, SETUP_RECORD=record, TALK_METADATA_BASE_URL=base, TALK_METADATA_API_URL=api,
+                    **extra)
     if "SCI_DB_VERSION" not in extra:
         env.pop("SCI_DB_VERSION", None)
     r = run([PY, str(tree / "scripts" / "setup_data.py"), *map(str, args)], cwd=vol.parent, env=env, timeout=180)
@@ -92,6 +109,33 @@ def test_talks_pinned(tree, ctx):
     assert calls[0]["SCI_DB_DIR"] == str(vol), "build.py must see the same SCI_DB_DIR"
     assert "SCI_DB_VERSION=55" in out, f"must end by naming the .env line SCI_DB_VERSION=55:\n{out[-600:]}"
     no_loads(calls)
+
+
+def test_talks_fetches_talk_metadata_before_build(tree, ctx):
+    vol, rec = ctx
+    name = name_for(55)
+    with SciServer({55: release_zip(55)}) as s, TalkMetaServer({name: release_tar(55)}) as g:
+        code, out, calls = setup(tree, vol, rec, ["talks", "--version", 55, "--base-url", s.url], meta=(g.base, g.api))
+    assert code == 0, out[-1500:]
+    assert (vol / "talk-metadata" / name / "manifest.json").exists(), "talks must install the talk metadata release"
+    assert [c["script"] for c in calls] == ["build.py"] and calls[0]["talk_metadata"] == [name], \
+        f"the talk metadata must be installed before build.py runs: {calls}"
+
+
+def test_talks_without_talk_metadata_still_builds(tree, ctx):
+    vol, rec = ctx
+    with SciServer({55: release_zip(55)}) as s:
+        code, out, calls = setup(tree, vol, rec, ["talks", "--version", 55, "--base-url", s.url])
+    assert code == 0 and [c["script"] for c in calls] == ["build.py"], out[-1500:]
+    assert "without generated metadata" in out, out[-1500:]
+
+
+def test_talks_metadata_fetch_failure_stops_before_build(tree, ctx):
+    vol, rec = ctx
+    dead = closed_port_url()
+    with SciServer({55: release_zip(55)}) as s:
+        code, out, calls = setup(tree, vol, rec, ["talks", "--version", 55, "--base-url", s.url], meta=(dead, dead))
+    assert code != 0 and calls == [], f"build.py must not run after a failed talk metadata fetch: {calls}"
 
 
 def test_talks_latest_builds_what_it_found(tree, ctx):

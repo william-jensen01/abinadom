@@ -11,6 +11,7 @@ This module implements a layered architecture:
 All functions are pure (no side effects) and composable.
 """
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -32,10 +33,21 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 
+def has_talk_generated(db: Database) -> bool:
+    """True when the db has the talk_generated table (built from the generated talk metadata release).
+
+    Dbs built before it existed don't have it; they read the same as an empty table.
+    """
+    return db.select_one(
+        "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'talk_generated'"
+    ) is not None
+
+
 def build_talk_metadata_query(
     talk_id: Optional[int] = None,
     conference_id: Optional[int] = None,
     limit: Optional[int] = None,
+    with_generated: bool = False,
 ) -> Tuple[str, List[Any]]:
     """
     Build SQL query for talk metadata with all joins.
@@ -51,12 +63,37 @@ def build_talk_metadata_query(
         talk_id: Optional filter for specific talk ID
         conference_id: Optional filter for specific conference
         limit: Optional limit on number of results
+        with_generated: LEFT JOIN talk_generated (only when the table exists, see
+            has_talk_generated). Its columns come back prefixed gen_; title, kicker,
+            talk_preview and topics_str stay the Church's values.
 
     Returns:
         Tuple of (query_string, parameters)
     """
-    query = """
-        SELECT
+    generated_columns = """
+            -- Generated talk metadata; all NULL when the talk has no row
+            g.title as gen_title,
+            g.title_generated as gen_title_generated,
+            g.talk_preview as gen_talk_preview,
+            g.preview_generated as gen_preview_generated,
+            g.kicker as gen_kicker,
+            g.kicker_generated as gen_kicker_generated,
+            g.topics as gen_topics,
+            g.topics_generated as gen_topics_generated,
+            g.content_type as gen_content_type,
+            g.likely_questions as gen_likely_questions,
+            g.stories as gen_stories,
+            g.search_terms as gen_search_terms,
+            g.church_topics as gen_church_topics,
+            g.generated_title as gen_generated_title,
+            g.generated_preview as gen_generated_preview,
+            g.generated_kicker as gen_generated_kicker,
+            g.generated_topics as gen_generated_topics,
+            g.release as gen_release,
+""" if with_generated else ""
+    generated_join = "LEFT JOIN talk_generated g ON t.ID = g.talk_id" if with_generated else ""
+    query = f"""
+        SELECT{generated_columns}
             -- Talk core fields
             t.ID as talk_id,
             t.Title as title,
@@ -113,6 +150,7 @@ def build_talk_metadata_query(
         INNER JOIN conference c ON cs.ConferenceID = c.ID
 
         LEFT JOIN talk_metadata tm ON t.ID = tm.talk_id
+        {generated_join}
 
         WHERE 1=1
     """
@@ -150,7 +188,7 @@ def fetch_all_talks(db: Database, limit: Optional[int] = None) -> List[Dict[str,
     Returns:
         List of raw database rows as dictionaries
     """
-    query, params = build_talk_metadata_query(limit=limit)
+    query, params = build_talk_metadata_query(limit=limit, with_generated=has_talk_generated(db))
     logger.info(f"Fetching talks from database (limit={limit or 'none'})")
 
     try:
@@ -173,7 +211,7 @@ def fetch_talk_by_id(db: Database, talk_id: int) -> Optional[Dict[str, Any]]:
     Returns:
         Database row as dictionary, or None if not found
     """
-    query, params = build_talk_metadata_query(talk_id=talk_id)
+    query, params = build_talk_metadata_query(talk_id=talk_id, with_generated=has_talk_generated(db))
     logger.info(f"Fetching talk ID {talk_id}")
 
     try:
@@ -202,7 +240,9 @@ def fetch_talks_by_conference(
     Returns:
         List of database rows as dictionaries
     """
-    query, params = build_talk_metadata_query(conference_id=conference_id, limit=limit)
+    query, params = build_talk_metadata_query(
+        conference_id=conference_id, limit=limit, with_generated=has_talk_generated(db)
+    )
     logger.info(f"Fetching talks for conference ID {conference_id}")
 
     try:
@@ -282,9 +322,44 @@ def transform_db_row_to_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
         "end_page_num": row.get("end_page_num"),
         # Topics from GROUP_CONCAT subquery (pipe-delimited or NULL)
         "topics": [t.strip() for t in row.get("topics_str", "").split("|") if t.strip()] if row.get("topics_str") else [],
+        "church_title": row["title"],
+        "church_preview": row.get("talk_preview"),
+        "church_kicker": row.get("kicker"),
     }
+    metadata["church_topics"] = list(metadata["topics"])
+    metadata.update(generated_fields(row))
 
     return metadata
+
+
+def generated_fields(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Best values and generated-only fields from the row's talk_generated columns.
+
+    A talk with no talk_generated row (or a db without the table) gets nothing here, so it keeps
+    the Church's title, preview, kicker and topics, all flags false, no content_type, no generated_*
+    values, and no questions, stories or search terms.
+    """
+    if row.get("gen_release") is None:
+        return {}
+    return {
+        "title": row["gen_title"],
+        "talk_preview": row["gen_talk_preview"],
+        "kicker": row["gen_kicker"],
+        "topics": json.loads(row["gen_topics"]) if row["gen_topics"] else [],
+        "title_generated": bool(row["gen_title_generated"]),
+        "preview_generated": bool(row["gen_preview_generated"]),
+        "kicker_generated": bool(row["gen_kicker_generated"]),
+        "topics_generated": bool(row["gen_topics_generated"]),
+        "content_type": row["gen_content_type"],
+        "likely_questions": json.loads(row["gen_likely_questions"]),
+        "stories": json.loads(row["gen_stories"]),
+        "search_terms": json.loads(row["gen_search_terms"]),
+        "church_topics": json.loads(row["gen_church_topics"]),
+        "generated_title": row["gen_generated_title"],
+        "generated_preview": row["gen_generated_preview"],
+        "generated_kicker": row["gen_generated_kicker"],
+        "generated_topics": json.loads(row["gen_generated_topics"]),
+    }
 
 
 def extract_talk_metadata(row: Dict[str, Any]) -> TalkMetadata:

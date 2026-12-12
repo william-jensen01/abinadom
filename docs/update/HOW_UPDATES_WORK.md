@@ -1,6 +1,6 @@
 # How Updates Work
 
-A plain-language guide to keeping the database current. The details live in the code: `scripts/fetch.py`, `scripts/fetch_sci.py`, `scripts/build.py`, `scripts/setup_data.py` and the backfill scripts in `db/one-off-migration/`.
+A plain-language guide to keeping the database current. The details live in the code: `scripts/fetch.py`, `scripts/fetch_sci.py`, `scripts/fetch_talk_metadata.py`, `scripts/build.py`, `scripts/setup_data.py` and the backfill scripts in `db/one-off-migration/`.
 
 ## The short version
 
@@ -9,17 +9,20 @@ The database is built from two sources:
 - **The Scripture Citation Index (SCI)** from BYU. It has every talk's text, the scripture citations, speakers and sessions. BYU releases a new version one to two months after each conference, because linking every citation takes time. Each release is a zip at `https://scriptures.byu.edu/sci.N.zip` (there was never a release 54).
 - **The Church's website API.** It has the Church's own data for each conference talk: the official title, the speaker's calling, a short preview, and the topics it's tagged with. It's available within days of a conference.
 
+A third, smaller input is our own **generated talk metadata**: summaries, key lines, topics and descriptive titles where the Church has none, plus likely questions, stories and search terms for each talk, written by Haiku from SCI's text and published as a GitHub release on this repo per SCI release (`docs/talk-metadata/GENERATION_SPEC.md`). It is generated after an SCI release comes out, so it always lags SCI.
+
 So the Church data normally comes first and SCI catches up later: the Church JSON committed in the repo is usually *ahead* of the newest SCI release, holding talks SCI doesn't have yet. Those talks simply wait for SCI. The case to watch is the reverse, an SCI release with talks the committed JSON doesn't know about (see "Reading the match report").
 
-Three commands keep them in step:
+Four commands keep them in step:
 
 | Command | What it does | Talks to the internet? |
 |---|---|---|
 | **`fetch`** | Downloads the Church's data and saves it as JSON files in the repo | Yes |
 | **`fetch_sci`** | Downloads an SCI release (`--version N`, or `--version latest` for the newest) and installs it in `db/sci/` | Yes |
+| **`fetch_talk_metadata`** | Downloads the generated talk metadata release for SCI N (`talk-metadata-generated-sci<N>-pv<V>`) from GitHub and installs it in `db/talk-metadata/` | Yes |
 | **`build`** | Takes a raw SCI release plus those JSON files and produces the finished database | No, it runs entirely offline |
 
-`setup_data.py talks --version N` (or `latest`) runs `fetch_sci` and then `build` for the release it got, and ends by printing the `SCI_DB_VERSION=N` line for `.env`. Its `--force` goes to `build` only.
+`setup_data.py talks --version N` (or `latest`) runs `fetch_sci`, `fetch_talk_metadata` and then `build` for the release it got, and ends by printing the `SCI_DB_VERSION=N` line for `.env`. Its `--force` goes to `build` only.
 
 ## What to run when
 
@@ -27,6 +30,7 @@ Three commands keep them in step:
 |---|---|
 | **A new conference happened** | `fetch --conference YYYY-MM`, then commit the JSON |
 | **BYU released a new SCI version** | `setup_data.py talks --version N` (or `--version latest`), then reload Weaviate |
+| **Generated talk metadata was published for the current SCI release** | `setup_data.py talks --version N --force`, then reload Weaviate |
 | **You changed a correction or the JSON** | `build --version N --force`, then reload Weaviate |
 | **Starting from nothing** | `fetch --all`, then `setup_data.py talks --version N` |
 
@@ -38,15 +42,17 @@ A typical cycle looks like this:
 2. **A few weeks later, re-run the same fetch.** The Church keeps adjusting topic tags for a while after a conference, and this picks up the settled tags.
 3. **One to two months later, BYU releases the next SCI version** (e.g. `.55`). Run `setup_data.py talks --version 55` (or `--version latest`): it downloads the release into `db/sci/` and builds from it. Check the match report and the setup hint (see below). Point the app at it with `SCI_DB_VERSION`, as setup prints.
 4. **Reload Weaviate** with `run_pipeline.py --force`, then run `verify_weaviate_pipeline.py`.
+5. **Generate talk metadata for the new talks.** Step 3 built with the newest earlier metadata release, so the new conference's talks have none (the build report's `talk_metadata` section counts them). Generate metadata for them, publish `talk-metadata-generated-sci<N>-pv<V>` with every talk (`docs/talk-metadata/GENERATION_SPEC.md`), then rebuild with `setup_data.py talks --version N --force` and reload with `run_pipeline.py --force`.
 
 ## How it fits together
 
 ```
- Church API ──fetch──▶ JSON files (committed) ─┐
-                                               ├──build──▶ db/core.N.db
- BYU sci.N.zip ──fetch_sci──▶ db/sci/ (raw) ───┘           db/content.N.db
-                core.N.db, content.N.db,                       │
-                lucene.N/, sci.N.json          run_pipeline ──▶ Weaviate
+ Church API ──fetch──▶ JSON files (committed) ─────────┐
+ BYU sci.N.zip ──fetch_sci──▶ db/sci/ (raw) ───────────┼──build──▶ db/core.N.db
+                core.N.db, content.N.db,               │           db/content.N.db
+                lucene.N/, sci.N.json                  │               │
+ GitHub release ──fetch_talk_metadata──▶               │  run_pipeline ──▶ Weaviate
+                db/talk-metadata/<name>/ ──────────────┘
 ```
 
 `build` does these steps, in order:
@@ -56,7 +62,11 @@ A typical cycle looks like this:
 4. Prints a match report.
 5. Fills in the Church data: titles, callings, previews and topics.
 6. Fills gaps from the SCI's own HTML: missing callings and kickers.
-7. Applies title corrections, then checks the result.
+7. Applies title corrections.
+8. Writes the `talk_generated` table from the installed talk metadata release (the release for N, else the newest earlier one; with none, the table is empty). The Church's own columns are not changed.
+9. Checks the result.
+
+(`build.py` prints these with its own step numbers, 0 to 12; the talk metadata is its step 11.)
 
 ## Why it works this way
 
@@ -75,6 +85,8 @@ A typical cycle looks like this:
 - an SCI release that renumbers talks doesn't break anything.
 
 **The raw SCI release is kept untouched in `db/sci/`.** `fetch_sci` installs `core.N.db` and `content.N.db` there, plus the release's search index as `lucene.N/` (kept, but nothing reads it) and a download record `sci.N.json`. Re-running it downloads nothing unless the release changed on the site (it asks with the ETag saved in the record; `--force` downloads again), and a release you put there by hand, without a record, is left alone. A failed download or a bad zip leaves `db/sci/` as it was. `latest` starts from the newest release it knows and tries the next three numbers, so it steps over the missing 54. `build` works on a copy and only replaces the finished database at the very end. A failed build leaves nothing half-done, and you can always start over from the original.
+
+**The generated talk metadata is kept untouched in `db/talk-metadata/<name>/`.** A published release never changes, so an installed one is not downloaded again (`--force` does). Right after a new SCI release there is no metadata for it yet, so the newest earlier release is used: talk IDs and text are stable between SCI releases, and the newest conference's talks go without until the new release is published. `run_pipeline.py` prints how many story quotes matched their paragraph; a jump in misses means the text changed.
 
 **SCI comes first; the Church data adds to it.** SCI is the backbone because it has what makes this project useful: the scripture citations. Church data adds official titles, callings, previews and topics. Where the Church has nothing, SCI's own data is kept. That covers pre-1971 talks and items the Church published only in the Ensign.
 
@@ -147,7 +159,8 @@ The same rules as for talks apply: only the fetch touches the network, and `buil
 | Build report | `db/build_report.N.json` |
 | Church data | `db/one-off-migration/talk_metadata.json`, `talk_previews.json`, `conference_topics.json`, and `topics.json` |
 | Hand corrections | `db/one-off-migration/talk_corrections.json` |
+| Generated talk metadata (never edited) | `db/talk-metadata/talk-metadata-generated-sci<N>-pv<V>/` (`manifest.json`, `talks/<talk_id>.json`) |
 | Which version the app uses | `SCI_DB_VERSION` in `.env` (default in `db/__init__.py`) |
-| The commands | `scripts/fetch.py`, `scripts/fetch_sci.py`, `scripts/build.py`, `scripts/setup_data.py` |
+| The commands | `scripts/fetch.py`, `scripts/fetch_sci.py`, `scripts/fetch_talk_metadata.py`, `scripts/build.py`, `scripts/setup_data.py` |
 | Scripture store | `db/scripture.db` (raw pages and parsed tables) |
 | The scripture commands | `scripts/fetch_scriptures.py`, `scripts/build_scriptures.py`, `scripts/run_scripture_pipeline.py` |
