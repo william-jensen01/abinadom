@@ -1,65 +1,62 @@
 # Hand-written scenarios. Paraphrases of a known talk's idea, written by hand: semantic search should find the talk.
-# They are looser than the generated checks (a wording no talk uses, ranked by meaning), so they look in the top 10
-# and are marked looser = true. The talk ids, titles and speakers come from core.55.db (talk, speaker, conference_talk).
+# A wording no talk uses is ranked by meaning, so these are measures (set "paraphrase"): the run records where the
+# talk ranks (limit 20) and reports the set's hit@5/10/20; they never fail. The talk ids, titles and speakers come
+# from core.55.db (talk, speaker, conference_talk).
 #
 # Format: see docs/SCENARIOS.md. Check types: scripts/scenarios.py (CHECKS).
 
 [[scenario]]
 id = "paraphrase.uchtdorf_fourth_floor"
 tool = "search"
-looser = true
+measure = "paraphrase"
 source = "core talk 8188: Dieter F. Uchtdorf, 'Fourth Floor, Last Door', April 2016 (women's session)"
-args = { query = "keep knocking and searching for God even when the answer doesn't come at the first door you try", collection = "paragraphs", limit = 10 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_8188", k = 10 },
-]
+args = { query = "keep knocking and searching for God even when the answer doesn't come at the first door you try", collection = "paragraphs" }
+expect = { path = "results", key = "talk_id", value = "talk_8188" }
 
 [[scenario]]
 id = "paraphrase.holland_broken_vessel"
 tool = "search"
-looser = true
+measure = "paraphrase"
 source = "core talk 7974: Jeffrey R. Holland, 'Like a Broken Vessel', October 2013"
-args = { query = "you would get a doctor for a burst appendix as well as a blessing, so treat emotional illness the same way", collection = "paragraphs", limit = 10 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7974", k = 10 },
-]
+args = { query = "you would get a doctor for a burst appendix as well as a blessing, so treat emotional illness the same way", collection = "paragraphs" }
+expect = { path = "results", key = "talk_id", value = "talk_7974" }
 
 [[scenario]]
 id = "paraphrase.nelson_let_god_prevail"
 tool = "search"
-looser = true
+measure = "paraphrase"
 source = "core talk 8485: Russell M. Nelson, 'Let God Prevail', October 2020"
-args = { query = "the name Israel means letting God win out; are you willing to let Him be the strongest influence in your life", collection = "paragraphs", limit = 10 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_8485", k = 10 },
-]
+args = { query = "the name Israel means letting God win out; are you willing to let Him be the strongest influence in your life", collection = "paragraphs" }
+expect = { path = "results", key = "talk_id", value = "talk_8485" }
 
 [[scenario]]
 id = "paraphrase.oaks_good_better_best"
 tool = "search"
-looser = true
+measure = "paraphrase"
 source = "core talk 7512: Dallin H. Oaks, 'Good, Better, Best', October 2007"
-args = { query = "families are over-scheduled with good activities and should drop some good things to make room for better and best ones", collection = "paragraphs", limit = 10 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7512", k = 10 },
-]
+args = { query = "families are over-scheduled with good activities and should drop some good things to make room for better and best ones", collection = "paragraphs" }
+expect = { path = "results", key = "talk_id", value = "talk_7512" }
 
 [[scenario]]
 id = "paraphrase.packer_mediator"
 tool = "search"
-looser = true
+measure = "paraphrase"
 source = "core talk 2920: Boyd K. Packer, 'The Mediator', April 1977"
-args = { query = "a story of a man in debt who could not repay when the creditor came, until a friend paid it and set new terms", collection = "paragraphs", limit = 10 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_2920", k = 10 },
-]
+args = { query = "a story of a man in debt who could not repay when the creditor came, until a friend paid it and set new terms", collection = "paragraphs" }
+expect = { path = "results", key = "talk_id", value = "talk_2920" }
 
 [[scenario]]
 id = "paraphrase.benson_pride"
 tool = "search"
-looser = true
+measure = "paraphrase"
 source = "core talk 4700: Ezra Taft Benson, 'Beware of Pride', April 1989"
-args = { query = "the core of pride is hostility toward God and toward other people, not just self-importance", collection = "talks", limit = 10 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_4700", k = 10 },
-]
+args = { query = "the core of pride is hostility toward God and toward other people, not just self-importance", collection = "talks" }
+expect = { path = "results", key = "talk_id", value = "talk_4700" }
+
+[[scenario]]
+id = "paraphrase.question.trusting_leaders_promise"
+tool = "search"
+measure = "paraphrase"
+source = "core talk_generated talk 1: likely question with evidence paragraph 76 (Heber J. Grant, 'Personal Testimony of the Lord’s Providence', April 1942)"
+args = { query = "trusting a leader's promise", collection = "paragraphs" }
+expect = { path = "results", key = "talk_id", value = "talk_1" }

@@ -1125,6 +1125,214 @@ class TestGetTalkTool:
         assert "Invalid talk_id format" in result
 
 
+_NEW_TALK_PROPS = {
+    "speaker_name": "Gordon B. Hinckley",
+    "title": "The Sugar Factory",
+    "conference_year": 1990,
+    "conference_month": "April",
+    "talk_id": 1,
+    "session_description": "Sunday Morning",
+    "talk_preview": "A summary\nof the talk.",
+    "kicker": "A kicker.",
+    "topics": ["faith", "work"],
+    "title_generated": True,
+    "preview_generated": True,
+    "kicker_generated": False,
+    "topics_generated": False,
+    "content_type": "sermon",
+    "likely_questions": ["Why work?"],
+    "stories": ["the sugar factory", "a pioneer walk"],
+    "story_paragraphs": [16, 17],
+    "search_terms": ["sugar beet"],
+    "church_title": "Untitled",
+    "church_preview": "Opening lines",
+    "church_kicker": None,
+    "church_topics": ["church topic"],
+    "generated_title": "The Sugar Factory",
+    "generated_preview": "A summary\nof the talk.",
+    "generated_kicker": "A generated kicker that lost.",
+    "generated_topics": ["generated topic"],
+}
+
+_LEAK_KEYS = ("likely_questions", "search_terms", "story_paragraphs", "church_title", "church_preview",
+              "church_kicker", "church_topics", "generated_title", "generated_preview", "generated_kicker",
+              "generated_topics", "kicker_generated", "topics_generated")
+_LEAK_TEXT = ("Why work?", "sugar beet", "Opening lines", "church topic", "generated topic",
+              "A generated kicker that lost.")
+
+
+def _run_search(props_list, old_schema=False, **kwargs):
+    from server import search
+    ctx, mock_client = _make_mock_ctx()
+    mock_col = _make_search_col(props_list)
+    prop = MagicMock()
+    prop.name = "content_type"
+    mock_col.config.get.return_value.properties = [] if old_schema else [prop]
+    mock_client.collections.use.return_value = mock_col
+    with patch("server.get_embedding_function") as mock_gef, patch("server.resolve_embedding_url"):
+        mock_gef.return_value = lambda texts: [[0.1] * 10]
+        return asyncio.run(search(ctx=ctx, **kwargs)), mock_col
+
+
+class TestGeneratedTalkMetadataSearch:
+
+    @pytest.mark.parametrize("alpha", [None, 0.0, 1.0])
+    def test_talk_result_fields(self, alpha):
+        result, _ = _run_search([_NEW_TALK_PROPS], query="sugar", collection="talks", alpha=alpha)
+        item = json.loads(result)["results"][0]
+        assert item["content_type"] == "sermon"
+        assert item["title_generated"] is True and item["preview_generated"] is True
+        assert item["preview"] == "A summary\nof the talk." and item["kicker"] == "A kicker."
+        assert item["topics"] == ["faith", "work"]
+        assert item["stories"] == ["the sugar factory", "a pioneer walk"] and item["stories_generated"] is True
+        assert "snippet" not in item
+        for key in _LEAK_KEYS:
+            assert key not in item
+        for text in _LEAK_TEXT:
+            assert text not in result
+
+    def test_talk_flags_follow_their_values(self):
+        result, _ = _run_search([_NEW_TALK_PROPS], query="sugar", collection="talks")
+        keys = list(json.loads(result)["results"][0])
+        for value, flag in (("title", "title_generated"), ("preview", "preview_generated"),
+                            ("stories", "stories_generated")):
+            assert keys.index(flag) == keys.index(value) + 1
+
+    def test_old_talk_record_has_no_new_fields(self):
+        old = {k: v for k, v in _NEW_TALK_PROPS.items() if k in
+               ("speaker_name", "title", "conference_year", "conference_month", "talk_id", "talk_preview", "topics")}
+        result, _ = _run_search([old], query="sugar", collection="talks")
+        item = json.loads(result)["results"][0]
+        assert "content_type" not in item
+        assert not any(k.endswith("_generated") for k in item)
+        assert item["preview"] == "A summary\nof the talk." and item["topics"] == ["faith", "work"]
+        assert "snippet" not in item and "stories" not in item
+
+    def test_paragraph_results_gain_title_generated_and_story_labels(self):
+        para = {"speaker_name": "X", "title": "T", "conference_year": 1990, "conference_month": "April",
+                "talk_id": 1, "text": "Para text.", "stories": ["the sugar factory"],
+                "likely_questions": ["Why work?"], "content_type": "sermon", "title_generated": True,
+                "preview_generated": True}
+        result, _ = _run_search([para], query="sugar")
+        item = json.loads(result)["results"][0]
+        assert set(item) == {"snippet", "speaker_name", "title", "conference_year", "conference_month", "talk_id",
+                             "relevance", "score_type", "title_generated", "stories", "stories_generated"}
+        assert item["title_generated"] is True
+        assert item["stories"] == ["the sugar factory"] and item["stories_generated"] is True
+
+    @pytest.mark.parametrize("value", [False, None])
+    def test_paragraph_church_title_has_no_flag(self, value):
+        para = {"speaker_name": "X", "title": "T", "conference_year": 1990, "conference_month": "April",
+                "talk_id": 1, "text": "Para text.", "title_generated": value}
+        result, _ = _run_search([para], query="sugar")
+        assert "title_generated" not in json.loads(result)["results"][0]
+
+    @pytest.mark.parametrize("alpha", [None, 0.0, 1.0])
+    def test_content_type_filter_reaches_query(self, alpha):
+        _, col = _run_search([_NEW_TALK_PROPS], query="sugar", collection="talks", alpha=alpha,
+                             content_type="prayer")
+        method = {None: col.query.hybrid, 0.0: col.query.bm25, 1.0: col.query.near_vector}[alpha]
+        assert "content_type" in str(method.call_args.kwargs["filters"])
+        assert "prayer" in str(method.call_args.kwargs["filters"])
+
+    def test_content_type_browse(self):
+        result, col = _run_search([_NEW_TALK_PROPS], query="", collection="talks", content_type="sermon")
+        assert json.loads(result)["search_mode"] == "browse_filtered"
+        assert "content_type" in str(col.query.fetch_objects.call_args.kwargs["filters"])
+
+    def test_no_content_type_no_filter(self):
+        _, col = _run_search([_NEW_TALK_PROPS], query="sugar", collection="talks")
+        assert col.query.hybrid.call_args.kwargs["filters"] is None
+
+    def test_unknown_content_type(self):
+        result, col = _run_search([_NEW_TALK_PROPS], query="sugar", collection="talks", content_type="speech")
+        assert result.startswith("Unknown content_type 'speech'. Valid: sermon, brief_remarks")
+        col.query.hybrid.assert_not_called()
+
+    def test_content_type_on_old_schema(self):
+        result, col = _run_search([_NEW_TALK_PROPS], old_schema=True, query="sugar", collection="talks",
+                                  content_type="sermon")
+        assert result == "content_type is not available: the talks were loaded without the generated talk metadata."
+        col.query.hybrid.assert_not_called()
+
+    @pytest.mark.parametrize("collection", ["paragraphs", "citations", "footnotes"])
+    def test_content_type_other_collection_is_error(self, collection):
+        result, col = _run_search([_NEW_TALK_PROPS], query="sugar", collection=collection, content_type="sermon")
+        assert result == "content_type applies only to the talks collection."
+
+    def test_build_filters_content_type(self):
+        from server import _build_weaviate_filters
+        assert _build_weaviate_filters(None, None, None) is None
+        assert "content_type" in str(_build_weaviate_filters(None, None, None, content_type="report"))
+
+
+class TestGetTalkGeneratedMetadata(TestGetTalkTool):
+
+    def test_new_record_format(self):
+        from server import get_talk
+        paras = [{"text": "First.", "paragraph_number": 1}, {"text": "Second.", "paragraph_number": 2}]
+        result = asyncio.run(get_talk(talk_id="1", ctx=self._make_ctx(talk_props=_NEW_TALK_PROPS, para_list=paras)))
+        assert result == (
+            "Speaker: Gordon B. Hinckley\n"
+            "Title: The Sugar Factory (descriptive title)\n"
+            "Conference: April 1990\n"
+            "Session: Sunday Morning\n"
+            "Content type: sermon\n"
+            "Preview (generated summary): A summary of the talk.\n"
+            "\n"
+            "Stories: the sugar factory (¶16); a pioneer walk (¶17)\n"
+            "\n"
+            "¶1 First.\n"
+            "\n"
+            "¶2 Second."
+        )
+        for leak in ("A kicker.",) + _LEAK_TEXT:
+            assert leak not in result
+
+    def test_church_preview_not_marked(self):
+        from server import get_talk
+        props = {**_NEW_TALK_PROPS, "preview_generated": False}
+        result = asyncio.run(get_talk(talk_id="1", ctx=self._make_ctx(talk_props=props)))
+        assert "\nPreview: A summary of the talk.\n" in result and "generated summary" not in result
+
+    def test_old_record_format(self):
+        from server import get_talk
+        result = asyncio.run(get_talk(talk_id="8820", ctx=self._make_ctx()))
+        assert result == (
+            "Speaker: Jeffrey R. Holland\nTitle: A Talk\nConference: April 2020\nSession: Saturday Afternoon\n\n"
+            "¶1 First paragraph.\n\n¶2 Second paragraph."
+        )
+
+    def test_church_title_not_marked(self):
+        from server import get_talk
+        props = {**_NEW_TALK_PROPS, "title_generated": False, "stories": [], "story_paragraphs": []}
+        result = asyncio.run(get_talk(talk_id="1", ctx=self._make_ctx(talk_props=props)))
+        assert "Title: The Sugar Factory\n" in result
+        assert "Stories:" not in result
+
+    def test_story_without_paragraph_and_paragraph_without_number(self):
+        from server import get_talk
+        props = {**_NEW_TALK_PROPS, "story_paragraphs": [16]}
+        paras = [{"text": "No number."}]
+        result = asyncio.run(get_talk(talk_id="1", ctx=self._make_ctx(talk_props=props, para_list=paras)))
+        assert "Stories: the sugar factory (¶16); a pioneer walk\n\nNo number." in result
+
+    def test_story_whose_quote_check_failed_has_no_paragraph(self):
+        """The loader writes 0 for a story whose quote wasn't found in its paragraph: label only."""
+        from server import get_talk
+        props = {**_NEW_TALK_PROPS, "story_paragraphs": [0, 17]}
+        result = asyncio.run(get_talk(talk_id="1", ctx=self._make_ctx(talk_props=props)))
+        assert "Stories: the sugar factory; a pioneer walk (¶17)\n" in result
+        assert "¶0" not in result
+
+
+def test_docstrings_say_values_may_be_generated():
+    from server import search, get_talk
+    for doc in (search.__doc__, get_talk.__doc__):
+        assert "generated" in doc and "summaries" in doc and "Church's words" in doc
+    assert "content_type" in search.__doc__ and "read_for_speaker" in search.__doc__
+
+
 # ---------------------------------------------------------------------------
 # INTG-03: Tool docstrings
 # ---------------------------------------------------------------------------
@@ -1496,6 +1704,17 @@ class TestFindByScripture:
         assert item["talk_id"] == "talk_8820"
         assert item["scripture_ref"] == "Romans 8:16"
         assert item["context_window"] == "The Spirit itself beareth witness..."
+        assert "title_generated" not in item
+
+    def test_generated_title_is_flagged(self):
+        from server import find_by_scripture
+
+        talk = {**self._TALK_PROPS, "title": "Remarks on the temple", "title_generated": True,
+                "church_title": "Untitled", "generated_title": "Remarks on the temple"}
+        ctx, _, _ = self._make_ctx(citation_props_list=[self._CITATION_PROPS], talk_props_list=[talk])
+        item = json.loads(asyncio.run(find_by_scripture(book="romans", ctx=ctx)))[0]
+        assert item["title"] == "Remarks on the temple" and item["title_generated"] is True
+        assert "church_title" not in item and "generated_title" not in item
 
     def test_book_and_chapter_filter_applied(self):
         """book+chapter: fetch_objects is called with a non-None filter object."""

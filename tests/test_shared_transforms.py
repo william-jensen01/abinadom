@@ -454,3 +454,151 @@ class TestPrepareFootnoteRecords:
         records = prepare_footnote_records(talk_fns)
         doc, meta, doc_id, _ = records[0]
         assert doc_id == "fn_88200100"
+
+
+from collections import Counter
+
+from loaders.shared_transforms import attach_talk_pointers, format_pointer_stats, quote_text
+
+STORIES = [
+    {"label": "the sugar factory", "kind": "historical", "paragraph": 2, "quote": "We will build it."},
+    {"label": "the bank loan", "kind": "personal", "paragraph": 3, "quote": "not in this paragraph"},
+    {"label": "a note", "kind": "other", "paragraph": 4, "quote": "Editor"},
+    {"label": "nowhere", "kind": "other", "paragraph": 9, "quote": "x"},
+]
+QUESTIONS = [
+    {"q": "Can I trust a promise?", "evidence": 2},
+    {"q": "Why read notes?", "evidence": 4},
+    {"q": "Lost?", "evidence": 9},
+    {"q": "What then?", "evidence": 1},
+]
+
+
+def pointer_paragraphs():
+    return make_talk_paragraphs([
+        make_paragraph(88200001, 1, "First paragraph."),
+        make_paragraph(88200002, 2, "He said, “We  will\nbuild it.” And they did."),
+        make_paragraph(88200003, 3, "Another paragraph."),
+        make_paragraph(88200004, 4, "Editor's note.", source_type="annotation"),
+    ])
+
+
+class TestTalkRecordGenerated:
+    def test_document_is_talk_vector_text_with_kicker(self):
+        meta = make_talk_metadata(talk_preview="A summary.", kicker="Key line.", topics=["faith", "hope"])
+        doc, _, _, _ = prepare_talk_record(meta, [])
+        assert doc == "The Test Talk\n\nA summary.\nKey line.\nTopics: faith, hope"
+
+    def test_document_ends_with_story_labels(self):
+        meta = make_talk_metadata(talk_preview="A summary.", topics=["faith"], stories=STORIES[:2],
+                                  likely_questions=QUESTIONS[:1], search_terms=["loan"])
+        doc, _, _, _ = prepare_talk_record(meta, [])
+        assert doc == "The Test Talk\n\nA summary.\nTopics: faith\nStories: the sugar factory; the bank loan"
+
+    def test_questions_and_stories_become_flat_arrays(self):
+        meta = make_talk_metadata(stories=STORIES[:2], likely_questions=QUESTIONS[:2], search_terms=["loan"])
+        _, m, _, _ = prepare_talk_record(meta, [])
+        assert m["likely_questions"] == ["Can I trust a promise?", "Why read notes?"]
+        assert m["stories"] == ["the sugar factory", "the bank loan"]
+        assert m["story_paragraphs"] == [0, 0]
+        assert m["search_terms"] == ["loan"]
+
+    def test_flags_kept_when_false_and_empty_generated_fields_dropped(self):
+        _, m, _, _ = prepare_talk_record(make_talk_metadata(), [])
+        assert m["title_generated"] is False and m["topics_generated"] is False
+        for key in ("likely_questions", "stories", "story_paragraphs", "search_terms", "content_type"):
+            assert key not in m
+
+    def test_generated_scalars_pass_through(self):
+        meta = make_talk_metadata(content_type="sermon", preview_generated=True, church_title="Untitled")
+        _, m, _, _ = prepare_talk_record(meta, [])
+        assert m["content_type"] == "sermon" and m["preview_generated"] is True
+        assert m["church_title"] == "Untitled"
+
+    def test_both_versions_pass_through(self):
+        meta = make_talk_metadata(church_topics=["Faith"], generated_title="A title", generated_preview="Gen.",
+                                  generated_kicker="Key.", generated_topics=["faith"])
+        _, m, _, _ = prepare_talk_record(meta, [])
+        assert (m["church_topics"], m["generated_topics"]) == (["Faith"], ["faith"])
+        assert (m["generated_title"], m["generated_preview"], m["generated_kicker"]) == ("A title", "Gen.", "Key.")
+
+    def test_both_versions_stay_out_of_the_vector_text(self):
+        meta = make_talk_metadata(talk_preview="A summary.", church_preview="Church opening.",
+                                  church_topics=["Church topic"], generated_kicker="Lost kicker.",
+                                  generated_topics=["gen topic"])
+        doc, _, _, _ = prepare_talk_record(meta, [])
+        for text in ("Church opening.", "Church topic", "Lost kicker.", "gen topic"):
+            assert text not in doc
+
+    def test_story_paragraph_kept_only_when_quote_found(self):
+        """A story whose quote isn't in its paragraph (bank loan, ¶3) gets 0, as do pointers to an annotation
+        or to a paragraph that doesn't exist; get_talk then shows its label without a ¶."""
+        meta = make_talk_metadata(stories=STORIES)
+        _, m, _, _ = prepare_talk_record(meta, [], paragraphs=pointer_paragraphs())
+        assert m["stories"] == ["the sugar factory", "the bank loan", "a note", "nowhere"]
+        assert m["story_paragraphs"] == [2, 0, 0, 0]
+
+    def test_bundle_talk_record_checks_story_quotes(self):
+        meta = make_talk_metadata(stories=STORIES)
+        records = prepare_talk_bundle(meta, pointer_paragraphs(), make_talk_citations([]), make_talk_footnotes([]),
+                                      make_validation_report())
+        _, m, _, _ = records["talks"][0]
+        assert m["story_paragraphs"] == [2, 0, 0, 0]
+
+
+class TestAttachTalkPointers:
+    def test_story_attaches_when_quote_in_paragraph(self):
+        stats = Counter()
+        got = attach_talk_pointers(make_talk_metadata(stories=STORIES), pointer_paragraphs(), stats)
+        assert got[2]["stories"] == ["the sugar factory"]
+        assert "stories" not in got.get(3, {})
+        assert stats == Counter(stories_attached=1, stories_quote_not_found=1, stories_annotation=1,
+                                stories_missing_paragraph=1)
+
+    def test_questions_attach_to_evidence_paragraph(self):
+        stats = Counter()
+        got = attach_talk_pointers(make_talk_metadata(likely_questions=QUESTIONS), pointer_paragraphs(), stats)
+        assert got[2]["likely_questions"] == ["Can I trust a promise?"]
+        assert got[1]["likely_questions"] == ["What then?"]
+        assert 4 not in got
+        assert stats == Counter(questions_attached=2, questions_annotation=1, questions_missing_paragraph=1)
+
+    def test_no_metadata_or_no_pointers(self):
+        assert attach_talk_pointers(None, pointer_paragraphs()) == {}
+        assert attach_talk_pointers(make_talk_metadata(), pointer_paragraphs()) == {}
+
+    def test_quote_text_normalisation_is_the_generation_check(self):
+        assert quote_text("“He’s­  here”\n") == '"He\'s here"'
+        assert quote_text("We will build it") not in quote_text("we will build it")
+
+    def test_paragraph_records_carry_pointers(self):
+        meta = make_talk_metadata(stories=STORIES, likely_questions=QUESTIONS)
+        stats = Counter()
+        records, annotations = prepare_paragraph_records(pointer_paragraphs(), meta, pointer_stats=stats)
+        by_n = {m["paragraph_number"]: m for _, m, _, _ in records}
+        assert by_n[2]["stories"] == ["the sugar factory"]
+        assert by_n[2]["likely_questions"] == ["Can I trust a promise?"]
+        assert "stories" not in by_n[3] and "likely_questions" not in by_n[3]
+        assert 4 not in by_n and annotations == ["Editor's note."]
+        assert stats["stories_attached"] == 1
+
+    @pytest.mark.parametrize("generated", [True, False])
+    def test_paragraph_records_carry_title_generated(self, generated):
+        meta = make_talk_metadata(title_generated=generated)
+        records, _ = prepare_paragraph_records(pointer_paragraphs(), meta)
+        assert all(m["title_generated"] is generated for _, m, _, _ in records)
+
+    def test_bundle_fills_pointer_stats(self):
+        meta = make_talk_metadata(stories=STORIES, likely_questions=QUESTIONS)
+        stats = Counter()
+        prepare_talk_bundle(meta, pointer_paragraphs(), make_talk_citations([]), make_talk_footnotes([]),
+                            make_validation_report(), pointer_stats=stats)
+        assert stats["stories_attached"] == 1 and stats["questions_attached"] == 2
+
+    def test_format_pointer_stats(self):
+        stats = Counter(stories_attached=5, stories_quote_not_found=1, questions_attached=3)
+        assert format_pointer_stats(stats) == [
+            "Stories on paragraphs: 5 of 6 attached (talk only: quote not found 1)",
+            "Questions on paragraphs: 3 of 3 attached (talk only: none)",
+        ]
+        assert format_pointer_stats(Counter()) == []

@@ -3,15 +3,15 @@
 ## Data flow
 
 ```
- Church API ──fetch──▶ JSON files (committed) ─┐
-                                               ├──build──▶ db/core.N.db
- BYU SCI release ──▶ db/sci/core.N.db (raw) ───┘           db/content.N.db
-                                                               │
-                                               run_pipeline ──▶ Weaviate ◀── server.py
+ Church API ──fetch──▶ JSON files (committed) ──────┐
+ BYU SCI release ──▶ db/sci/core.N.db (raw) ────────┼──build──▶ db/core.N.db
+ GitHub release ──▶ db/talk-metadata/<name>/ ───────┘           db/content.N.db
+ (generated talk metadata)                                          │
+                                                    run_pipeline ──▶ Weaviate ◀── server.py
 ```
 
-- **`scripts/fetch.py`** is the only step that uses the network. It saves Church data (titles, callings, previews, topics) as JSON in the repo.
-- **`scripts/build.py`** runs offline and can be repeated safely. It copies the raw SCI release, works out each talk's Church URI, merges in the JSON and writes `db/core.N.db` / `content.N.db`. `SCI_DB_VERSION` selects which release the code reads (`db/__init__.py`).
+- **`scripts/fetch.py`**, **`fetch_sci.py`** and **`fetch_talk_metadata.py`** are the only steps that use the network. `fetch.py` saves Church data (titles, callings, previews, topics) as JSON in the repo; the other two download the SCI release and the generated talk metadata release.
+- **`scripts/build.py`** runs offline and can be repeated safely. It copies the raw SCI release, works out each talk's Church URI, merges in the JSON, adds the `talk_generated` table and writes `db/core.N.db` / `content.N.db`. `SCI_DB_VERSION` selects which release the code reads (`db/__init__.py`).
 - **`scripts/run_pipeline.py`** takes each talk through the extractors and the loader. It resumes by skipping talks already in Weaviate; `--force` reprocesses them.
 - **`server.py`** answers MCP tool calls (`search`, `get_talk`, `find_by_scripture`, `corpus_stats`, `get_talk_citations`) against Weaviate. Query embeddings come from the same llama-server as the load step.
 
@@ -25,8 +25,13 @@ See `docs/update/HOW_UPDATES_WORK.md` for when to run each step.
 - **Assets:** `<name>.tar.gz` and `SHA256SUMS`. The tarball holds one folder `<name>/` with `talks/<talk_id>.json` (each a copy of the work folder's final, provenance included), `manifest.json` (release, prompt, schema, checks hash, model, dates, source commit) and `README.md`.
 - **Built by** `driver.py export --out DIR --sci-release N` from a finished work folder. The same folder gives the same tarball bytes. Publishing the release is a manual step.
 - **Source commit:** every final records the sha256 of the `checks.py` that validated it (`checks_sha256`). Export takes the commit from its own checkout's `HEAD`, and only when its `checks.py` and prompt match what the finals record and `HEAD` is pushed. So the manifest's commit always has the rules the data passed, and nobody picks it by hand. Talks checked under older checks are re-stamped with `driver.py recheck`, which changes nothing else.
-- It is generated data, shipped beside the Church's data, never in place of it: where the Church supplies a kicker or summary preview, the Church's value stands.
-- Nothing in the build or the server reads it yet.
+- It is generated data, shipped beside the Church's data, never in place of it: the Church's columns are never changed, and where the Church supplies a summary preview or a quote kicker, the Church's value stands.
+
+How it is used:
+
+- `scripts/fetch_talk_metadata.py` downloads the release for SCI N (or the newest earlier one) into `$SCI_DB_DIR/talk-metadata/<name>/`.
+- Build step 11 (`db/one-off-migration/talk_generated.py`) writes the `talk_generated` table into `core.N.db`: the best value of each field, a `*_generated` flag for each, and the generated questions, stories and search terms.
+- `extractors/talk_metadata.py` and `loaders/` put them on talk and paragraph records. A schema change needs `run_pipeline.py --force`.
 
 ## Pipeline steps
 
