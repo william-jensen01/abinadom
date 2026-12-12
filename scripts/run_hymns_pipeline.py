@@ -3,10 +3,16 @@
 
   --db PATH   the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)
   --force     re-embed every record, changed or not (after a change of embedding model)
+  --wait-timeout SECONDS
+              how long to wait for keyword search to find the stored objects (default 600)
 
 Re-running updates in place: a record's object is re-embedded only when its content changed, and the objects of
 records hymns.db no longer has (a song a list dropped) are deleted. Needs the embedder (EMBEDDING_URL) and Weaviate
 (WEAVIATE_HOST/PORT/GRPC_PORT). Exits non-zero when any object could not be stored.
+
+After storing, it waits until keyword search finds what it stored (with nothing stored, it checks the collection): Weaviate's unfiltered keyword (BM25) search can
+miss newly written objects until the shard writes them out from memory, about a minute after the last write. It
+exits 3 if that has not happened within --wait-timeout.
 """
 import argparse
 import logging
@@ -40,6 +46,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", default=HYMNS_DB_PATH, help="the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)")
     ap.add_argument("--force", action="store_true", help="re-embed every record, changed or not")
+    ap.add_argument("--wait-timeout", type=float, default=600, metavar="SECONDS",
+                    help="how long to wait for keyword search to find the stored objects (default 600)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)-8s %(name)s: %(message)s")
     if not os.path.exists(args.db):
@@ -53,6 +61,14 @@ def main(argv=None) -> int:
         if loader.failures:
             print(f"{len(loader.failures)} insert failures (first: {loader.failures[0]})", file=sys.stderr)
             return 1
+        if loader.written:
+            print("waiting until keyword search finds the stored hymns (about a minute) ...", flush=True)
+        try:
+            waited = loader.wait_until_searchable(timeout=args.wait_timeout)
+        except TimeoutError as e:
+            print(f"FAILED: {e}; the collection is stored but searches may rank hymns wrongly", file=sys.stderr)
+            return 3
+        print(f"Hymns searchable after {waited:.0f}s")
         return 0
     finally:
         loader.close()

@@ -224,6 +224,8 @@ docker compose run --rm tools scripts/run_hymns_pipeline.py
 
 `run_hymns_pipeline.py` loads `hymns.db` into the `Hymns` collection, one object per hymn. Re-running it updates the collection in place: changed hymns are re-embedded, and hymns the books no longer list are removed.
 
+After storing, it waits until keyword search finds what it stored (with nothing to store, it checks the collection), then prints `Hymns searchable after Ns`. Expect about a minute after a fresh load or any change: Weaviate's keyword (BM25) search misses newly written objects until the shard writes them out of memory, which happens about a minute after the last write. Shard status and the vector queue already look ready during that minute, so they don't tell you when search works. If keyword search still misses objects after `--wait-timeout` seconds (default 600), it prints `FAILED: keyword search still misses stored hymns …` and exits 3. The objects are stored at that point, but searches may rank hymns wrongly. Re-run it to check again. Nothing is re-embedded, and with nothing to store it only checks. `--force` re-embeds every hymn, e.g. after a change of embedding model.
+
 Hymns are optional too, decided at startup: without `hymns.db`, `get_hymn` answers "hymns not available" and `get_verse` lists no hymns; without the `Hymns` collection, hymn search does. `get_hymn` and the hymns `get_verse` lists read `hymns.db` only.
 
 ### Mounts

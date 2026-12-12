@@ -13,12 +13,13 @@ tag and of the section, so a filter matches whole words in sequence, ignoring ca
 import hashlib
 import json
 import logging
+import time
 from typing import Callable
 
 import weaviate
 from weaviate.classes.config import Configure, DataType, Property, Tokenization
 from weaviate.classes.data import DataObject
-from weaviate.classes.query import Filter
+from weaviate.classes.query import Filter, MetadataQuery
 from weaviate.util import generate_uuid5
 
 from config.hymn_books import word_runs
@@ -73,6 +74,8 @@ class HymnLoader:
                  batch_size: int = 100) -> None:
         self._client, self.embed_fn, self.batch_size = client, embed_fn, batch_size
         self.failures: list[str] = []
+        self.written: list[str] = []      # uuids the last load() stored
+        self.kept: list[str] = []         # uuids the collection holds after the last load()
         if not client.collections.exists(NAME):
             client.collections.create(name=NAME, vector_config=Configure.Vectors.self_provided(),
                                       properties=PROPERTIES)
@@ -101,10 +104,58 @@ class HymnLoader:
                 errors = {i: e for i in range(len(objects))}
             self.failures += [f"{objects[i].properties['doc_id_str']}: {getattr(err, 'message', err)}"
                               for i, err in errors.items()]
+        failed = {f.split(":", 1)[0] for f in self.failures}
+        self.written = [uuid for uuid, _, props in pending if props["doc_id_str"] not in failed]
+        self.kept = sorted(wanted)
         stale = sorted(set(stored) - wanted)
         if stale:
             self._col.data.delete_many(where=Filter.by_id().contains_any(stale))
         return {"loaded": len(pending), "unchanged": len(rows) - len(pending), "deleted": len(stale)}
+
+    def unsearchable(self, uuids: list[str], limit: int = 10, stop_after: int = 3) -> list[str]:
+        """doc_id_str of objects among `uuids` (up to stop_after of them) that keyword search does not yet rank where
+        their own score puts them. Each object is searched for by the first line of its lyrics (its title when it has
+        none): its score with the search filtered to it alone is right at once, but Weaviate's unfiltered top-k
+        search can miss an object until the shard writes it out from memory, about a minute after the last write.
+        The object passes when the unfiltered top `limit` hold it, or hold `limit` others scoring at least as much."""
+        missing = []
+        for uuid in uuids:
+            obj = self._col.query.fetch_object_by_id(uuid, return_properties=["title", "lyrics", "doc_id_str"])
+            if obj is None:
+                missing.append(uuid)
+            else:
+                p = obj.properties
+                query = next((line for line in (p.get("lyrics") or "").split("\n") if line.strip()), p["title"])
+                own = self._col.query.bm25(query=query, filters=Filter.by_id().equal(uuid), limit=1,
+                                           return_metadata=MetadataQuery(score=True)).objects
+                top = self._col.query.bm25(query=query, limit=limit,
+                                           return_metadata=MetadataQuery(score=True)).objects
+                if not own:
+                    missing.append(p["doc_id_str"])
+                elif not any(str(o.uuid) == uuid for o in top):
+                    score = own[0].metadata.score
+                    if len(top) < limit or top[-1].metadata.score < score - 1e-4 * max(1.0, score):
+                        missing.append(p["doc_id_str"])
+            if len(missing) >= stop_after:
+                break
+        return missing
+
+    def wait_until_searchable(self, timeout: float = 600, interval: float = 2, sample: int = 100) -> float:
+        """Wait until keyword search finds what the last load() stored, or when it stored nothing, what the
+        collection holds (up to `sample` of the objects, spread evenly); returns the seconds waited. Raises
+        TimeoutError naming objects still missed after `timeout`."""
+        uuids = self.written or self.kept
+        uuids = uuids[::max(1, -(-len(uuids) // sample))]
+        start = time.monotonic()
+        while True:
+            missing = self.unsearchable(uuids)
+            waited = time.monotonic() - start
+            if not missing:
+                return waited
+            if waited >= timeout:
+                raise TimeoutError(f"keyword search still misses stored hymns after {timeout:.0f}s "
+                                   f"(e.g. {', '.join(missing)})")
+            time.sleep(interval)
 
     def close(self) -> None:
         self._client.close()
