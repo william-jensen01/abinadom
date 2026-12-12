@@ -354,8 +354,8 @@ else:
     logger.info("Auth disabled (local mode — SCALEKIT env vars not fully set)")
 
 MCP_INSTRUCTIONS = (
-    "General Conference talks since 1942 and the standard works (verses, chapter summaries, "
-    "footnotes, the JST). Look in the database before answering from training data; if you "
+    "General Conference talks since 1942, the standard works (verses, chapter summaries, "
+    "footnotes, the JST) and the hymnbooks. Look in the database before answering from training data; if you "
     "add something from your own knowledge, say so. Put quotation marks only around text a tool "
     "returned, and give the speaker, talk title, month and year with every quote from a talk. "
     "Tools: search (hybrid semantic and keyword search over talks, their paragraphs, citations "
@@ -365,7 +365,8 @@ MCP_INSTRUCTIONS = (
     "each), get_citing_talks (every talk citing a verse, with a count; it also lists talks from "
     "outside conference, which get_talk cannot open), get_verse (verse text, footnotes, JST: "
     "quote a verse from here, not memory), get_chapter_overview (what a chapter is about), "
-    "find_cross_references (verses linked by footnotes), corpus_stats (counts). "
+    "find_cross_references (verses linked by footnotes), corpus_stats (counts), get_hymn (a hymn's words, "
+    "topics and scripture references; search collection hymns finds a hymn by a line of its words or a topic). "
     "To check a quote, search paragraphs for its wording, then read the talk with get_talk: the "
     "speaker may be quoting someone else, so say whose words they are. If nothing matches, say "
     "the wording was not found in conference talks since 1942; never call a quote fake. "

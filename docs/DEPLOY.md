@@ -153,6 +153,23 @@ docker compose run --rm tools scripts/build_scriptures.py     # raw layer -> par
 
 `scripture.db` is never committed, and `.dockerignore` keeps `*.db` out of the images.
 
+### Hymns: `hymns.db` (optional)
+
+Hymns for Home and Church, Hymns (1985) and the Children's Songbook, from the Church music API. Build `scripture.db` first: the hymns' scripture links are resolved against it. One command runs both steps:
+
+```bash
+docker compose run --rm tools scripts/setup_data.py hymns
+```
+
+Or separately (only the first uses the network):
+
+```bash
+docker compose run --rm tools scripts/fetch_hymns.py     # Church music API -> raw layer of db/hymns.db
+docker compose run --rm tools scripts/build_hymns.py     # raw layer -> hymn records and hymn-verse links
+```
+
+`fetch_hymns.py` reads the three book lists on every run and fetches only the songs it has not stored (`--refresh` fetches every song again), one request at a time; the first run makes about 700 requests. It exits non-zero naming the endpoint or song when a request fails or a response is not shaped as expected; re-run it. `build_hymns.py` runs offline, rebuilds from scratch each time, fails naming any listed song it has no data for, and prints the scripture links it could not resolve. `hymns.db` is never committed.
+
 ### About `scripts/fetch.py`
 
 `scripts/fetch.py` downloads Church conference data. It runs in the container like every other script (`docker compose run --rm tools scripts/fetch.py ...`), but its output is not kept: the Church JSON files (the ones the build reads and the topics index) are baked into the `tools` image from the repository, and what a container writes there vanishes with it. Only its talk-page cache is kept: compose points `SCI_HTTP_CACHE` at `/data/http_cache.sqlite` (the `./db` mount), so later runs, including `fetch --all`, reuse downloaded talks instead of fetching them again. To refresh that JSON, run `fetch.py` on a development machine (see [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md)), commit the result, and run `docker compose build tools` again.
@@ -198,6 +215,16 @@ docker compose run --rm tools scripts/verify_weaviate_scripture.py    # exit 0 =
 `run_scripture_pipeline.py` creates the `ScriptureVerses`, `ScriptureChapters` and `ScriptureMeta` collections from `scripture.db` and embeds every object. It is resumable: an interrupted run continues where it stopped. Useful flags: `--book NAME` loads one book only (try `Jude` first as a smoke test; a partial load never records a finished build), and `--force` reloads instead of resuming. Only a complete load records the file's `build_id` in `ScriptureMeta`.
 
 The scripture load is optional for the server to start: the server decides at startup whether the scripture collections exist and whether `scripture.db` opens. Without the collections, scripture search and `corpus_stats` answer "scripture corpus not available"; without a usable file, `get_verse`, `get_chapter_overview`, `get_citing_talks` and `find_cross_references` do. The talk tools are unaffected. Because this is decided once at startup, a load or a file added later takes effect only after the container is recreated.
+
+### Load the hymns
+
+```bash
+docker compose run --rm tools scripts/run_hymns_pipeline.py
+```
+
+`run_hymns_pipeline.py` loads `hymns.db` into the `Hymns` collection, one object per hymn. Re-running it updates the collection in place: changed hymns are re-embedded, and hymns the books no longer list are removed.
+
+Hymns are optional too, decided at startup: without `hymns.db`, `get_hymn` answers "hymns not available" and `get_verse` lists no hymns; without the `Hymns` collection, hymn search does. `get_hymn` and the hymns `get_verse` lists read `hymns.db` only.
 
 ### Mounts
 
@@ -305,6 +332,17 @@ docker compose up -d --force-recreate mcp-server                 # picks up the 
 ```
 
 The same applies here: until the container is recreated, the running server answers talk queries with the reloaded Weaviate objects and the old `core.<N>.db`/`content.<N>.db`. See [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md) for what each command does.
+
+New hymns (the Church released more of Hymns for Home and Church, or corrected a song). A new `scripture.db` needs this too, since the hymn links are resolved against it:
+
+```bash
+cp db/hymns.db db/hymns.new.db
+docker compose run --rm tools scripts/fetch_hymns.py --db /data/hymns.new.db    # add --refresh to re-read every song
+docker compose run --rm tools scripts/build_hymns.py --db /data/hymns.new.db
+docker compose run --rm tools scripts/run_hymns_pipeline.py --db /data/hymns.new.db
+mv db/hymns.new.db db/hymns.db
+docker compose up -d --force-recreate mcp-server
+```
 
 ### Build-id mismatch warning
 

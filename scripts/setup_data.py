@@ -3,6 +3,7 @@
 
     setup_data.py talks [--version N|latest] [--base-url URL] [--force]
     setup_data.py scriptures
+    setup_data.py hymns
 
 talks       fetch_sci.py --version <N>, then build.py --version <N>, then prints the .env line SCI_DB_VERSION=<N>.
             N is --version, `latest` (the newest release on the site, found as fetch_sci.py finds it) or, without
@@ -10,6 +11,7 @@ talks       fetch_sci.py --version <N>, then build.py --version <N>, then prints
             does not download the release again (that is fetch_sci.py --force).
             After the build, warns when the build report lists SCI talks that have no Church data.
 scriptures  fetch_scriptures.py, then build_scriptures.py.
+hymns       fetch_hymns.py, then build_hymns.py (links are resolved against scripture.db, so build that first).
 
 Each step runs as its own script with this process's environment; a failed step stops the run with its exit code.
 """
@@ -74,6 +76,14 @@ def scriptures(_args) -> int:
     return 0
 
 
+def hymns(_args) -> int:
+    for script in ("fetch_hymns.py", "build_hymns.py"):
+        code = step(script)
+        if code:
+            return code
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Prepare one category of data per run (never loads Weaviate).")
     sub = ap.add_subparsers(dest="category", required=True)
@@ -85,6 +95,7 @@ def main(argv=None) -> int:
     t.add_argument("--force", action="store_true", help="overwrite an existing build (does not re-download)")
     t.set_defaults(run=talks)
     sub.add_parser("scriptures", help="fetch the scriptures and build scripture.db").set_defaults(run=scriptures)
+    sub.add_parser("hymns", help="fetch the hymnbooks and build hymns.db").set_defaults(run=hymns)
     args = ap.parse_args(argv)
     return args.run(args)
 
