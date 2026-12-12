@@ -15,7 +15,7 @@ install   picks the newest scripture-sci<SCI_DB_VERSION>-* release (or --tag), d
           the same build_id is kept; a different one is replaced only with --force.
 
 Standard library only, so both run in the tools container. install needs no token from a public repo; from a private
-one (abinadom, until it is made public) it does, and a token also lifts GitHub's anonymous limit of 60 API requests an
+one it does, and a token also lifts GitHub's anonymous limit of 60 API requests an
 hour. publish always needs one with write access. The token comes from GITHUB_TOKEN or GH_TOKEN, else from
 `gh auth token` when gh is installed; without one, requests go out anonymously.
 
