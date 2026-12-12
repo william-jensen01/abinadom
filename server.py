@@ -518,7 +518,7 @@ async def search(
     scripture_key = collection.removeprefix("scripture_") if collection in ("scripture_verses", "scripture_chapters") else None
     col_name = WEAVIATE_SCRIPTURE_COLLECTION_NAMES[scripture_key] if scripture_key else WEAVIATE_COLLECTION_NAMES.get(collection)
     if col_name is None:
-        return f"Unknown collection '{collection}'. Valid: talks, paragraphs, citations, footnotes, scripture_verses, scripture_chapters."
+        return f"Unknown collection '{collection}'. Valid: talks, paragraphs, citations, footnotes, scripture_verses, scripture_chapters, hymns."
     if topic is not None or section is not None:
         return "topic and section apply only to the hymns collection."
     if scripture_key and not app.scripture_loaded:
