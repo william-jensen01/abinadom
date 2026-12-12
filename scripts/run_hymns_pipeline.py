@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Load a built hymns.db into the Weaviate collection Hymns, one object per hymn record.
+
+  --db PATH   the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)
+
+Re-running updates in place: a record's object is re-embedded only when its content changed, and the objects of
+records hymns.db no longer has (a song a list dropped) are deleted. Needs the embedder (EMBEDDING_URL) and Weaviate
+(WEAVIATE_HOST/PORT/GRPC_PORT). Exits non-zero when any object could not be stored.
+"""
+import argparse
+import logging
+import os
+import sqlite3
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from config.embedding import get_embedding_function  # noqa: E402
+from config.weaviate_client import get_weaviate_client  # noqa: E402
+from db import HYMNS_DB_PATH  # noqa: E402
+from loaders.hymn_loader import HymnLoader  # noqa: E402
+
+
+def read_hymns(path: str) -> list[dict]:
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("SELECT value FROM build_meta WHERE key = 'build_id'").fetchone()
+        return [dict(r) for r in conn.execute("SELECT * FROM hymn ORDER BY hymn_id")]
+    except sqlite3.OperationalError:
+        raise SystemExit(f"{path} is not built; run scripts/build_hymns.py first")
+    finally:
+        conn.close()
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--db", default=HYMNS_DB_PATH, help="the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)-8s %(name)s: %(message)s")
+    if not os.path.exists(args.db):
+        print(f"{args.db} does not exist", file=sys.stderr)
+        return 2
+    rows = read_hymns(args.db)
+    loader = HymnLoader(client=get_weaviate_client(), embed_fn=get_embedding_function(task="document"))
+    try:
+        counts = loader.load(rows)
+        print(f"Hymns: {len(rows)} records; {counts}")
+        if loader.failures:
+            print(f"{len(loader.failures)} insert failures (first: {loader.failures[0]})", file=sys.stderr)
+            return 1
+        return 0
+    finally:
+        loader.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
