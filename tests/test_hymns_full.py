@@ -1,7 +1,8 @@
 """The real hymns.db (docs/hymns/ACCEPTANCE.md AC21).
 
-build_hymns.py runs on a temp copy of the real hymns.db (DB_DIR, or SCI_TEST_DB_DIR) against a copy of the real
-scripture.db; a missing hymns.db fails these tests unless SCI_TEST_SKIP_REAL_DB=1 (tests/scripture_world.py).
+build_hymns.py runs on a temp copy of the real hymns.db (SCI_TEST_HYMNS_DB, else the db dir's: DB_DIR or
+SCI_TEST_DB_DIR) against a copy of the real scripture.db; a missing hymns.db fails these tests unless
+SCI_TEST_SKIP_REAL_DB=1 (tests/scripture_world.py).
 Independent reference: the Church responses the fetch stored in hymns.db's raw layer (raw_latest), parsed here.
 No count is hard-coded: every expected count is read from the stored songBookData responses."""
 import json
@@ -11,7 +12,7 @@ import pytest
 
 from config.scripture_books import BOOK_CROSSWALK
 from tests.hymns_world import (BOOKS, arrangement_pairs, dbs_at, expected_link_refs, expected_stanzas, lines_of,
-                               paragraphs, plain)
+                               paragraphs, plain, same_link, stored_listing)
 from tests.scripture_world import blob, call_tools, q
 
 
@@ -26,7 +27,8 @@ def full(full_hymns_built):
         return json.loads(rows[0][0])
 
     lists = {b: raw("songBookData", b)["data"][0]["songList"] for b in BOOKS}
-    listing = {b: raw("songsFilteredList", b) for b in BOOKS}
+    listing = {b: stored_listing(db, b) for b in BOOKS}
+    assert all(listing.values()), f"raw_latest has no songsFilteredList for {[b for b in BOOKS if not listing[b]]}"
     entries = {(b, e["songNumber"]): e for b in BOOKS for e in listing[b]["data"]}
     songs = {s["slug"]: raw("song", s["slug"])["data"] for b in BOOKS for s in lists[b]}
     return db, lists, listing, entries, songs
@@ -114,7 +116,7 @@ def test_every_scripture_link_is_resolved_or_reported(full, records):
         refs = r.get("scriptures") or [] if isinstance(r, dict) else []
         for link in songs[entries[(b, n)]["slug"]]["scriptures"]:
             total += 1
-            mine = [x for x in refs if x.get("link_text") == link["linkText"] or x.get("link_url") == link["linkUrl"]]
+            mine = [x for x in refs if same_link(x, link)]
             ok = [x["reference"] for x in mine if x.get("reference")]
             why = [x["unresolved"] for x in mine if x.get("unresolved")]
             if not ok and not (why and all(isinstance(w, str) and w.strip() for w in why)):

@@ -56,7 +56,11 @@ def test_hymns_scenarios_load():
     for s in hymns:
         assert s["id"].startswith("hymns.") and s.get("source"), s["id"]
         assert all(c["type"] in scn.CHECKS for c in s["checks"]), s["id"]
-        assert s.get("known_fail_targets") == ["prod"], f"{s['id']}: known_fail on prod only, until hymns are deployed"
+        # known_fail only while hymns are not deployed, and on prod only (never hiding a replica failure)
+        if s.get("known_fail"):
+            assert s.get("known_fail_targets") == ["prod"], f"{s['id']}: known_fail must be limited to prod"
+        else:
+            assert s.get("known_fail_targets") in (None, ["prod"]), f"{s['id']}: known_fail_targets without known_fail"
 
 
 def test_scenario_values_agree_with_the_recorded_church_data():

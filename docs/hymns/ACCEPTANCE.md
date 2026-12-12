@@ -6,8 +6,14 @@ build `701210730b`, Brightspot flag `MusicContentEnableBSPService` still off). R
 
 ```bash
 SCI_TEST_DB_DIR=/srv/projects/lds-sci-mcp/db pipenv run python -m pytest tests/test_hymns_*.py   # in a worktree
+SCI_TEST_HYMNS_DB=/path/to/hymns.db pipenv run python -m pytest tests/test_hymns_full.py         # real data, any hymns.db
 pipenv run python scripts/scenarios.py --target replica --env-file /srv/projects/agent-replica/.env.agent --only 'hymns.*'
 ```
+
+Real-data tests (`test_hymns_full.py`) read a temp copy of `SCI_TEST_HYMNS_DB` (a hymns.db made by
+`fetch_hymns.py`, built or not), else of `<db dir>/hymns.db` (`db/`, or `SCI_TEST_DB_DIR`'s). Never put a hymns.db into
+the production checkout to run them; set `SCI_TEST_HYMNS_DB`. A missing one fails them; `SCI_TEST_SKIP_REAL_DB=1`
+skips them, as for the other real-db tests.
 
 ## Interfaces
 
@@ -27,13 +33,18 @@ Fixed so the tests can call them; chosen to mirror how scriptures were added. An
 - HTTP goes through `requests` with the `utils.church_api` session and throttle (User-Agent containing
   `lds-sci-mcp`). Requests are `GET https://www.churchofjesuschrist.org/media/music/api?type=<type>&lang=eng&identifier=<id>`,
   JSON identifiers URL-encoded (CloudFront answers 400 to raw `{}[]"`).
+- `songsFilteredList` filters must carry `limit` and `orderByKey` (e.g.
+  `{"lang":"eng","limit":500,"offset":0,"orderByKey":["bookSongPosition"],"bookQueryList":["hymns"]}`): without
+  either the live API answers HTTP 500 `{"data":[]}` (checked 2026-12-12). A response may hold fewer entries than
+  `total`: the fetcher pages with `offset` until it has `total` entries.
 
 **hymns.db** (only what the tests read)
 
 - Raw layer: `raw_latest(endpoint, identifier, lang, content_hash, json)`, a table or view holding the newest response
   per endpoint, identifier, lang (how history is kept is free; scripture.db's `raw_page`/`raw_latest` is the model). `endpoint` is the API `type`: `songBookData` and
-  `songsFilteredList` (identifier = the book slug, not the JSON filter) and `song` (identifier = the song slug).
-  `json` is the response body, unmodified; `content_hash` its sha256 hex digest.
+  `songsFilteredList` (identifier = the book slug for the page at offset 0, `<book>@<offset>` for each further page,
+  e.g. `hymns@500`; never the JSON filter) and `song` (identifier = the song slug). `json` is the response body,
+  unmodified (a page as served, not pages merged); `content_hash` its sha256 hex digest.
 - Table `hymn`: one row per record, with at least `book_slug`, `number` (text), `slug`, `lang` (`"eng"`).
 
 **MCP outputs** (JSON unless a message)
@@ -47,8 +58,8 @@ Fixed so the tests can call them; chosen to mirror how scriptures were added. An
     `number` (the `verseNumber`) only on `Verse`. `text`: the stanza's lines (each `<p>`) joined by `\n`.
   - `credits`: the plain text of each `<p>` of `fullCreditsText`, in order (e.g.
     `["Text: Parley P. Pratt, 1807–1857", "Music: George Careless, 1839–1932"]`).
-  - `scriptures`: one item per verse range or chapter a link names, each with the link's `link_text` and
-    `link_url`. Resolved: `reference` (get_verse's form: `"Isa. 60:1–3"`, `"D&C 76:20"`, `"Ps. 23"`), `book` (the
+  - `scriptures`: one item per verse range or chapter a link names, each with the link's `link_url` (the Church's
+    `linkUrl`, verbatim) and `link_text` (its `linkText`; tests compare it after the normalisation below). Resolved: `reference` (get_verse's form: `"Isa. 60:1–3"`, `"D&C 76:20"`, `"Ps. 23"`), `book` (the
     cite abbreviation, e.g. `"Isa."`), `chapter`, `verse_start`, `verse_end`; a whole-chapter link has
     `whole_chapter: true` and no verses. Unresolved: `unresolved` (a non-empty reason) instead of `reference`.
   - `media`: `[{type, url}]`: the song record's `assets[]` (`assetType`, `distributionUrl`).
@@ -74,13 +85,13 @@ space; characters otherwise as published (curly quotes stay).
 
 | AC | Behaviour | Source | Tests (`tests/…`) |
 |---|---|---|---|
-| AC1 | Every fetch reads all three book lists (`songBookData` and `songsFilteredList` for `hymns-for-home-and-church`, `hymns`, `childrens-songbook`) from the API, with `lang=eng`. | D1, D5, D8 | `test_hymns_fetch.py::test_first_fetch_reads_the_three_lists_and_every_song` |
+| AC1 | Every fetch reads all three book lists (`songBookData` and `songsFilteredList` for `hymns-for-home-and-church`, `hymns`, `childrens-songbook`) from the API, with `lang=eng`; listing filters carry `limit` and `orderByKey`; a listing longer than one response is paged to its `total`. | D1, D5, D8; live API | `test_hymns_fetch.py::test_first_fetch_reads_the_three_lists_and_every_song`, `::test_listing_requests_carry_limit_and_order`, `::test_listing_is_paged_until_total` |
 | AC2 | A fetch stores each listed song's record once; a re-run fetches no stored song again, and fetches a song newly added to a list. The raw layer holds the responses unmodified. | D8 | `test_hymns_fetch.py::test_second_run_fetches_only_new_songs`, `::test_raw_layer_holds_the_responses_unmodified` |
 | AC3 | `--refresh` re-fetches every song and stores changes. | D8 | `test_hymns_fetch.py::test_refresh_refetches_every_song` |
 | AC4 | A changed response shape (`songBookData` without `data[0].songList`, a listing entry without `songNumber`, a song without `verses`) fails the run, naming the endpoint (or song) and the key; a malformed response never becomes the stored latest; a build never leaves out a listed song (it fails naming it). | D5 | `test_hymns_fetch.py::test_song_book_list_shape_change_fails_loudly`, `::test_listing_shape_change_fails_loudly`, `::test_song_shape_change_fails_loudly_and_build_refuses_partial_data` |
 | AC5 | An HTTP error, or a listing that lacks a song the book list names, fails the run naming the song. | D5 | `test_hymns_fetch.py::test_http_error_fails_loudly`, `::test_listing_missing_a_listed_song_fails_loudly` |
 | AC6 | Requests are sequential, ≥0.2 s apart, with the project User-Agent; English only. | D1; `utils/church_api.py` | `test_hymns_fetch.py::test_first_fetch_reads_the_three_lists_and_every_song` |
-| AC7 | One record per (book, number) the lists name, and no other: counts come from the lists (never hard-coded); `when-i-am-baptized` is two records (HFHC #1054, Children's #103); a song a list drops is gone after the next fetch and build. `lang` is `eng` on every record. | D1, D4, D8; songBookData | `test_hymns_get_hymn.py::test_hymn_table_has_one_row_per_listed_song`, `::test_every_listed_song_is_a_record`, `::test_same_slug_in_two_books_is_two_records`, `::test_counts_come_from_the_lists` |
+| AC7 | One record per (book, number) the lists name, and no other: counts come from the lists (never hard-coded); `when-i-am-baptized` is two records (HFHC #1054, Children's #103); a song a list drops is gone after the next fetch and build. `lang` is `eng` on every record. | D1, D4, D8; songBookData | `test_hymns_get_hymn.py::test_hymn_table_has_one_row_per_listed_song`, `::test_every_listed_song_is_a_record`, `::test_same_slug_in_two_books_is_two_records`, `::test_counts_come_from_the_lists`, `test_hymns_update.py::test_dropped_song_leaves_hymns_db_and_weaviate` |
 | AC8 | Record content as in Interfaces: plain title (Children's #296 "Air from <i>Orpheus</i>" → "Air from Orpheus"), section, topics exactly the tags, stanzas (no `Instructions`), credits, tune, media links only (nothing downloaded). | D2, D6, D7; song records | `test_hymns_get_hymn.py::test_the_morning_breaks`, `::test_record_fields_match_the_church_data`, `::test_instructions_are_not_stanzas`, `::test_title_markup_and_empty_lists`, `::test_media_are_links_only` |
 | AC9 | Each `scriptures[].linkUrl` becomes references in get_verse's form: `?id=p1-p3` a range, `?id=p11-p14,p20` two references, no `?id=` the whole chapter (marked); a link that cannot be resolved is kept with a reason, never dropped; every resolved reference is accepted by get_verse and gives the same reference back. | D3 | `test_hymns_get_hymn.py::test_scripture_links_resolve_to_get_verse_references`, `::test_comma_lists_and_whole_chapters`, `::test_every_resolved_reference_is_accepted_by_get_verse` |
 | AC10 | Choir arrangements are separate records linked both ways to their congregational version. Rule (from the data): in Hymns (1985), a song whose slug ends in `-mens-choir`, `-women` or `-men` is an arrangement of the song with the same title whose slug has no such suffix. Same-title alternate tunes (#173/#174, #176/#177) and choir pieces without a congregational version (#327, #330, #335) are not linked. | D4; songsFilteredList hymns | `test_hymns_get_hymn.py::test_arrangements_are_linked_both_ways` |
@@ -89,7 +100,7 @@ space; characters otherwise as published (curly quotes stay).
 | AC13 | `get_verse`'s hymns need neither the embedder nor the `Hymns` collection. | D6 | `test_hymns_get_verse.py::test_get_verse_hymns_need_no_embedder_or_hymns_collection` |
 | AC14 | Byte-identical to before (recorded from main @ 59c3e9a in `tests/fixtures/hymns/get_verse_golden.json`) when hymns.db is absent, and when it is present but no hymn links the verses. | D6, storage | `test_hymns_get_verse.py::test_get_verse_is_byte_identical_without_hymns_db`, `::test_get_verse_is_byte_identical_when_no_hymn_links_the_verses` |
 | AC15 | Hymns are optional: without hymns.db or the collection the server starts and existing tools work; `get_hymn` works from hymns.db alone; hymn search without the collection says "not available". | storage | `test_hymns_optional.py` |
-| AC16 | `Hymns` holds one object per record; reloading does not duplicate; an update that finds a new song fetches, builds and loads it so search finds it. | D6, D8 | `test_hymns_search.py::test_one_object_per_record`, `test_hymns_update.py` |
+| AC16 | `Hymns` holds one object per record; reloading does not duplicate; an update that finds a new song fetches, builds and loads it so search finds it; a song a list drops leaves `Hymns` (no object, no search hit) and hymns.db. | D6, D8 | `test_hymns_search.py::test_one_object_per_record`, `test_hymns_update.py::test_new_song_is_fetched_built_and_loaded`, `::test_dropped_song_leaves_hymns_db_and_weaviate` |
 | AC17 | Hymn search returns one result per hymn, showing the best-matching stanza; title, stanzas and tags are searched. | D6 | `test_hymns_search.py::test_lyric_line_finds_its_hymn_and_stanza`, `::test_one_result_per_hymn`, `::test_tags_are_searched`, `::test_hybrid_search_runs` |
 | AC18 | Filters `book` (slug or plain title), `topic` (ignores capitals, whole words: "faith" matches "Articles of Faith"; "christ" does not match "Christmas"; multi-word topics match in sequence), `section`; they combine; an unknown book is refused naming the books. | D6, D7 | `test_hymns_search.py::test_book_filter*`, `::test_topic_filter_*`, `::test_section_filter`, `::test_filters_combine`, `::test_unknown_book_is_a_message` |
 | AC19 | Talk-only and scripture-only parameters with `collection="hymns"` are refused by name; `topic`/`section` on other collections are refused by name. | D6 | `test_hymns_search.py::test_other_collections_parameters_are_refused`, `::test_hymn_filters_are_refused_elsewhere` |
@@ -104,7 +115,8 @@ Existing suites keep passing (AC14 covers get_verse; the rest of the server is u
 `tests/fixtures/hymns/`: real responses from 2026-12-12, unmodified (listing files keep only the fixture songs;
 `songBookData.*.json` are whole and the fake API filters them). `manifest.json` lists the 24 fixture songs and what
 each exercises. `get_verse_golden.json`: see AC14; never regenerate it with hymns code in place.
-`tests/hymns_world.py`: the fake API, fixtures, and the reference helpers that derive expected values from the
+`tests/hymns_world.py`: the fake API (500 to a listing filter without `limit`/`orderByKey`, as live; `page_cap` to
+force paging), fixtures, and the reference helpers that derive expected values from the
 responses alone.
 
 ## Data facts that differ from the brief or the handoff
@@ -141,7 +153,11 @@ responses alone.
    HFHC "Easter and Christmas". Recommend whole words, as for `topic`. Tests use only a full section title.
 4. **Title lookup:** recommend ignoring case and treating ’ and ' alike (people type "God's Daily Care"). Tests use
    exact published titles.
-5. **`number="20"` when only 20a/20b exist:** recommend listing both as matches. Untested.
+5. **Lettered numbers and a bare number:** Hymns has #20 "God of Power, God of Right"; the Children's Songbook has
+   no #20, only #20a "A Song of Thanks" and #20b "Thanks to Our Father". Does `number="20"` with no book return
+   Hymns #20 only (exact match), or list Children's #20a/#20b too? And `book="childrens-songbook", number="20"`: not
+   found, or #20a and #20b as matches? Recommend exact matches only without a book (Hymns #20), and the lettered
+   numbers as matches when the book has no exact one. Untested.
 6. **`Instructions` notes:** recommend exposing them in get_hymn as `notes` (not searched). Untested.
 7. **Default alpha for hymn search:** recommend 0.4 (lyrics are quoted verbatim, like KJV verses). Tests pass alpha.
 8. **Other "same song" links:** alternate tunes (#173/#174, #176/#177) and the same song in two books with different

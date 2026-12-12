@@ -7,13 +7,15 @@
 - `hymns_db_at`: points the in-process server at a hymns.db (db.HYMNS_DB_PATH), as scripture_db_at does for
   scripture.db.
 - Reference helpers that derive expected values from the Church responses alone (never from the implementation).
-- Real-data guards: the real hymns.db sits beside the other dbs (DB_DIR, or SCI_TEST_DB_DIR); a missing one fails the
-  real-data tests unless SCI_TEST_SKIP_REAL_DB=1, like the scripture tests.
+- Real-data guards: the real hymns.db is SCI_TEST_HYMNS_DB when set (a hymns.db made by fetch_hymns.py anywhere, so a
+  worktree never has to put one into the production checkout), else the one beside the other dbs (DB_DIR, or
+  SCI_TEST_DB_DIR). A missing one fails the real-data tests unless SCI_TEST_SKIP_REAL_DB=1, like the scripture tests.
 """
 import contextlib
 import copy
 import html as html_lib
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -26,7 +28,9 @@ from db import DB_DIR
 from tests.scripture_world import FULL_DB, call_tools, need_real_db, run_script  # noqa: F401  (re-exported)
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "hymns"
-FULL_HYMNS_DB = Path(DB_DIR) / "hymns.db"
+# The real hymns.db for the real-data tests (test_hymns_full.py): SCI_TEST_HYMNS_DB, else the db dir's hymns.db. Only
+# ever copied, never opened in place.
+FULL_HYMNS_DB = Path(os.environ.get("SCI_TEST_HYMNS_DB") or Path(DB_DIR) / "hymns.db")
 
 MUSIC_HOST = "www.churchofjesuschrist.org"
 MUSIC_API_PATH = "/media/music/api"
@@ -49,16 +53,20 @@ def _load(name: str):
 class MusicWorld:
     """What the fake music site serves. `songs[book]` is the book's song list as [(number, slug)] in book order;
     `listing[(book, slug)]` its songsFilteredList entry; `song[slug]` the `api?type=song` response; `book_list[book]`
-    and `book_info[book]` the recorded songBookData and book responses (songList filtered to `songs[book]`)."""
+    and `book_info[book]` the recorded songBookData and book responses (songList filtered to `songs[book]`).
+    `page_cap`: the most entries one songsFilteredList response holds, whatever `limit` asks for (a test lowers it
+    to make the fetcher page with `offset` until it has `total` entries)."""
 
     def __init__(self, songs: dict, listing: dict, song: dict, book_list: dict, book_info: dict):
         self.songs, self.listing, self.song, self.book_list, self.book_info = songs, listing, song, book_list, book_info
         self.unlisted: set = set()      # (book, slug) left out of songsFilteredList while songBookData lists them
+        self.page_cap = 10_000
 
     def copy(self) -> "MusicWorld":
         w = MusicWorld(*(copy.deepcopy(x) for x in (self.songs, self.listing, self.song, self.book_list,
                                                     self.book_info)))
         w.unlisted = set(self.unlisted)
+        w.page_cap = self.page_cap
         return w
 
     def without(self, book: str, slug: str) -> "MusicWorld":
@@ -86,10 +94,13 @@ class MusicWorld:
                 f = json.loads(ident)
             except ValueError:
                 return 400, {"error": "identifier is not JSON"}
+            if not isinstance(f, dict) or "limit" not in f or "orderByKey" not in f:
+                # fact: live 2026-12-12, a filter without limit, or without orderByKey, gets HTTP 500 {"data": []}
+                return 500, {"data": [], "correlationToken": "fake"}
             books = [b for b in BOOKS if b in (f.get("bookQueryList") or [])]
             data = [copy.deepcopy(self.listing[(b, s)]) for b in books for _, s in self.songs[b]
                     if (b, s) not in self.unlisted]
-            off, lim = int(f.get("offset") or 0), int(f.get("limit") or 500)
+            off, lim = int(f.get("offset") or 0), min(int(f["limit"]), self.page_cap)
             return 200, {"data": data[off:off + lim], "limit": lim, "offset": off, "total": len(data),
                          "correlationToken": "fake"}
         if typ == "song" and ident in self.song and any(s == ident for b in BOOKS for _, s in self.songs[b]):
@@ -130,8 +141,8 @@ class FakeMusicAPI:
     """Patches requests' HTTPAdapter.send to serve `world` at https://www.churchofjesuschrist.org/media/music/api.
 
     Like the live site (docs/hymns/HANDOFF.md §2.1): `type`, `lang` and `identifier` query parameters; JSON
-    identifiers must be URL-encoded (CloudFront answers 400 to raw braces, brackets or quotes). The fake also answers
-    400 when `lang` is not `eng`. `requests` records every request as a dict (t, type, identifier, lang, ua, url).
+    identifiers must be URL-encoded (CloudFront answers 400 to raw braces, brackets or quotes); a songsFilteredList
+    filter without `limit` or `orderByKey` gets 500. The fake also answers 400 when `lang` is not `eng`. `requests` records every request as a dict (t, type, identifier, lang, ua, url).
     `fail[(type, identifier)] = status` makes that request fail."""
 
     def __init__(self, world: MusicWorld):
@@ -249,6 +260,36 @@ def expected_stanzas(song: dict) -> list[dict]:
 def lines_of(text: str) -> list[str]:
     """A stanza text as normalized lines (whitespace runs as one space), for comparing with `expected_stanzas`."""
     return [" ".join(x.split()) for x in (text or "").split("\n") if x.strip()]
+
+
+def stored_listing(db, book: str) -> dict | None:
+    """A book's songsFilteredList as hymns.db's raw layer holds it (ACCEPTANCE.md Interfaces): the page at offset 0
+    under identifier `<book>`, each further page under `<book>@<offset>`, every page the response unmodified. Returns
+    {"data": the pages' entries in order, "total": the API's total}, or None when nothing is stored for the book.
+    Pages are followed from offset 0 by the entries each holds until `total` is reached (a stale page past the end is
+    never read); a page whose `offset` is not the one it is stored under fails the test."""
+    from tests.scripture_world import q
+    data, total, off = [], None, 0
+    while True:
+        ident = book if off == 0 else f"{book}@{off}"
+        rows = q(db, "SELECT json FROM raw_latest WHERE endpoint='songsFilteredList' AND identifier=? AND lang='eng'",
+                 (ident, ))
+        if not rows:
+            assert off == 0, f"songsFilteredList {book}: {len(data)} of {total} entries stored, no page {ident!r}"
+            return None
+        page = json.loads(rows[0][0])
+        assert int(page.get("offset") or 0) == off, f"songsFilteredList page {ident!r} holds offset {page.get('offset')}"
+        total = page["total"] if total is None else total
+        data += page["data"]
+        off += len(page["data"])
+        if off >= total or not page["data"]:
+            return {"data": data, "total": total}
+
+
+def same_link(item: dict, link: dict) -> bool:
+    """Whether a get_hymn `scriptures` item comes from the song record's link `link`: `link_url` is the linkUrl
+    verbatim, or `link_text` is its linkText under plain() (ACCEPTANCE.md Interfaces)."""
+    return item.get("link_url") == link["linkUrl"] or plain(item.get("link_text") or "") == plain(link["linkText"])
 
 
 _LINK = re.compile(r"^/scriptures/(?P<vol>[a-z-]+)/(?P<book>[a-z0-9-]+(?:/fac)?)/(?P<ch>\d+)"
@@ -446,7 +487,7 @@ def hymns_loaded(hymns_built, scripture_copy, weaviate_env):
 
 
 def need_full_hymns_db():
-    return need_real_db(FULL_HYMNS_DB, "hymns db")
+    return need_real_db(FULL_HYMNS_DB, "hymns db (SCI_TEST_HYMNS_DB=<a hymns.db made by fetch_hymns.py> to use another)")
 
 
 @pytest.fixture(scope="session")

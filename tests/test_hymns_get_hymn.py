@@ -5,7 +5,7 @@ in-process server on the embedded Weaviate (no Hymns collection needed: get_hymn
 import pytest
 
 from tests.hymns_world import (BOOKS, PLAIN_TITLES, arrangement_pairs, build, expected_link_refs, expected_stanzas,
-                               fetch_into, hymn_key, lines_of, paragraphs, plain)
+                               fetch_into, hymn_key, lines_of, paragraphs, plain, same_link)
 from tests.scripture_world import blob
 
 
@@ -140,7 +140,7 @@ def test_scripture_links_resolve_to_get_verse_references(hymn_tools, music_world
     for (b, n, slug, entry, song), r in zip(music_world.entries(), results):
         refs = r.get("scriptures") or []
         for link in song["scriptures"]:
-            mine = [x for x in refs if x.get("link_text") == link["linkText"] or x.get("link_url") == link["linkUrl"]]
+            mine = [x for x in refs if same_link(x, link)]
             assert mine, f"{b} #{n}: link {link['linkUrl']} is missing from scriptures (never dropped)"
             resolved = [x for x in mine if x.get("reference")]
             unresolved = [x for x in mine if x.get("unresolved")]

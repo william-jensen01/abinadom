@@ -3,7 +3,7 @@
 No scripture.db, no Weaviate: only the fetcher and the raw layer of hymns.db (raw_latest)."""
 import json
 
-from tests.hymns_world import BOOKS, NEW_SONG, fetch_into, run_script
+from tests.hymns_world import BOOKS, NEW_SONG, build, fetch_into, run_script, stored_listing
 from tests.scripture_world import q, q1
 
 
@@ -48,13 +48,47 @@ def test_raw_layer_holds_the_responses_unmodified(hymns_fetched, music_world):
         sbd = _latest(hymns_fetched, "songBookData", b)
         assert sbd is not None, f"songBookData for {b} not stored in raw_latest"
         assert [x["slug"] for x in sbd["data"][0]["songList"]] == [s for _, s in music_world.songs[b]]
-        fl = _latest(hymns_fetched, "songsFilteredList", b)
+        fl = stored_listing(hymns_fetched, b)
         assert fl is not None, f"songsFilteredList for {b} not stored under identifier={b!r}"
         assert {e["slug"] for e in fl["data"]} == {s for _, s in music_world.songs[b]}
+        assert fl["total"] == len(fl["data"]), f"{b}: stored listing holds {len(fl['data'])} of {fl['total']} entries"
     for s in _world_slugs(music_world):
         assert _latest(hymns_fetched, "song", s) == music_world.song[s], f"raw song {s} is not the response, unmodified"
     assert q1(hymns_fetched, "SELECT COUNT(*) FROM raw_latest WHERE length(content_hash) != 64") == 0, \
         "content_hash must be a sha256 hex digest"
+
+
+def test_listing_is_paged_until_total(tmp_path, music_world, scripture_copy):
+    """A book whose listing is longer than one response holds: the fetcher pages with offset until it has the API's
+    total, stores every page (ACCEPTANCE.md Interfaces), and the build has every listed song."""
+    world = music_world.copy()
+    world.page_cap = 5            # the fixture Hymns list has 14 songs: at least three pages, whatever limit is asked
+    n_hymns = len(world.songs["hymns"])
+    assert n_hymns > 2 * world.page_cap, "the fixture world must need three pages for hymns"
+    db = tmp_path / "hymns.db"
+    code, out, api = fetch_into(db, world)
+    assert code == 0, f"fetch_hymns.py must page through a long listing:\n{out[-1500:]}"
+    offsets = sorted({int(json.loads(i).get("offset") or 0) for i in api.of_type("songsFilteredList")
+                      if "hymns" in (json.loads(i).get("bookQueryList") or [])})
+    assert offsets[:1] == [0] and len(offsets) >= 3, \
+        f"songsFilteredList for hymns requested at offsets {offsets}: a {n_hymns}-entry list at 5 per page needs paging"
+    fl = stored_listing(db, "hymns")
+    assert fl is not None and [e["slug"] for e in fl["data"]] == [s for _, s in world.songs["hymns"]], \
+        "the stored hymns listing must hold every page's entries, in order"
+    code, out = build(db, scripture_copy)
+    assert code == 0, out[-1500:]
+    rows = set(q(db, "SELECT book_slug, number FROM hymn"))
+    assert rows == {(b, n) for b, n, *_ in world.entries()}, \
+        f"records differ from the lists after a paged fetch: {sorted(rows ^ {(b, n) for b, n, *_ in world.entries()})}"
+
+
+def test_listing_requests_carry_limit_and_order(tmp_path, music_world):
+    """The live API answers 500 to a listing filter without limit or orderByKey (HANDOFF.md, live 2026-12-12)."""
+    _, _, api = fetch_into(tmp_path / "hymns.db", music_world)
+    assert api.of_type("songsFilteredList"), "no songsFilteredList request was made"
+    for ident in api.of_type("songsFilteredList"):
+        f = json.loads(ident)
+        assert "limit" in f and "orderByKey" in f, f"songsFilteredList filter without limit or orderByKey: {ident}"
 
 
 # ---------------------------------------------------------------------------
@@ -124,8 +158,8 @@ def test_listing_shape_change_fails_loudly(tmp_path, music_world):
     db, code, out = _good_then(tmp_path, music_world, broken)
     assert code != 0, f"a listing entry without songNumber must fail the fetch:\n{out[-800:]}"
     assert "songsFilteredList" in out and "songNumber" in out, f"the error must name the endpoint and the key:\n{out[-800:]}"
-    old = _latest(db, "songsFilteredList", "hymns")
-    assert all("songNumber" in e for e in old["data"]), "a malformed listing must never become the stored latest"
+    old = stored_listing(db, "hymns")
+    assert old is not None and all("songNumber" in e for e in old["data"]), "a malformed listing must never become the stored latest"
 
 
 def test_song_shape_change_fails_loudly_and_build_refuses_partial_data(tmp_path, music_world, scripture_copy):

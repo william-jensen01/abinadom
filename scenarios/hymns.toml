@@ -2,7 +2,7 @@
 # (https://www.churchofjesuschrist.org/media/music/api, fetched live 2026-12-12), never from tool output: book lists
 # (type=songBookData), listing entries (type=songsFilteredList) and song records (type=song). Run them against a
 # replica that has hymns loaded:  pipenv run python scripts/scenarios.py --target replica --only 'hymns.*'
-# They are known_fail on prod until hymns are deployed there; remove known_fail_targets then.
+# They are known_fail on prod until hymns are deployed there; remove known_fail and known_fail_targets then.
 
 [[scenario]]
 id = "hymns.get_hymn.hymns_1"
