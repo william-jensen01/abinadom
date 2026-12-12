@@ -1,4 +1,4 @@
-"""The real hymns.db (docs/hymns/ACCEPTANCE.md AC21).
+"""The real hymns.db.
 
 build_hymns.py runs on a temp copy of the real hymns.db (SCI_TEST_HYMNS_DB, else the db dir's: DB_DIR or
 SCI_TEST_DB_DIR) against a copy of the real scripture.db; a missing hymns.db fails these tests unless
@@ -129,7 +129,7 @@ def test_every_scripture_link_is_resolved_or_reported(full, records):
 
 def test_links_work_both_ways(full, records, weaviate_env, scripture_copy):
     """For every span any link resolves to (from the stored Church data), get_verse on it lists exactly the hymns whose
-    links overlap it, each with its compact refs (user, 2026-12-12): the overlap of each linked range with the request,
+    links overlap it, each with its compact refs: the overlap of each linked range with the request,
     or the chapter reference with whole_chapter for a whole-chapter link."""
     db, lists, listing, entries, songs = full
     spans = {}                      # (book, number) -> [(cite, chapter, first, last)]
@@ -168,7 +168,7 @@ def test_links_work_both_ways(full, records, weaviate_env, scripture_copy):
 
 
 def test_hymn_links_are_stored_by_book_chapter_verse(full, records):
-    """hymn_link holds every resolved reference by book, chapter and verses (user, 2026-12-12)."""
+    """hymn_link holds every resolved reference by book, chapter and verses."""
     db = full[0]
 
     def key(b, c, vs, ve):
@@ -208,7 +208,7 @@ def test_colliding_numbers(full, weaviate_env, scripture_copy):
 
 def test_numbers_match_exactly(full, weaviate_env, scripture_copy):
     """Every number, and every lettered number's bare prefix, looked up without a book: the books with that exact
-    number string, never a lettered one (user, 2026-12-12). Hymns has #20; the Children's Songbook only #20a/#20b."""
+    number string, never a lettered one. Hymns has #20; the Children's Songbook only #20a/#20b."""
     db, lists, *_ = full
     books_of = {}
     for b in BOOKS:
@@ -231,8 +231,7 @@ def test_numbers_match_exactly(full, weaviate_env, scripture_copy):
 
 
 def test_title_lookup_ignores_case_and_apostrophe_style(full, weaviate_env, scripture_copy):
-    """Every title with an apostrophe, typed with the other apostrophe and in lower case, finds its hymn (user,
-    2026-12-12)."""
+    """Every title with an apostrophe, typed with the other apostrophe and in lower case, finds its hymn."""
     db, lists, listing, entries, songs = full
     titled = [(k, plain(songs[e["slug"]]["title"])) for k, e in entries.items()
               if re.search(r"[’']", plain(songs[e["slug"]]["title"]))]

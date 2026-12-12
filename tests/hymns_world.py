@@ -1,4 +1,4 @@
-"""Shared harness for the hymns acceptance tests (docs/hymns/ACCEPTANCE.md).
+"""Shared harness for the hymns tests.
 
 - A fake Church music API (`FakeMusicAPI`) that serves the responses recorded from the live site on 2026-12-12 in
   tests/fixtures/hymns/, restricted to the songs of a `MusicWorld`. Requests' HTTPAdapter.send is patched, so the
@@ -35,7 +35,7 @@ FULL_HYMNS_DB = Path(os.environ.get("SCI_TEST_HYMNS_DB") or Path(DB_DIR) / "hymn
 MUSIC_HOST = "www.churchofjesuschrist.org"
 MUSIC_API_PATH = "/media/music/api"
 BOOKS = ("hymns-for-home-and-church", "hymns", "childrens-songbook")   # fact: songBookData slugs, live 2026-12-12
-# The plain titles get_hymn and search accept besides the slug (decision 6).
+# The plain titles get_hymn and search accept besides the slug.
 PLAIN_TITLES = {"hymns-for-home-and-church": "Hymns for Home and Church", "hymns": "Hymns",
                 "childrens-songbook": "Children’s Songbook"}
 HYMNS_COLLECTION = "Hymns"
@@ -140,7 +140,7 @@ def load_world() -> MusicWorld:
 class FakeMusicAPI:
     """Patches requests' HTTPAdapter.send to serve `world` at https://www.churchofjesuschrist.org/media/music/api.
 
-    Like the live site (docs/hymns/HANDOFF.md §2.1): `type`, `lang` and `identifier` query parameters; JSON
+    Like the live site: `type`, `lang` and `identifier` query parameters; JSON
     identifiers must be URL-encoded (CloudFront answers 400 to raw braces, brackets or quotes); a songsFilteredList
     filter without `limit` or `orderByKey` gets 500. The fake also answers 400 when `lang` is not `eng`. `requests` records every request as a dict (t, type, identifier, lang, ua, url).
     `fail[(type, identifier)] = status` makes that request fail."""
@@ -259,7 +259,7 @@ def expected_stanzas(song: dict) -> list[dict]:
 
 def stanza_key(stanza: dict) -> tuple:
     """(type, number) of a stanza or a search result's `stanza`: number only on a Verse (other keys are allowed, and a
-    number on a Chorus or Bridge is not compared) (user, 2026-12-12)."""
+    number on a Chorus or Bridge is not compared)."""
     return stanza.get("type"), stanza.get("number") if stanza.get("type") == "Verse" else None
 
 
@@ -269,7 +269,7 @@ def lines_of(text: str) -> list[str]:
 
 
 def stored_listing(db, book: str) -> dict | None:
-    """A book's songsFilteredList as hymns.db's raw layer holds it (ACCEPTANCE.md Interfaces): the page at offset 0
+    """A book's songsFilteredList as hymns.db's raw layer holds it: the page at offset 0
     under identifier `<book>`, each further page under `<book>@<offset>`, every page the response unmodified. Returns
     {"data": the pages' entries in order, "total": the API's total}, or None when nothing is stored for the book.
     Pages are followed from offset 0 by the entries each holds until `total` is reached (a stale page past the end is
@@ -294,7 +294,7 @@ def stored_listing(db, book: str) -> dict | None:
 
 def same_link(item: dict, link: dict) -> bool:
     """Whether a get_hymn `scriptures` item comes from the song record's link `link`: `link_url` is the linkUrl
-    verbatim, or `link_text` is its linkText under plain() (ACCEPTANCE.md Interfaces)."""
+    verbatim, or `link_text` is its linkText under plain()."""
     return item.get("link_url") == link["linkUrl"] or plain(item.get("link_text") or "") == plain(link["linkText"])
 
 
@@ -306,7 +306,7 @@ def parse_link(url: str):
     """(volume, book path, first chapter, last chapter, ranges) for a study-path linkUrl, or None when it is not one.
     ranges is None for a whole-chapter link (no ?id=, or a chapter range such as /gen/6-8), else [(first, last)] from
     "p7-p8,p36" ([(7, 8), (36, 36)]). A parenthesised part ("p21(p14-p30)", context) is dropped: only the main
-    verses count (user, 2026-12-12)."""
+    verses count."""
     m = _LINK.match(url)
     if not m:
         return None
@@ -357,7 +357,7 @@ def expected_link_refs(url: str):
 
 def expected_verse_hymn(spans, cite: str, chapter: int, lo: int, hi: int):
     """(refs, whole_chapter) get_verse must give for one hymn whose links resolve to `spans` when verses lo..hi of
-    `cite` `chapter` are requested, or None when the hymn links none of them (user, 2026-12-12): a whole-chapter link
+    `cite` `chapter` are requested, or None when the hymn links none of them: a whole-chapter link
     gives the chapter reference and whole_chapter; otherwise each linked range overlapping the request gives the
     overlap, in verse order."""
     mine = [(a, b) for c, ch, a, b in spans if c == cite and ch == chapter]
@@ -396,7 +396,7 @@ def arrangement_pairs(entries) -> set:
 
 
 def topic_matches(topic: str, tag: str) -> bool:
-    """Decision 6's topic rule: case-insensitive, whole words; a multi-word topic matches its words in sequence."""
+    """The topic rule: case-insensitive, whole words; a multi-word topic matches its words in sequence."""
     words = [w for w in re.findall(r"\w+", topic.lower())]
     tag_words = re.findall(r"\w+", tag.lower())
     n = len(words)

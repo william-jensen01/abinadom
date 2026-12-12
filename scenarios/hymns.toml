@@ -1,4 +1,4 @@
-# Hymns scenarios (docs/hymns/ACCEPTANCE.md AC22). Expected values come from the Church music API
+# Hymns scenarios. Expected values come from the Church music API
 # (https://www.churchofjesuschrist.org/media/music/api, fetched live 2026-12-12), never from tool output: book lists
 # (type=songBookData), listing entries (type=songsFilteredList) and song records (type=song). Run them against a
 # replica that has hymns loaded:  pipenv run python scripts/scenarios.py --target replica --only 'hymns.*'
@@ -8,7 +8,7 @@
 id = "hymns.get_hymn.hymns_1"
 tool = "get_hymn"
 source = "songBookData hymns: songNumber 1 = the-morning-breaks; song record title; listing bookSectionTitle"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "hymns", number = "1" }
 checks = [
@@ -21,7 +21,7 @@ checks = [
 id = "hymns.get_hymn.hfhc_1212"
 tool = "get_hymn"
 source = "songBookData hymns-for-home-and-church: songNumber 1212 = a-quiet-night; song record title"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "Hymns for Home and Church", number = "1212" }
 checks = [
@@ -33,7 +33,7 @@ checks = [
 id = "hymns.get_hymn.scriptures_1"
 tool = "get_hymn"
 source = "song the-morning-breaks: scriptures[].linkUrl /scriptures/ot/isa/60?id=p1-p3, /scriptures/bofm/3-ne/16?id=p7-p20"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "hymns", number = "1" }
 checks = [
@@ -44,7 +44,7 @@ checks = [
 id = "hymns.get_hymn.ambiguous_number_2"
 tool = "get_hymn"
 source = "songBookData: songNumber 2 is the-spirit-of-god in hymns and i-am-a-child-of-god-wolford in childrens-songbook; HFHC numbers start at 1001"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { number = "2" }
 checks = [
@@ -55,7 +55,7 @@ checks = [
 id = "hymns.get_hymn.arrangement_328"
 tool = "get_hymn"
 source = "songsFilteredList hymns: #328 an-angel-from-on-high-mens-choir and #13 an-angel-from-on-high share the title 'An Angel from on High'"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "hymns", number = "328" }
 checks = [
@@ -66,8 +66,8 @@ checks = [
 [[scenario]]
 id = "hymns.get_verse.isa_60_1"
 tool = "get_verse"
-source = "song records' scriptures[]: hymns #1 the-morning-breaks and #265 arise-o-god-and-shine link Isaiah 60:1 (both ?id=p1-p3). subset, not set_eq: a later batch may link this verse too (user, 2026-12-12); exactness is tests/test_hymns_full.py"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+source = "song records' scriptures[]: hymns #1 the-morning-breaks and #265 arise-o-god-and-shine link Isaiah 60:1 (both ?id=p1-p3). subset, not set_eq: a later batch may link this verse too; exactness is tests/test_hymns_full.py"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "Isaiah", chapter = 60, verse_start = 1 }
 checks = [
@@ -78,8 +78,8 @@ checks = [
 [[scenario]]
 id = "hymns.get_verse.ps_23_1"
 tool = "get_verse"
-source = "song records' scriptures[]: /scriptures/ot/ps/23 (whole chapter) in HFHC 1014, 1038 and hymns 108, 109, 316; ?id=p1-p3 in HFHC 1057. subset, not set_eq (user, 2026-12-12)"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+source = "song records' scriptures[]: /scriptures/ot/ps/23 (whole chapter) in HFHC 1014, 1038 and hymns 108, 109, 316; ?id=p1-p3 in HFHC 1057. subset, not set_eq"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "Psalms", chapter = 23, verse_start = 1 }
 checks = [
@@ -91,7 +91,7 @@ checks = [
 id = "hymns.search.lyric_line_1"
 tool = "search"
 source = "song the-morning-breaks verse 2, lines 1-2; the words occur in no other song record of the three books"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { query = "The clouds of error disappear before the rays of truth divine", collection = "hymns", alpha = 0.3, limit = 5 }
 checks = [
@@ -102,7 +102,7 @@ checks = [
 id = "hymns.search.congregational_above_arrangement_13"
 tool = "search"
 source = "songs an-angel-from-on-high (#13) and an-angel-from-on-high-mens-choir (#328): identical verse 3, in no other song record"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { query = "It speaks of Joseph's seed and makes the remnant known", collection = "hymns", limit = 10 }
 checks = [
@@ -113,7 +113,7 @@ checks = [
 id = "hymns.search.congregational_above_arrangement_108"
 tool = "search"
 source = "songs the-lord-is-my-shepherd (#108) and the-lord-is-my-shepherd-women (#316): identical verse 3, in no other song record"
-known_fail = "hymns not deployed to prod yet (hymns goal, 2026-12)"
+known_fail = "hymns not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { query = "In the midst of affliction my table is spread", collection = "hymns", alpha = 0.3, limit = 10 }
 checks = [

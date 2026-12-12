@@ -1,4 +1,4 @@
-"""The hymns scenarios (scenarios/hymns.toml, docs/hymns/ACCEPTANCE.md AC22) and the two check types they added.
+"""The hymns scenarios (scenarios/hymns.toml) and the two check types they added.
 
 The checks are proved on hand-made results (each must pass the right result and fail the wrong one). The scenarios
 are then run on the fixture world, which holds every song they name except for ps_23_1 (it needs HFHC #1014, #1038 and
@@ -65,7 +65,7 @@ def test_hymns_scenarios_load():
 
 def test_get_verse_scenarios_check_hymns_by_subset():
     """A later batch may link the same verses: get_verse scenarios check that their hymns are included, never that
-    they are the only ones (user, 2026-12-12)."""
+    they are the only ones."""
     hymns = [s for s in scn.load_scenarios([HYMNS_TOML]) if s["tool"] == "get_verse"]
     assert hymns
     for s in hymns:

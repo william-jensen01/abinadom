@@ -1,4 +1,4 @@
-"""scripts/fetch_hymns.py against the fake Church music API (docs/hymns/ACCEPTANCE.md AC1–AC6).
+"""scripts/fetch_hymns.py against the fake Church music API.
 
 No scripture.db, no Weaviate: only the fetcher and the raw layer of hymns.db (raw_latest)."""
 import json
@@ -17,7 +17,7 @@ def _world_slugs(world):
 
 
 # ---------------------------------------------------------------------------
-# AC1, AC6: the three book lists, English, URL-encoded, polite
+# The three book lists, English, URL-encoded, polite
 # ---------------------------------------------------------------------------
 
 def test_first_fetch_reads_the_three_lists_and_every_song(tmp_path, music_world):
@@ -25,16 +25,16 @@ def test_first_fetch_reads_the_three_lists_and_every_song(tmp_path, music_world)
     code, out, api = fetch_into(db, music_world, fast=False)
     assert code == 0, out[-1500:]
     assert api.requests, "no request reached the (fake) Church music API at /media/music/api"
-    # AC1: every book's list, from both list endpoints
+    # Every book's list, from both list endpoints
     assert set(api.of_type("songBookData")) >= set(BOOKS), f"songBookData requested for {api.of_type('songBookData')}"
     listed = set()
     for ident in api.of_type("songsFilteredList"):
         listed |= set(json.loads(ident).get("bookQueryList") or [])
     assert listed >= set(BOOKS), f"songsFilteredList must cover all three books; covered {sorted(listed)}"
-    # AC2: one song record per listed slug (when-i-am-baptized is listed twice but is one slug)
+    # One song record per listed slug (when-i-am-baptized is listed twice but is one slug)
     assert set(api.of_type("song")) == _world_slugs(music_world), \
         f"song records requested {sorted(set(api.of_type('song')) ^ _world_slugs(music_world))} differ from the lists"
-    # AC6: English only, the project User-Agent, sequential and >= 0.2 s apart
+    # English only, the project User-Agent, sequential and >= 0.2 s apart
     assert all(r["lang"] == "eng" for r in api.requests), f"requests without lang=eng: {[r['url'] for r in api.requests if r['lang'] != 'eng'][:3]}"
     assert all("lds-sci-mcp" in r["ua"] for r in api.requests), "requests must send the project User-Agent (utils.church_api)"
     times = [r["t"] for r in api.requests]
@@ -43,7 +43,7 @@ def test_first_fetch_reads_the_three_lists_and_every_song(tmp_path, music_world)
 
 
 def test_raw_layer_holds_the_responses_unmodified(hymns_fetched, music_world):
-    """raw_latest(endpoint, identifier, lang, json): the responses as served (ACCEPTANCE.md Interfaces)."""
+    """raw_latest(endpoint, identifier, lang, json): the responses as served."""
     for b in BOOKS:
         sbd = _latest(hymns_fetched, "songBookData", b)
         assert sbd is not None, f"songBookData for {b} not stored in raw_latest"
@@ -60,7 +60,7 @@ def test_raw_layer_holds_the_responses_unmodified(hymns_fetched, music_world):
 
 def test_listing_is_paged_until_total(tmp_path, music_world, scripture_copy):
     """A book whose listing is longer than one response holds: the fetcher pages with offset until it has the API's
-    total, stores every page (ACCEPTANCE.md Interfaces), and the build has every listed song."""
+    total, stores every page, and the build has every listed song."""
     world = music_world.copy()
     world.page_cap = 5            # the fixture Hymns list has 14 songs: at least three pages, whatever limit is asked
     n_hymns = len(world.songs["hymns"])
@@ -83,7 +83,7 @@ def test_listing_is_paged_until_total(tmp_path, music_world, scripture_copy):
 
 
 def test_listing_requests_carry_limit_and_order(tmp_path, music_world):
-    """The live API answers 500 to a listing filter without limit or orderByKey (HANDOFF.md, live 2026-12-12)."""
+    """The live API answers 500 to a listing filter without limit or orderByKey (live 2026-12-12)."""
     _, _, api = fetch_into(tmp_path / "hymns.db", music_world)
     assert api.of_type("songsFilteredList"), "no songsFilteredList request was made"
     for ident in api.of_type("songsFilteredList"):
@@ -92,7 +92,7 @@ def test_listing_requests_carry_limit_and_order(tmp_path, music_world):
 
 
 # ---------------------------------------------------------------------------
-# AC2, AC3: incremental updates and --refresh
+# Incremental updates and --refresh
 # ---------------------------------------------------------------------------
 
 def test_second_run_fetches_only_new_songs(tmp_path, music_world):
@@ -129,7 +129,7 @@ def test_refresh_refetches_every_song(tmp_path, music_world):
 
 
 # ---------------------------------------------------------------------------
-# AC4, AC5: loud failures, nothing partial
+# Loud failures, nothing partial
 # ---------------------------------------------------------------------------
 
 def _good_then(tmp_path, world, broken):

@@ -1,4 +1,4 @@
-"""Hymns are optional (docs/hymns/ACCEPTANCE.md AC15): without hymns.db or the Hymns collection the server starts,
+"""Hymns are optional: without hymns.db or the Hymns collection the server starts,
 the existing tools work, and the hymn tools say plainly that hymns are not available."""
 from tests.hymns_world import HYMNS_COLLECTION, dbs_at
 from tests.scripture_world import blob, call_tools

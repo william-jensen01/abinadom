@@ -1,4 +1,4 @@
-"""build_hymns.py output, read through the get_hymn MCP tool (docs/hymns/ACCEPTANCE.md AC7–AC11).
+"""build_hymns.py output, read through the get_hymn MCP tool.
 
 The fake world (tests/fixtures/hymns/) is fetched, built against a copy of the real scripture.db, and served by the
 in-process server on the embedded Weaviate (no Hymns collection needed: get_hymn reads hymns.db)."""
@@ -28,7 +28,7 @@ def _keys_of(r):
 
 
 # ---------------------------------------------------------------------------
-# AC7: one record per (book, number), counts from the lists
+# One record per (book, number), counts from the lists
 # ---------------------------------------------------------------------------
 
 def test_hymn_table_has_one_row_per_listed_song(hymns_built, music_world):
@@ -77,7 +77,7 @@ def test_counts_come_from_the_lists(tmp_path, music_world, scripture_copy, hymn_
 
 
 # ---------------------------------------------------------------------------
-# AC8: the record's content
+# The record's content
 # ---------------------------------------------------------------------------
 
 def test_the_morning_breaks(hymn_tools):
@@ -129,7 +129,7 @@ def test_instructions_are_not_stanzas(hymn_tools):
 
 def test_notes_are_the_instructions(hymn_tools, music_world):
     """`notes`: the plain text of each Instructions entry, in the Church's order; absent or empty when there is none
-    (user, 2026-12-12)."""
+   ."""
     results = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in music_world.entries()])
     with_notes = 0
     for (b, n, slug, entry, song), r in zip(music_world.entries(), results):
@@ -160,7 +160,7 @@ def test_media_are_links_only(hymns_built):
 
 
 # ---------------------------------------------------------------------------
-# AC9: scripture references in get_verse form
+# Scripture references in get_verse form
 # ---------------------------------------------------------------------------
 
 def test_scripture_links_resolve_to_get_verse_references(hymn_tools, music_world):
@@ -201,7 +201,7 @@ def test_comma_lists_and_whole_chapters(hymn_tools):
 
 def test_parenthesised_and_chapter_range_links(hymn_tools):
     """A parenthesised part is context: only the main verses count. A chapter range is one whole-chapter reference per
-    chapter, each marked (user, 2026-12-12)."""
+    chapter, each marked."""
     anew, follow = hymn_tools([("get_hymn", {"book": "hymns", "number": "217"}),
                                ("get_hymn", {"book": "childrens-songbook", "number": "110"})])
     # fact: come-let-us-anew links /scriptures/nt/matt/25?id=p21(p14-p30)#p21 (song record, live 2026-12-12)
@@ -220,7 +220,7 @@ def test_parenthesised_and_chapter_range_links(hymn_tools):
 
 def test_hymn_links_are_stored_by_book_chapter_verse(hymn_tools, hymns_built, music_world):
     """hymns.db keeps each resolved reference by book, chapter and verses (table hymn_link), not only by a scripture.db
-    verse id, so a scripture.db rebuild cannot misalign them (user, 2026-12-12)."""
+    verse id, so a scripture.db rebuild cannot misalign them."""
     from tests.scripture_world import q
     results = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in music_world.entries()])
     def key(b, c, vs, ve):       # a single verse may carry verse_end = verse_start or none
@@ -236,7 +236,7 @@ def test_hymn_links_are_stored_by_book_chapter_verse(hymn_tools, hymns_built, mu
 
 def test_capo_sheet_music_stays_in_the_credits(hymn_tools, music_world):
     """The "Guitar Capo Sheet Music" link (only in fullCreditsText) stays credit text; media are assets[] exactly
-    (user, 2026-12-12)."""
+   ."""
     import re
     capo = [(b, n, song) for b, n, s, e, song in music_world.entries() if "Capo" in song["fullCreditsText"]]
     assert len(capo) >= 3, "fact: HFHC 1054, 1057, 1212 and Children's 103 credit a capo sheet (live 2026-12-12)"
@@ -265,7 +265,7 @@ def test_every_resolved_reference_is_accepted_by_get_verse(hymn_tools, music_wor
 
 
 # ---------------------------------------------------------------------------
-# AC10: congregational <-> arrangement
+# Congregational <-> arrangement
 # ---------------------------------------------------------------------------
 
 def test_arrangements_are_linked_both_ways(hymn_tools, music_world):
@@ -286,14 +286,14 @@ def test_arrangements_are_linked_both_ways(hymn_tools, music_world):
     others = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in everything])
     for (b, n, *_), r in zip(everything, others):
         if (b, n) not in linked:
-            # only the AC10 choir arrangements are linked: not alternate tunes (#173/#174), not #327 (no congregational
-            # version), not the same song in two books (Hymns #301 / Children's #2, when-i-am-baptized) (user, 2026-12-12)
+            # only the choir arrangements are linked: not alternate tunes (#173/#174), not #327 (no congregational
+            # version), not the same song in two books (Hymns #301 / Children's #2, when-i-am-baptized)
             assert not r.get("arrangement_of") and not r.get("arrangements"), \
                 f"{b} #{n} is not part of an arrangement pair: {r.get('arrangement_of') or r.get('arrangements')}"
 
 
 # ---------------------------------------------------------------------------
-# AC11: lookups
+# Lookups
 # ---------------------------------------------------------------------------
 
 def test_number_without_book(hymn_tools):
@@ -308,7 +308,7 @@ def test_number_without_book(hymn_tools):
 
 
 def test_numbers_match_exactly(hymn_tools):
-    """A number matches only the identical string: "20" is not "20a" (user, 2026-12-12). The fixture world has
+    """A number matches only the identical string: "20" is not "20a". The fixture world has
     Children's #20a and #122a, and no #20 or #122 in any book."""
     no_book, children, prefix = hymn_tools([("get_hymn", {"number": "20"}),
                                             ("get_hymn", {"book": "childrens-songbook", "number": "20"}),
@@ -353,7 +353,7 @@ def test_title_lookup(hymn_tools):
 
 
 def test_title_lookup_ignores_case_and_apostrophe_style(hymn_tools):
-    """Title lookup ignores case and treats ’ and ' alike; otherwise the title must be exact (user, 2026-12-12)."""
+    """Title lookup ignores case and treats ’ and ' alike; otherwise the title must be exact."""
     lower, upper, partial, children = hymn_tools([
         ("get_hymn", {"title": "the morning breaks"}),
         ("get_hymn", {"title": "THE MORNING BREAKS"}),
@@ -373,3 +373,12 @@ def test_lookup_messages(hymn_tools):
         assert _is_message(r), f"expected a plain message, got {blob(r)[:200]}"
     assert all(b in bad_book or PLAIN_TITLES[b] in bad_book for b in BOOKS), \
         f"an unknown book must name the valid books: {bad_book[:300]}"
+
+
+def test_link_text_is_plain(hymn_tools, music_world):
+    """link_text is the linkText as plain text: no-break spaces become spaces (the Church writes 'Isaiah\\xa060:1–3')."""
+    assert music_world.song["the-morning-breaks"]["data"]["scriptures"][0]["linkText"] == "Isaiah\xa060:1–3"
+    results = hymn_tools([("get_hymn", {"book": b, "number": n}) for b, n, *_ in music_world.entries()])
+    (morning,) = hymn_tools([("get_hymn", {"book": "hymns", "number": "1"})])
+    assert [x["link_text"] for x in morning["scriptures"]] == ["Isaiah 60:1–3", "3 Nephi 16:7–20"]
+    assert not [x["link_text"] for r in results for x in r["scriptures"] if "\xa0" in x["link_text"]]

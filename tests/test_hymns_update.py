@@ -1,4 +1,4 @@
-"""Updates follow the lists (docs/hymns/ACCEPTANCE.md AC7, AC16, decision 8): a newly released song is fetched,
+"""Updates follow the lists: a newly released song is fetched,
 built and loaded; a song a list drops leaves hymns.db and Weaviate."""
 from tests.hymns_world import HYMNS_COLLECTION, NEW_SONG, build, dbs_at, fetch_into, hymn_key, run_script
 from tests.scripture_world import blob, call_tools
@@ -37,7 +37,7 @@ def test_new_song_is_fetched_built_and_loaded(tmp_path, music_world, scripture_c
 
 def test_dropped_song_leaves_hymns_db_and_weaviate(tmp_path, music_world, scripture_copy, weaviate_env):
     """A song a list no longer names is gone after the next fetch, build and load: not in hymns.db, not found by
-    get_hymn, not an object in Hymns, no search hit (AC7, AC16)."""
+    get_hymn, not an object in Hymns, no search hit."""
     from tests.scripture_world import q
     client, env = weaviate_env
     if client.collections.exists(HYMNS_COLLECTION):

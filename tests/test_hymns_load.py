@@ -1,4 +1,5 @@
-"""run_hymns_pipeline.py waits until keyword search finds what it stored, and fails loudly when that takes too long.
+"""run_hymns_pipeline.py: --force re-embeds every record; the load waits until keyword search finds what it stored,
+and fails loudly when that takes too long.
 
 Weaviate's unfiltered BM25 search can miss objects still held in memory until the shard writes them out (about a
 minute after the last write); a search filtered to the object scores it right at once. HymnLoader.unsearchable
@@ -7,7 +8,20 @@ import uuid as uuidlib
 from types import SimpleNamespace
 
 from loaders.hymn_loader import HymnLoader
-from tests.hymns_world import run_script
+from tests.hymns_world import HYMNS_COLLECTION, run_script
+from tests.scripture_world import EmbedHandler
+
+
+def test_force_reembeds_every_record(hymns_loaded, music_world):
+    db, client, env = hymns_loaded
+    n = sum(1 for _ in music_world.entries())
+    code, out = run_script("run_hymns_pipeline.py", "--db", db, env=env)
+    assert code == 0 and "'loaded': 0" in out, out[-500:]
+    before = EmbedHandler.calls
+    code, out = run_script("run_hymns_pipeline.py", "--db", db, "--force", env=env)
+    assert code == 0 and f"'loaded': {n}" in out, out[-500:]
+    assert EmbedHandler.calls - before == n, "--force must embed every record again"
+    assert client.collections.use(HYMNS_COLLECTION).aggregate.over_all(total_count=True).total_count == n
 
 
 def test_load_waits_until_searchable(hymns_loaded):

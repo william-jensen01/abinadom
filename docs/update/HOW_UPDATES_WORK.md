@@ -146,7 +146,7 @@ The hymns are another separate store, `db/hymns.db` (never committed), built fro
 |---|---|---|
 | **`fetch_hymns.py`** | Reads each book's song list and listing (number, section, topics) and stores every song record it does not have yet, unmodified, in `hymns.db`. `--refresh` re-reads every song. | Yes |
 | **`build_hymns.py`** | Turns the stored responses into one record per book and number, and resolves each song's scripture links against `scripture.db`. | No |
-| **`run_hymns_pipeline.py`** | Loads the records into the `Hymns` collection in Weaviate, updating it in place. | No (needs Weaviate and the embedder) |
+| **`run_hymns_pipeline.py`** | Loads the records into the `Hymns` collection in Weaviate, updating it in place, then waits (about a minute) until keyword search finds them. | No (needs Weaviate and the embedder) |
 
 | Situation | Run |
 |---|---|

@@ -1,8 +1,8 @@
-"""get_verse's `hymns` field (docs/hymns/ACCEPTANCE.md AC12–AC14).
+"""get_verse's `hymns` field.
 
-AC12/AC13 use the fixture hymns built against a copy of the real scripture.db. AC14 compares get_verse's raw output
-with tests/fixtures/hymns/get_verse_golden.json, recorded from main @ 59c3e9a (before hymns) on the fixture scripture
-world (tests/scripture_world.py built_db)."""
+The hymns lists use the fixture hymns built against a copy of the real scripture.db. When no hymn applies,
+get_verse's raw output is compared with tests/fixtures/hymns/get_verse_golden.json, recorded from main @ 59c3e9a
+(before hymns) on the fixture scripture world (tests/scripture_world.py built_db)."""
 import json
 import shutil
 
@@ -18,7 +18,7 @@ def _hymns(result):
 
 
 # ---------------------------------------------------------------------------
-# AC12: which hymns, and which of the requested verses they link to
+# Which hymns, and which of the requested verses they link to
 # ---------------------------------------------------------------------------
 
 def test_isaiah_60_1_lists_its_hymns(hymn_tools):
@@ -57,7 +57,7 @@ def test_whole_chapter_links_are_marked(hymn_tools):
 
 def test_refs_are_compact_ranges(hymn_tools):
     """refs: each linked range's overlap with the requested verses, in get_verse's reference form; a hymn with two
-    separate ranges overlapping the request lists each (user, 2026-12-12)."""
+    separate ranges overlapping the request lists each."""
     two, part, middle, chapter = hymn_tools([
         ("get_verse", {"book": "D&C", "chapter": 76, "verse_start": 11, "verse_end": 20}),
         ("get_verse", {"book": "D&C", "chapter": 76, "verse_start": 13, "verse_end": 25}),
@@ -76,7 +76,7 @@ def test_refs_are_compact_ranges(hymn_tools):
 
 
 def test_parenthesised_link_counts_only_its_main_verse(hymn_tools):
-    """/scriptures/nt/matt/25?id=p21(p14-p30) is Matthew 25:21, both ways (user, 2026-12-12)."""
+    """/scriptures/nt/matt/25?id=p21(p14-p30) is Matthew 25:21, both ways."""
     main, context = hymn_tools([("get_verse", {"book": "Matthew", "chapter": 25, "verse_start": 21}),
                                 ("get_verse", {"book": "Matthew", "chapter": 25, "verse_start": 14, "verse_end": 20})])
     anew = ("hymns", "217")      # fact: come-let-us-anew's only Matthew link (song record, live 2026-12-12)
@@ -85,7 +85,7 @@ def test_parenthesised_link_counts_only_its_main_verse(hymn_tools):
 
 
 def test_chapter_range_link_counts_each_chapter(hymn_tools):
-    """/scriptures/ot/gen/6-8 is Genesis 6, 7 and 8, each a whole-chapter link, both ways (user, 2026-12-12)."""
+    """/scriptures/ot/gen/6-8 is Genesis 6, 7 and 8, each a whole-chapter link, both ways."""
     seven, thirty, jonah, eleven = hymn_tools([
         ("get_verse", {"book": "Genesis", "chapter": 7, "verse_start": 1}),
         ("get_verse", {"book": "Genesis", "chapter": 30, "verse_start": 5}),
@@ -101,7 +101,7 @@ def test_chapter_range_link_counts_each_chapter(hymn_tools):
 
 
 def test_jst_requests_list_no_hymns(hymn_tools):
-    """Hymn links name standard verses: a JST-numbered request has no hymns field (user, 2026-12-12)."""
+    """Hymn links name standard verses: a JST-numbered request has no hymns field."""
     standard, jst_book, jst_numbering = hymn_tools([
         ("get_verse", {"book": "Genesis", "chapter": 9, "verse_start": 8}),
         ("get_verse", {"book": "JST Genesis", "chapter": 9, "verse_start": 8}),
@@ -142,7 +142,7 @@ def test_the_rest_of_get_verse_is_unchanged(hymn_tools, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# AC13: SQLite only
+# SQLite only
 # ---------------------------------------------------------------------------
 
 def test_get_verse_hymns_need_no_embedder_or_hymns_collection(hymn_tools, weaviate_env):
@@ -156,7 +156,7 @@ def test_get_verse_hymns_need_no_embedder_or_hymns_collection(hymn_tools, weavia
 
 
 # ---------------------------------------------------------------------------
-# AC14: byte-for-byte the same as before when no hymn applies
+# Byte-for-byte the same as main when no hymn applies
 # ---------------------------------------------------------------------------
 
 GOLDEN = json.loads((FIXTURE_DIR / "get_verse_golden.json").read_text())["calls"]
