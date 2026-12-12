@@ -2,6 +2,7 @@
 """Load a built hymns.db into the Weaviate collection Hymns, one object per hymn record.
 
   --db PATH   the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)
+  --force     re-embed every record, changed or not (after a change of embedding model)
 
 Re-running updates in place: a record's object is re-embedded only when its content changed, and the objects of
 records hymns.db no longer has (a song a list dropped) are deleted. Needs the embedder (EMBEDDING_URL) and Weaviate
@@ -38,6 +39,7 @@ def read_hymns(path: str) -> list[dict]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", default=HYMNS_DB_PATH, help="the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)")
+    ap.add_argument("--force", action="store_true", help="re-embed every record, changed or not")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)-8s %(name)s: %(message)s")
     if not os.path.exists(args.db):
@@ -46,7 +48,7 @@ def main(argv=None) -> int:
     rows = read_hymns(args.db)
     loader = HymnLoader(client=get_weaviate_client(), embed_fn=get_embedding_function(task="document"))
     try:
-        counts = loader.load(rows)
+        counts = loader.load(rows, force=args.force)
         print(f"Hymns: {len(rows)} records; {counts}")
         if loader.failures:
             print(f"{len(loader.failures)} insert failures (first: {loader.failures[0]})", file=sys.stderr)

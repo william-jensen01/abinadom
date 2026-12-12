@@ -78,9 +78,9 @@ class HymnLoader:
                                       properties=PROPERTIES)
         self._col = client.collections.use(NAME)
 
-    def load(self, rows: list[dict]) -> dict:
-        """Make the collection hold exactly `rows`: embed and upsert the new or changed ones, delete the others.
-        Returns counts {loaded, unchanged, deleted}."""
+    def load(self, rows: list[dict], force: bool = False) -> dict:
+        """Make the collection hold exactly `rows`: embed and upsert the new or changed ones (every one with
+        `force`), delete the others. Returns counts {loaded, unchanged, deleted}."""
         stored = {str(o.uuid): o.properties.get("content_hash")
                   for o in self._col.iterator(return_properties=["content_hash"])}
         wanted, pending = set(), []
@@ -88,7 +88,7 @@ class HymnLoader:
             text, props = prepare_hymn(row)
             uuid = hymn_uuid(row["book_slug"], row["number"])
             wanted.add(uuid)
-            if stored.get(uuid) != props["content_hash"]:
+            if force or stored.get(uuid) != props["content_hash"]:
                 pending.append((uuid, text, props))
         for start in range(0, len(pending), self.batch_size):
             chunk = pending[start:start + self.batch_size]
