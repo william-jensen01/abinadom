@@ -11,8 +11,11 @@ Targets:
 
 Scenarios are read from scenarios/generated/*.toml, scenarios/handwritten.toml and scenarios/from_experience.toml
 (see docs/SCENARIOS.md). Each run is saved to scenarios/.runs/<target>-<UTC time>.json and compared with the
-previous run of the same target: DRIFT (result order, totals, output changed) is reported but never fails the run.
-Exit status: 0 when every scenario passed or is known_fail; 1 on any other failure.
+previous run of the same target: DRIFT (totals, output changed, status changes) is reported but never fails the run.
+A scenario with `measure = "<set>"` is a measure, not a check: it is called once with limit 20 and its expected item's
+rank is recorded; the report shows each set's hit@5/10/20 and the change since the previous run. Sets named
+"<set>.holdout" run only with --holdout.
+Exit status: 0 when every contract (non-measure scenario) passed or is known_fail; 1 on any other failure.
 """
 from __future__ import annotations
 
@@ -34,6 +37,11 @@ ROOT = Path(__file__).resolve().parent.parent
 SCENARIO_DIR = ROOT / "scenarios"
 RUNS_DIR = SCENARIO_DIR / ".runs"
 DEFAULT_PROD_URL = "http://127.0.0.1:7363/mcp"
+MEASURE_LIMIT = 20
+MEASURE_HITS = (5, 10, 20)
+# Two reloads of identical data moved hit@20 by up to 2 of 40, so a drop warns only past that noise.
+WARN_REL_DROP, WARN_MIN_DROP = 0.25, 3
+HOLDOUT_SUFFIX = ".holdout"
 
 
 # ---------------------------------------------------------------------------
@@ -262,22 +270,47 @@ def check_all(r: Result, path: str, op: str, value: Any, min_items: int = 1):
         raise CheckFailed(f"{path}: {len(bad)}/{len(items)} fail {op} {_short(value, 80)}: {_short(bad[:3])}")
 
 
-@check("in_top")
-def check_in_top(r: Result, path: str, key: str, value: Any, k: int, contains: dict | None = None):
-    """An item of the list at `path` with item[key] == value is among the first k; with `contains`
-    ({field: text}), that same item's field also contains the text (case/punctuation-insensitive)."""
-    _need_json(r)
-    items = jpath(r.data, path) or []
+def find_rank(items: list, key: str, value: Any, contains: dict | None = None,
+              equals: dict | None = None) -> tuple[int | None, list]:
+    """The 1-based position of the first item with item[key] == value whose `contains` fields ({field: text}) hold
+    the text (case/punctuation-insensitive) and whose `equals` fields have the value; None when no item matches.
+    Also the keys seen before it (marked when only the text or a field differed)."""
     seen = []
-    for rank, item in enumerate(items[:k], 1):
-        if _canon(item.get(key)) != _canon(value):
-            seen.append(item.get(key))
+    for rank, item in enumerate(items, 1):
+        if not isinstance(item, dict) or _canon(item.get(key)) != _canon(value):
+            seen.append(item.get(key) if isinstance(item, dict) else item)
             continue
         if contains and not all(norm(t) in norm(item.get(f, "")) for f, t in contains.items()):
             seen.append(f"{item.get(key)} (text differs)")
             continue
-        return
-    raise CheckFailed(f"{key}={value!r} not in top {k}; top {k}: {_short(seen)}")
+        if equals and not all(_canon(item.get(f)) == _canon(v) for f, v in equals.items()):
+            seen.append(f"{item.get(key)} ({', '.join(equals)} differs)")
+            continue
+        return rank, seen
+    return None, seen
+
+
+@check("in_top")
+def check_in_top(r: Result, path: str, key: str, value: Any, k: int, contains: dict | None = None,
+                 equals: dict | None = None):
+    """An item of the list at `path` with item[key] == value is among the first k; with `contains`
+    ({field: text}), that same item's field also contains the text (case/punctuation-insensitive); with `equals`
+    ({field: value}), that item's field equals the value."""
+    _need_json(r)
+    rank, seen = find_rank((jpath(r.data, path) or [])[:k], key, value, contains, equals)
+    if rank is None:
+        raise CheckFailed(f"{key}={value!r} not in top {k}; top {k}: {_short(seen)}")
+
+
+def measure_rank(r: Result, expect: dict) -> int | None:
+    """Where a measure's expected item ({path, key, value, contains?, equals?}) is in the result; None: absent."""
+    if r.is_error or not r.is_json:
+        return None
+    try:
+        items = jpath(r.data, expect["path"]) or []
+    except CheckFailed:
+        return None
+    return find_rank(items, expect["key"], expect["value"], expect.get("contains"), expect.get("equals"))[0]
 
 
 @check("sorted")
@@ -423,11 +456,15 @@ def observe(r: Result) -> dict:
     return obs
 
 
-def drift(prev: dict, cur: dict) -> list[str]:
+def drift(prev: dict, cur: dict, tool: str = "") -> list[str]:
+    """Totals, lengths and order changes, then "output changed". Search is ranked, so its order and output
+    are not compared (measures report ranking at set level)."""
     out = []
     for key in ("total", "citing_talks_count", "verse_count", "count", "length"):
         if key in prev and key in cur and prev[key] != cur[key]:
             out.append(f"{key} {prev[key]} -> {cur[key]}")
+    if tool == "search":
+        return out
     p, c = prev.get("ids"), cur.get("ids")
     if p is not None and c is not None and p != c:
         moved = []
@@ -458,9 +495,12 @@ def load_scenarios(files: list[Path] | None = None) -> list[dict]:
     for f in files if files is not None else scenario_files():
         with open(f, "rb") as fh:
             for s in tomllib.load(fh).get("scenario", []):
-                for req in ("id", "tool", "checks"):
+                for req in ("id", "tool", "expect" if "measure" in s else "checks"):
                     if req not in s:
                         raise ValueError(f"{f.name}: scenario {s.get('id', '?')!r} has no {req!r}")
+                if "measure" in s and ("known_fail" in s or s.get("checks")):
+                    raise ValueError(f"{f.name}: measure {s['id']!r} has known_fail or checks (a measure only "
+                                     f"records a rank)")
                 if s["id"] in seen:
                     raise ValueError(f"{f.name}: duplicate scenario id {s['id']!r}")
                 seen.add(s["id"])
@@ -470,7 +510,13 @@ def load_scenarios(files: list[Path] | None = None) -> list[dict]:
     return out
 
 
-def select(scenarios: list[dict], only: str | None) -> list[dict]:
+def is_holdout(scenario: dict) -> bool:
+    return str(scenario.get("measure", "")).endswith(HOLDOUT_SUFFIX)
+
+
+def select(scenarios: list[dict], only: str | None, holdout: bool = False) -> list[dict]:
+    if not holdout:
+        scenarios = [s for s in scenarios if not is_holdout(s)]
     if not only:
         return scenarios
     pats = [p.strip() for p in only.split(",") if p.strip()]
@@ -493,13 +539,20 @@ def read_env_file(path: str | Path) -> dict:
     return env
 
 
+def call_args(scenario: dict) -> dict:
+    """A measure is always called with limit MEASURE_LIMIT, so its rank is out of the same depth everywhere."""
+    if "measure" in scenario:
+        return {**scenario["args"], "limit": MEASURE_LIMIT}
+    return scenario["args"]
+
+
 async def _call_all(client, scenarios: list[dict]) -> list[tuple[Result, float]]:
     out = []
     async with client as c:
         for s in scenarios:
             t0 = time.monotonic()
             try:
-                res = await c.call_tool(s["tool"], s["args"], raise_on_error=False)
+                res = await c.call_tool(s["tool"], call_args(s), raise_on_error=False)
                 r = Result.from_text(_tool_text(res), bool(getattr(res, "is_error", False)))
             except Exception as e:  # noqa: BLE001 — a transport/tool exception is a result to check
                 r = Result(f"TOOL ERROR: {type(e).__name__}: {e}", None, False, True)
@@ -558,6 +611,11 @@ def known_fail(scenario: dict, target: str) -> str | None:
 def evaluate(scenarios: list[dict], results: list[tuple[Result, float]], target: str = "") -> list[dict]:
     rows = []
     for s, (r, secs) in zip(scenarios, results):
+        if "measure" in s:
+            rows.append({"id": s["id"], "tool": s["tool"], "status": "measure", "measure": s["measure"],
+                         "rank": measure_rank(r, s["expect"]), "seconds": round(secs, 2),
+                         "output_head": r.text[:400]})
+            continue
         failures = run_checks(s, r)
         known = known_fail(s, target)
         if not failures:
@@ -565,7 +623,7 @@ def evaluate(scenarios: list[dict], results: list[tuple[Result, float]], target:
         else:
             status = "known_fail" if known else "fail"
         rows.append({"id": s["id"], "tool": s["tool"], "status": status, "failures": failures,
-                     "known_fail": known, "looser": bool(s.get("looser")), "seconds": round(secs, 2),
+                     "known_fail": known, "seconds": round(secs, 2),
                      "observed": observe(r), "output_head": r.text[:400]})
     return rows
 
@@ -587,9 +645,54 @@ def summarize(rows: list[dict]) -> dict:
     return out
 
 
+def measure_sets(rows: list[dict]) -> dict:
+    """{set: {"n", "hit@5", "hit@10", "hit@20"}}: how many of the set's expected items ranked within each depth."""
+    out: dict = {}
+    for row in rows:
+        if row["status"] != "measure":
+            continue
+        agg = out.setdefault(row["measure"], {"n": 0, **{f"hit@{k}": 0 for k in MEASURE_HITS}})
+        agg["n"] += 1
+        for k in MEASURE_HITS:
+            agg[f"hit@{k}"] += row["rank"] is not None and row["rank"] <= k
+    return dict(sorted(out.items()))
+
+
+def measure_warnings(cur: dict, prev: dict | None) -> list[str]:
+    """A WARNING line per set whose hit@20 dropped past the noise band since the previous run (same sample size)."""
+    out = []
+    for name, agg in cur.items():
+        old = (prev or {}).get(name)
+        if not old or old.get("n") != agg["n"]:
+            continue
+        before, after = old["hit@20"], agg["hit@20"]
+        if before - after >= WARN_MIN_DROP and before - after >= WARN_REL_DROP * before:
+            out.append(f"WARNING measure {name}: hit@20 dropped {before} -> {after} of {agg['n']} "
+                       f"(hit@5 {old['hit@5']} -> {agg['hit@5']}, hit@10 {old['hit@10']} -> {agg['hit@10']})")
+    return out
+
+
+def _measure_line(name: str, agg: dict, old: dict | None) -> str:
+    parts = []
+    for k in MEASURE_HITS:
+        v = agg[f"hit@{k}"]
+        delta = ""
+        if old and old.get("n") == agg["n"]:
+            dv = v - old[f"hit@{k}"]
+            delta = f" ({dv:+d})" if dv else " (=)"
+        parts.append(f"hit@{k} {v}{delta}")
+    note = "" if not old or old.get("n") == agg["n"] else f"  (n was {old.get('n')})"
+    return f"  {name:30} n={agg['n']:<3} " + "  ".join(parts) + note
+
+
 def report(rows: list[dict], prev: dict | None, out=sys.stdout) -> list[str]:
-    w = max((len(r["id"]) for r in rows), default=10)
-    for r in rows:
+    measures = measure_sets(rows)
+    prev_measures = (prev or {}).get("measures") or {}
+    for w in measure_warnings(measures, prev_measures):
+        print(w, file=out)
+    contracts = [r for r in rows if r["status"] != "measure"]
+    w = max((len(r["id"]) for r in contracts), default=10)
+    for r in contracts:
         mark = {"pass": "ok", "fail": "FAIL", "known_fail": "known", "xpass": "XPASS"}[r["status"]]
         note = ""
         if r["status"] == "fail":
@@ -604,11 +707,11 @@ def report(rows: list[dict], prev: dict | None, out=sys.stdout) -> list[str]:
     drifts = []
     if prev:
         before = {r["id"]: r for r in prev.get("rows", [])}
-        for r in rows:
+        for r in contracts:
             p = before.get(r["id"])
-            if p is None:
+            if p is None or p.get("status") == "measure":
                 continue
-            for d in drift(p.get("observed", {}), r["observed"]):
+            for d in drift(p.get("observed", {}), r["observed"], r["tool"]):
                 drifts.append(f"{r['id']}: {d}")
             if p.get("status") != r["status"]:
                 drifts.append(f"{r['id']}: status {p.get('status')} -> {r['status']}")
@@ -616,15 +719,25 @@ def report(rows: list[dict], prev: dict | None, out=sys.stdout) -> list[str]:
           f"{len(drifts) if prev else 'n/a'}", file=out)
     for d in drifts:
         print(f"  {d}"[:220], file=out)
+    if measures:
+        print("\nMEASURES (informational; change vs previous run in brackets)", file=out)
+        for name, agg in measures.items():
+            print(_measure_line(name, agg, prev_measures.get(name)), file=out)
     s = summarize(rows)
-    print("\n" + "  ".join(f"{k}={s.get(k, 0)}" for k in ("pass", "known_fail", "fail", "xpass")), file=out)
+    print("\n" + "  ".join(f"{k}={s.get(k, 0)}" for k in ("pass", "known_fail", "fail", "xpass", "measure")),
+          file=out)
     return drifts
+
+
+def exit_code(doc: dict) -> int:
+    """1 when a contract failed; measures never fail the run."""
+    return 1 if doc["summary"].get("fail") else 0
 
 
 def run(target: str, env_file: str | Path | None = None, only: str | None = None, url: str | None = None,
         scenarios: list[dict] | None = None, save: bool = True, json_out: str | Path | None = None,
-        out=sys.stdout) -> dict:
-    scenarios = select(scenarios if scenarios is not None else load_scenarios(), only)
+        out=sys.stdout, holdout: bool = False) -> dict:
+    scenarios = select(scenarios if scenarios is not None else load_scenarios(), only, holdout)
     if not scenarios:
         raise SystemExit(f"no scenarios match {only!r}")
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -640,8 +753,8 @@ def run(target: str, env_file: str | Path | None = None, only: str | None = None
     rows = evaluate(scenarios, results, target)
     prev = previous_run(target)
     drifts = report(rows, prev, out)
-    doc = {"target": target, "started": started, "only": only, "summary": summarize(rows), "drift": drifts,
-           "rows": rows}
+    doc = {"target": target, "started": started, "only": only, "holdout": holdout, "summary": summarize(rows),
+           "measures": measure_sets(rows), "drift": drifts, "rows": rows}
     if save and not only:      # a filtered run is not a baseline for the next full one
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
         (RUNS_DIR / f"{target}-{started.replace(':', '')}.json").write_text(json.dumps(doc, indent=1))
@@ -658,9 +771,11 @@ def main(argv=None) -> int:
     ap.add_argument("--only", default=None, help="comma-separated globs over scenario ids and tool names")
     ap.add_argument("--json", dest="json_out", default=None, help="also write the run to this file")
     ap.add_argument("--no-save", action="store_true", help="don't record the run in scenarios/.runs/")
+    ap.add_argument("--holdout", action="store_true",
+                    help="also run the holdout measure sets (read only when deciding on a search change)")
     a = ap.parse_args(argv)
-    doc = run(a.target, a.env_file, a.only, a.url, save=not a.no_save, json_out=a.json_out)
-    return 1 if doc["summary"].get("fail") else 0
+    doc = run(a.target, a.env_file, a.only, a.url, save=not a.no_save, json_out=a.json_out, holdout=a.holdout)
+    return exit_code(doc)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,11 @@
 # core.55.db / content.55.db / scripture.db), never from what search returned when you tried it.
 # Run just yours with:  pipenv run python scripts/scenarios.py --target prod --only 'experience.*'
 #
-# Example (commented out):
+# A case is a measure unless it's an exact lookup (a quote at alpha 0, a unique title, a filter, a get_* tool):
+# `measure = "experience"` and an `expect` instead of `checks`; the run records the item's rank (limit 20) and never
+# fails on it. An exact lookup is a contract: `checks`, and a known_fail when it fails for a confirmed bug.
+#
+# Examples (commented out):
 #
 # [[scenario]]
 # id = "experience.quote_check_fourth_floor"
@@ -14,12 +18,19 @@
 #   { type = "in_top", path = "results", key = "talk_id", value = "talk_8188", k = 3 },
 # ]
 # # known_fail = "why it fails today (a bug to fix); the run reports it but does not fail"
+#
+# [[scenario]]
+# id = "experience.uchtdorf_keep_seeking"
+# tool = "search"
+# measure = "experience"
+# source = "asked for the talk about not giving up when the first door you knock on isn't the answer; core talk 8188"
+# args = { query = "keep looking for God even when the first door is wrong", collection = "talks" }
+# expect = { path = "results", key = "talk_id", value = "talk_8188" }
 
 [[scenario]]
 id = "experience.monson_laundry_story_talk"
 tool = "search"
 source = "2026-12-11: asked for the Monson talk about finding money in the pocket of dirty clothes while doing the laundry. core talk 7841 'Stand in Holy Places' (October 2011, SpeakerID 1183, Thomas S. Monson); its talk_generated stories include 'the five-dollar bill in the laundry'"
-args = { query = "finding money in the pocket of dirty clothes while doing the laundry", collection = "talks", speaker = "Monson", limit = 5 }
-checks = [
-  { type = "in_top", path = "results", key = "talk_id", value = "talk_7841", k = 5 },
-]
+measure = "experience"
+args = { query = "finding money in the pocket of dirty clothes while doing the laundry", collection = "talks", speaker = "Monson" }
+expect = { path = "results", key = "talk_id", value = "talk_7841" }
