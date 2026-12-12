@@ -157,10 +157,12 @@ docker compose run --rm tools scripts/build_scriptures.py     # raw layer -> par
 **From a release instead.** Built files are published as GitHub releases of this repo, tagged `scripture-sci<N>-<YYYYMMDD>-<build id>`, where `<N>` is the SCI release whose `core.<N>.db` supplied the JST rows. Installing one skips the Church fetch and the build:
 
 ```bash
-docker compose run --rm -e GITHUB_TOKEN="$(gh auth token)" tools scripts/setup_data.py scriptures --from-release
+docker compose run --rm tools scripts/setup_data.py scriptures --from-release
 ```
 
-It takes the newest release for `SCI_DB_VERSION` (or `--from-release <tag>`), checks GitHub's sha256 and the file's `build_id`, and replaces `db/scripture.db` in one move. A file with the same `build_id` is kept. A different one is replaced only with `--force`. The repo is private, so the download needs a token: `GITHUB_TOKEN` or `GH_TOKEN`, otherwise `gh auth token` when `gh` is installed (it is not in the image). Then load Weaviate as in [Load the scriptures](#load-the-scriptures).
+It takes the newest release for `SCI_DB_VERSION` (or `--from-release <tag>`), checks GitHub's sha256 and the file's `build_id`, and replaces `db/scripture.db` in one move. A file with the same `build_id` is kept. A different one is replaced only with `--force`. Then load Weaviate as in [Load the scriptures](#load-the-scriptures).
+
+A public repo needs no token. While the repo is private, pass one: `docker compose run --rm -e GITHUB_TOKEN="$(gh auth token)" tools ...` (`GH_TOKEN` works too; `gh` itself is not in the image). Without a token, a private repo answers 404.
 
 To publish a new build (the token needs write access to the repo):
 

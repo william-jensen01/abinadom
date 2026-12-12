@@ -14,8 +14,10 @@ install   picks the newest scripture-sci<SCI_DB_VERSION>-* release (or --tag), d
           the file's sha256 against GitHub's digest, recomputes the build_id, and moves it into place. A file with
           the same build_id is kept; a different one is replaced only with --force.
 
-Standard library only, so both run in the tools container. The repo is private: the token comes from GITHUB_TOKEN or
-GH_TOKEN, else from `gh auth token` when gh is installed.
+Standard library only, so both run in the tools container. install needs no token from a public repo; from a private
+one (abinadom, until it is made public) it does, and a token also lifts GitHub's anonymous limit of 60 API requests an
+hour. publish always needs one with write access. The token comes from GITHUB_TOKEN or GH_TOKEN, else from
+`gh auth token` when gh is installed; without one, requests go out anonymously.
 
 --db defaults to $SCI_DB_DIR/scripture.db, else db/scripture.db. --repo defaults to SCI_RELEASE_REPO, else
 william-jensen01/abinadom. SCI_GITHUB_API overrides https://api.github.com (tests).
@@ -128,7 +130,11 @@ def api(url: str, auth, method="GET", body=None, accept="application/vnd.github+
     try:
         return _opener.open(urllib.request.Request(url, data=body, headers=headers, method=method), timeout=TIMEOUT)
     except urllib.error.HTTPError as e:
-        hint = "" if auth else " (no token: set GITHUB_TOKEN or GH_TOKEN, or log in with gh)"
+        hint = ""
+        if not auth and e.code == 404:
+            hint = " (no token was sent: if the repo is private, set GITHUB_TOKEN or GH_TOKEN, or log in with gh)"
+        elif not auth and e.code in (403, 429):
+            hint = " (anonymous GitHub API limit, 60 requests an hour: wait, or set GITHUB_TOKEN or GH_TOKEN)"
         raise HTTPStatus(f"{method} {url} answered {e.code}{hint}", e.code)
     except OSError as e:
         raise ReleaseError(f"could not reach {url}: {e}")

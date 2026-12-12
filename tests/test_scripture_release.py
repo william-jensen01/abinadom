@@ -47,10 +47,11 @@ def gz_of(path: Path) -> bytes:
 
 class FakeGitHub:
     """releases: [(tag, published_at, asset bytes or None)]. digest_override: {tag: digest} sent instead.
-    upload_status: the answer to an asset upload (201 stores it). Publish requests land in created/uploads/deleted."""
+    upload_status: the answer to an asset upload (201 stores it). Publish requests land in created/uploads/deleted.
+    private: API requests without an Authorization header get 404, as GitHub answers for a private repo."""
 
-    def __init__(self, releases=(), digest_override=None, upload_status=201):
-        self.log, self.auth_at_storage = [], []
+    def __init__(self, releases=(), digest_override=None, upload_status=201, private=False):
+        self.log, self.auth_at_storage, self.auth_at_api, self.private = [], [], [], private
         self.created, self.uploads, self.deleted, self.upload_status = [], [], [], upload_status
         self.assets, self.releases = {}, []
         for i, (tag, when, data) in enumerate(releases, 1):
@@ -85,6 +86,9 @@ class FakeGitHub:
                     if self.headers.get("Authorization"):
                         return self.send(400, b"signed URL and Authorization header")
                     return self.send(200, outer.assets[int(path.rsplit("/", 1)[1])], "application/octet-stream")
+                outer.auth_at_api.append(self.headers.get("Authorization"))
+                if outer.private and not self.headers.get("Authorization"):
+                    return self.send(404, b'{"message": "Not Found"}')
                 if path == base:
                     return self.send(200, json.dumps(outer.view()).encode())
                 if path.startswith(base + "/tags/"):
@@ -134,11 +138,17 @@ class FakeGitHub:
 
 
 @pytest.fixture
-def gh(monkeypatch):
-    def use(server, sci="55"):
+def gh(monkeypatch, tmp_path):
+    def use(server, sci="55", token="test-token"):
         monkeypatch.setattr(sr, "API", server.api)
         monkeypatch.setattr(sr, "SCI_DB_VERSION", sci)
-        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+        if token:
+            monkeypatch.setenv("GITHUB_TOKEN", token)
+        else:   # anonymous: no token variables and no gh to ask
+            monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+            (tmp_path / "no-gh").mkdir(exist_ok=True)
+            monkeypatch.setenv("PATH", str(tmp_path / "no-gh"))
         return server
     return use
 
@@ -176,6 +186,32 @@ def test_installs_newest_release_for_sci_version(tmp_path, gh, built, capsys):
     assert sr.build_meta(dest)["build_id"] == build_id, "the newest scripture-sci55-* release, not sci57's"
     assert s.auth_at_storage == [None], "the token must not follow the redirect to storage"
     assert [p.name for p in dest.parent.iterdir()] == ["scripture.db"], "the staging dir must be removed"
+
+
+def test_public_repo_installs_without_token(tmp_path, gh, built):
+    build_id, data = built
+    dest = tmp_path / "data" / "scripture.db"
+    with gh(FakeGitHub([(tag(build_id), "2026-11-08T00:00:00Z", data)]), token=None) as s:
+        assert sr.token() is None
+        assert install(dest) == 0
+    assert sr.build_meta(dest)["build_id"] == build_id
+    assert s.auth_at_api and set(s.auth_at_api + s.auth_at_storage) == {None}, "anonymous: no Authorization sent"
+
+
+def test_private_repo_without_token_says_how(tmp_path, gh, built, capsys):
+    build_id, data = built
+    with gh(FakeGitHub([(tag(build_id), "2026-11-08T00:00:00Z", data)], private=True), token=None):
+        assert install(tmp_path / "scripture.db") == 1
+    err = capsys.readouterr().err
+    assert "404" in err and "GITHUB_TOKEN" in err and "private" in err
+
+
+def test_publish_without_token_is_refused(tmp_path, gh, capsys):
+    db = tmp_path / "scripture.db"
+    make_db(db)
+    with gh(FakeGitHub(), token=None) as s:
+        assert sr.main(["publish", "--db", str(db), "--repo", REPO]) == 1
+    assert "token" in capsys.readouterr().err and s.log == []
 
 
 def test_same_build_is_kept_without_download(tmp_path, gh, built, capsys):
