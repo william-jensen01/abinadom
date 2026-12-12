@@ -86,7 +86,8 @@ Fixed so the tests can call them; chosen to mirror how scriptures were added. An
 - `search(collection="hymns", query, book?, topic?, section?, alpha?, limit?, offset?)` → the usual envelope
   `{search_mode, results, total, has_more}`; each result `{book, number, title, section, topics, snippet, stanza, relevance, score_type?}`
   (`relevance` on query results, as in the other collections) with `snippet` the text of the best-matching stanza
-  and `stanza` its `{type, number?}` (same key rule as `stanzas`). Default `alpha` 0.4. Title, stanzas and tags are
+  and `stanza` its `{type, number?}` (same key rule as `stanzas`); a hymn with no stanzas (only an `Instructions`
+  note, e.g. a piano piece) has `snippet` `""` and no `stanza` key (user, 2026-12-12). Default `alpha` 0.4. Title, stanzas and tags are
   searched; notes are not. `topic` and `section` ignore case and match whole words, in sequence. Browse (empty query plus a
   filter) works as for the other collections, `total` counting the filtered hymns.
 - Hymns absent (no hymns.db, or no `Hymns` collection for search): `get_hymn`/`search` return a message containing

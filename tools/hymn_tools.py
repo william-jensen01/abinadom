@@ -129,11 +129,12 @@ def _filters(book: Optional[str], topic: Optional[str], section: Optional[str]):
     return Filter.all_of(conditions) if conditions else None
 
 
-def best_stanza(query: str, stanzas: list[dict]) -> dict:
+def best_stanza(query: str, stanzas: list[dict]) -> Optional[dict]:
     """The stanza that best matches the query's words: each query word a stanza holds counts 1/(number of the
-    hymn's stanzas holding it), so distinctive words weigh most. Ties, and no match at all, go to the first."""
+    hymn's stanzas holding it), so distinctive words weigh most. Ties, and no match at all, go to the first. None
+    for a hymn without stanzas."""
     if not stanzas:
-        return {"type": None, "text": ""}
+        return None
     held = [set(words(s["text"])) for s in stanzas]
     q = set(words(query))
     df = {w: sum(w in h for h in held) for w in q}
@@ -168,8 +169,9 @@ def page(objects: list, offset: int, limit: int) -> list:
 def _format(props: dict, query: str, relevance=None, score_type=None) -> dict:
     stanza = best_stanza(query, json.loads(props["stanzas_json"]))
     row = {"book": props["book"], "number": props["number"], "title": props["title"], "section": props["section"],
-           "topics": list(props.get("topics") or []), "snippet": stanza["text"],
-           "stanza": {k: v for k, v in stanza.items() if k != "text"}}
+           "topics": list(props.get("topics") or []), "snippet": stanza["text"] if stanza else ""}
+    if stanza:      # a hymn without stanzas (a piano piece) has no stanza key
+        row["stanza"] = {k: v for k, v in stanza.items() if k != "text"}
     if relevance is not None:
         row["relevance"] = relevance
     if score_type is not None:
