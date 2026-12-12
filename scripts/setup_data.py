@@ -2,14 +2,16 @@
 """Prepare one category of data per run. Never loads or verifies Weaviate; that is a separate step.
 
     setup_data.py talks [--version N|latest] [--base-url URL] [--force]
-    setup_data.py scriptures
+    setup_data.py scriptures [--from-release [TAG]] [--force]
 
 talks       fetch_sci.py --version <N>, then build.py --version <N>, then prints the .env line SCI_DB_VERSION=<N>.
             N is --version, `latest` (the newest release on the site, found as fetch_sci.py finds it) or, without
             --version, SCI_DB_VERSION (else 55). --force goes to build.py only, to overwrite an existing build; it
             does not download the release again (that is fetch_sci.py --force).
             After the build, warns when the build report lists SCI talks that have no Church data.
-scriptures  fetch_scriptures.py, then build_scriptures.py.
+scriptures  fetch_scriptures.py, then build_scriptures.py. With --from-release, scripture_release.py install instead:
+            the built scripture.db from the newest scripture-sci<SCI_DB_VERSION>-* GitHub release (or TAG), no
+            Church API requests. --force (with --from-release only) replaces a scripture.db with another build_id.
 
 Each step runs as its own script with this process's environment; a failed step stops the run with its exit code.
 """
@@ -24,6 +26,8 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
 import fetch_sci  # noqa: E402
+
+LATEST = "latest"
 
 
 def step(script: str, *args) -> int:
@@ -66,7 +70,13 @@ def talks(args) -> int:
     return 0
 
 
-def scriptures(_args) -> int:
+def scriptures(args) -> int:
+    if args.from_release is not None:
+        tag = [] if args.from_release == LATEST else ["--tag", args.from_release]
+        return step("scripture_release.py", "install", *tag, *(["--force"] if args.force else []))
+    if args.force:
+        print("error: --force goes with --from-release", file=sys.stderr)
+        return 2
     for script in ("fetch_scriptures.py", "build_scriptures.py"):
         code = step(script)
         if code:
@@ -84,7 +94,11 @@ def main(argv=None) -> int:
                    help=f"release site (default {fetch_sci.DEFAULT_BASE_URL})")
     t.add_argument("--force", action="store_true", help="overwrite an existing build (does not re-download)")
     t.set_defaults(run=talks)
-    sub.add_parser("scriptures", help="fetch the scriptures and build scripture.db").set_defaults(run=scriptures)
+    s = sub.add_parser("scriptures", help="fetch the scriptures and build scripture.db, or install a release of it")
+    s.add_argument("--from-release", nargs="?", const=LATEST, metavar="TAG",
+                   help="install the built scripture.db from a GitHub release (default: newest for SCI_DB_VERSION)")
+    s.add_argument("--force", action="store_true", help="with --from-release: replace a scripture.db of another build")
+    s.set_defaults(run=scriptures)
     args = ap.parse_args(argv)
     return args.run(args)
 

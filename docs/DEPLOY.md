@@ -153,6 +153,22 @@ docker compose run --rm tools scripts/build_scriptures.py     # raw layer -> par
 
 `scripture.db` is never committed, and `.dockerignore` keeps `*.db` out of the images.
 
+**From a release instead.** Built files are published as GitHub releases of this repo, tagged `scripture-sci<N>-<YYYYMMDD>-<build id>`, where `<N>` is the SCI release whose `core.<N>.db` supplied the JST rows. Installing one skips the Church fetch and the build:
+
+```bash
+docker compose run --rm -e GITHUB_TOKEN="$(gh auth token)" tools scripts/setup_data.py scriptures --from-release
+```
+
+It takes the newest release for `SCI_DB_VERSION` (or `--from-release <tag>`), checks GitHub's sha256 and the file's `build_id`, and replaces `db/scripture.db` in one move. A file with the same `build_id` is kept. A different one is replaced only with `--force`. The repo is private, so the download needs a token: `GITHUB_TOKEN` or `GH_TOKEN`, otherwise `gh auth token` when `gh` is installed (it is not in the image). Then load Weaviate as in [Load the scriptures](#load-the-scriptures).
+
+To publish a new build (the token needs write access to the repo):
+
+```bash
+docker compose run --rm -e GITHUB_TOKEN="$(gh auth token)" tools scripts/scripture_release.py publish
+```
+
+It refuses a file whose tables don't hash to its `build_id`, never marks the release as the repo's Latest, and does nothing when the tag already exists.
+
 ### About `scripts/fetch.py`
 
 `scripts/fetch.py` downloads Church conference data. It runs in the container like every other script (`docker compose run --rm tools scripts/fetch.py ...`), but its output is not kept: the Church JSON files (the ones the build reads and the topics index) are baked into the `tools` image from the repository, and what a container writes there vanishes with it. Only its talk-page cache is kept: compose points `SCI_HTTP_CACHE` at `/data/http_cache.sqlite` (the `./db` mount), so later runs, including `fetch --all`, reuse downloaded talks instead of fetching them again. To refresh that JSON, run `fetch.py` on a development machine (see [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md)), commit the result, and run `docker compose build tools` again.
@@ -303,6 +319,8 @@ docker compose run --rm tools scripts/verify_weaviate_scripture.py --db /data/sc
 mv db/scripture.new.db db/scripture.db
 docker compose up -d --force-recreate mcp-server                 # picks up the new SCI_DB_VERSION
 ```
+
+After either of these scripture rebuilds, publish the new `build_id` as its own release (`scripts/scripture_release.py publish`, as above).
 
 The same applies here: until the container is recreated, the running server answers talk queries with the reloaded Weaviate objects and the old `core.<N>.db`/`content.<N>.db`. See [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md) for what each command does.
 

@@ -2,6 +2,7 @@
 
   setup_data.py talks [--version N|latest] [--base-url URL] [--force]   fetch_sci.py, then build.py --version <N>
   setup_data.py scriptures                                               fetch_scriptures.py, then build_scriptures.py
+  setup_data.py scriptures --from-release [TAG] [--force]                scripture_release.py install instead
 
 Runs in a copy of the code tree whose build, scripture and load/verify scripts are replaced by stubs that record how
 they were run (each step runs as its own script). fetch_sci.py is the real one, against the local fake release site.
@@ -20,7 +21,7 @@ pytestmark = pytest.mark.skipif(
     reason="starts many subprocesses (~25s); set SCI_TEST_DEPLOY=1 to run",
 )
 
-STEPS = ["build.py", "fetch_scriptures.py", "build_scriptures.py"]
+STEPS = ["build.py", "fetch_scriptures.py", "build_scriptures.py", "scripture_release.py"]
 LOADS = ["run_pipeline.py", "verify_weaviate_pipeline.py", "run_scripture_pipeline.py", "verify_weaviate_scripture.py",
          "verify_chromadb_pipeline.py", "field_coverage.py", "UPDATE.py", "upgrade.py"]
 
@@ -146,6 +147,25 @@ def test_scriptures_fetch_failure_stops(tree, ctx):
     code, out, calls = setup(tree, vol, rec, ["scriptures"], STUB_EXIT_fetch_scriptures_py="1")
     assert code != 0, "a failed scripture fetch must fail setup"
     assert [c["script"] for c in calls] == ["fetch_scriptures.py"], f"build_scriptures.py must not run: {calls}"
+
+
+@pytest.mark.parametrize("args,argv", [(["--from-release"], ["install"]),
+                                       (["--from-release", "scripture-sci55-20261108-9c1079dd", "--force"],
+                                        ["install", "--tag", "scripture-sci55-20261108-9c1079dd", "--force"])])
+def test_scriptures_from_release(tree, ctx, args, argv):
+    vol, rec = ctx
+    code, out, calls = setup(tree, vol, rec, ["scriptures", *args])
+    assert code == 0, out[-1500:]
+    assert [(c["script"], c["argv"]) for c in calls] == [("scripture_release.py", argv)], \
+        f"--from-release must run only scripture_release.py {argv} (no Church fetch, no build): {calls}"
+    assert calls[0]["SCI_DB_DIR"] == str(vol)
+    no_loads(calls)
+
+
+def test_scriptures_force_needs_from_release(tree, ctx):
+    vol, rec = ctx
+    code, out, calls = setup(tree, vol, rec, ["scriptures", "--force"])
+    assert code != 0 and calls == [], f"--force without --from-release must be refused before any step: {calls}"
 
 
 @pytest.mark.parametrize("args", [[], ["talks", "scriptures"], ["everything"]])
