@@ -1,0 +1,82 @@
+"""The hymns scenarios (scenarios/hymns.toml, docs/hymns/ACCEPTANCE.md AC22) and the two check types they added.
+
+The checks are proved on hand-made results (each must pass the right result and fail the wrong one). The scenarios
+are then run on the fixture world, which holds every song they name except for ps_23_1 (it needs HFHC #1014, #1038 and
+Hymns #109, outside the fixture world)."""
+import json
+
+import pytest
+
+import scripts.scenarios as scn
+from tests.hymns_world import FIXTURE_DIR, call_tools_raw
+
+HYMNS_TOML = scn.SCENARIO_DIR / "hymns.toml"
+NOT_IN_FIXTURE_WORLD = {"hymns.get_verse.ps_23_1"}
+
+
+def _r(data):
+    return scn.Result.from_text(json.dumps(data))
+
+
+def _fails(check, r, **params):
+    with pytest.raises(scn.CheckFailed):
+        scn.CHECKS[check](r, **params)
+
+
+def test_in_top_where():
+    r = _r({"results": [{"book": "childrens-songbook", "number": "2", "snippet": "x"},
+                        {"book": "hymns", "number": "1", "snippet": "The clouds of error disappear"},
+                        {"book": "hymns", "number": "2", "snippet": "y"}]})
+    scn.CHECKS["in_top_where"](r, path="results", where={"book": "hymns", "number": "1"}, k=2)
+    scn.CHECKS["in_top_where"](r, path="results", where={"book": "hymns", "number": "1"}, k=2,
+                               contains={"snippet": "clouds of ERROR disappear"})
+    _fails("in_top_where", r, path="results", where={"book": "hymns", "number": "1"}, k=1)
+    _fails("in_top_where", r, path="results", where={"book": "hymns", "number": "2"}, k=2)        # rank 3
+    _fails("in_top_where", r, path="results", where={"book": "hymns", "number": "1"}, k=3, contains={"snippet": "zion"})
+    _fails("in_top_where", r, path="results", where={"book": "childrens-songbook", "number": "1"}, k=3)
+
+
+def test_ranks_above():
+    r = _r({"results": [{"book": "hymns", "number": "13"}, {"book": "x", "number": "1"},
+                        {"book": "hymns", "number": "328"}]})
+    scn.CHECKS["ranks_above"](r, path="results", above={"book": "hymns", "number": "13"},
+                              below={"book": "hymns", "number": "328"})
+    _fails("ranks_above", r, path="results", above={"book": "hymns", "number": "328"},
+           below={"book": "hymns", "number": "13"})
+    _fails("ranks_above", r, path="results", above={"book": "hymns", "number": "13"},
+           below={"book": "hymns", "number": "999"})                                           # one is missing
+    _fails("ranks_above", _r("no results"), path="results", above={"number": "1"}, below={"number": "2"})
+
+
+def test_hymns_scenarios_load():
+    assert HYMNS_TOML in scn.scenario_files(), "scripts/scenarios.py must read scenarios/hymns.toml"
+    hymns = [s for s in scn.load_scenarios() if s["file"] == "hymns.toml"]
+    tools = {s["tool"] for s in hymns}
+    assert {"get_hymn", "get_verse", "search"} <= tools
+    for s in hymns:
+        assert s["id"].startswith("hymns.") and s.get("source"), s["id"]
+        assert all(c["type"] in scn.CHECKS for c in s["checks"]), s["id"]
+        assert s.get("known_fail_targets") == ["prod"], f"{s['id']}: known_fail on prod only, until hymns are deployed"
+
+
+def test_scenario_values_agree_with_the_recorded_church_data():
+    """Spot-check scenario expectations against the fixture copies of the Church responses."""
+    song = json.loads((FIXTURE_DIR / "song.the-morning-breaks.json").read_text())["data"]
+    assert song["title"] == "The Morning Breaks" and song["tunes"][0]["name"] == "Hudson"
+    assert [x["linkUrl"] for x in song["scriptures"]] == ["/scriptures/ot/isa/60?id=p1-p3#p1",
+                                                          "/scriptures/bofm/3-ne/16?id=p7-p20#p7"]
+    lists = {b: json.loads((FIXTURE_DIR / f"songBookData.{b}.json").read_text())["data"][0]["songList"]
+             for b in ("hymns", "childrens-songbook", "hymns-for-home-and-church")}
+    assert {"songNumber": "2", "slug": "the-spirit-of-god"} in lists["hymns"]
+    assert {"songNumber": "2", "slug": "i-am-a-child-of-god-wolford"} in lists["childrens-songbook"]
+    assert {"songNumber": "1212", "slug": "a-quiet-night"} in lists["hymns-for-home-and-church"]
+    assert {"songNumber": "328", "slug": "an-angel-from-on-high-mens-choir"} in lists["hymns"]
+
+
+def test_hymns_scenarios_pass_on_the_fixture_world(hymns_loaded):
+    _, _, env = hymns_loaded
+    scenarios = [s for s in scn.load_scenarios([HYMNS_TOML]) if s["id"] not in NOT_IN_FIXTURE_WORLD]
+    outs = call_tools_raw(env, [(s["tool"], s["args"]) for s in scenarios])
+    failed = {s["id"]: scn.run_checks(s, scn.Result.from_text(o)) for s, o in zip(scenarios, outs)}
+    failed = {k: v for k, v in failed.items() if v}
+    assert not failed, json.dumps(failed, indent=1, ensure_ascii=False)[:3000]

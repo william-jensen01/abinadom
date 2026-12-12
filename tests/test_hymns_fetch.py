@@ -1,0 +1,163 @@
+"""scripts/fetch_hymns.py against the fake Church music API (docs/hymns/ACCEPTANCE.md AC1–AC6).
+
+No scripture.db, no Weaviate: only the fetcher and the raw layer of hymns.db (raw_latest)."""
+import json
+
+from tests.hymns_world import BOOKS, NEW_SONG, fetch_into, run_script
+from tests.scripture_world import q, q1
+
+
+def _latest(db, endpoint, identifier):
+    row = q(db, "SELECT json FROM raw_latest WHERE endpoint=? AND identifier=? AND lang='eng'", (endpoint, identifier))
+    return json.loads(row[0][0]) if row else None
+
+
+def _world_slugs(world):
+    return {s for b in BOOKS for _, s in world.songs[b]}
+
+
+# ---------------------------------------------------------------------------
+# AC1, AC6: the three book lists, English, URL-encoded, polite
+# ---------------------------------------------------------------------------
+
+def test_first_fetch_reads_the_three_lists_and_every_song(tmp_path, music_world):
+    db = tmp_path / "hymns.db"
+    code, out, api = fetch_into(db, music_world, fast=False)
+    assert code == 0, out[-1500:]
+    assert api.requests, "no request reached the (fake) Church music API at /media/music/api"
+    # AC1: every book's list, from both list endpoints
+    assert set(api.of_type("songBookData")) >= set(BOOKS), f"songBookData requested for {api.of_type('songBookData')}"
+    listed = set()
+    for ident in api.of_type("songsFilteredList"):
+        listed |= set(json.loads(ident).get("bookQueryList") or [])
+    assert listed >= set(BOOKS), f"songsFilteredList must cover all three books; covered {sorted(listed)}"
+    # AC2: one song record per listed slug (when-i-am-baptized is listed twice but is one slug)
+    assert set(api.of_type("song")) == _world_slugs(music_world), \
+        f"song records requested {sorted(set(api.of_type('song')) ^ _world_slugs(music_world))} differ from the lists"
+    # AC6: English only, the project User-Agent, sequential and >= 0.2 s apart
+    assert all(r["lang"] == "eng" for r in api.requests), f"requests without lang=eng: {[r['url'] for r in api.requests if r['lang'] != 'eng'][:3]}"
+    assert all("lds-sci-mcp" in r["ua"] for r in api.requests), "requests must send the project User-Agent (utils.church_api)"
+    times = [r["t"] for r in api.requests]
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert min(gaps) >= 0.2, f"requests closer than 0.2 s apart (min gap {min(gaps):.3f} s)"
+
+
+def test_raw_layer_holds_the_responses_unmodified(hymns_fetched, music_world):
+    """raw_latest(endpoint, identifier, lang, json): the responses as served (ACCEPTANCE.md Interfaces)."""
+    for b in BOOKS:
+        sbd = _latest(hymns_fetched, "songBookData", b)
+        assert sbd is not None, f"songBookData for {b} not stored in raw_latest"
+        assert [x["slug"] for x in sbd["data"][0]["songList"]] == [s for _, s in music_world.songs[b]]
+        fl = _latest(hymns_fetched, "songsFilteredList", b)
+        assert fl is not None, f"songsFilteredList for {b} not stored under identifier={b!r}"
+        assert {e["slug"] for e in fl["data"]} == {s for _, s in music_world.songs[b]}
+    for s in _world_slugs(music_world):
+        assert _latest(hymns_fetched, "song", s) == music_world.song[s], f"raw song {s} is not the response, unmodified"
+    assert q1(hymns_fetched, "SELECT COUNT(*) FROM raw_latest WHERE length(content_hash) != 64") == 0, \
+        "content_hash must be a sha256 hex digest"
+
+
+# ---------------------------------------------------------------------------
+# AC2, AC3: incremental updates and --refresh
+# ---------------------------------------------------------------------------
+
+def test_second_run_fetches_only_new_songs(tmp_path, music_world):
+    db = tmp_path / "hymns.db"
+    book, new = NEW_SONG
+    before = music_world.without(book, new)
+    code, out, api = fetch_into(db, before)
+    assert code == 0, out[-1500:]
+    assert new not in api.of_type("song")
+
+    code, out, api = fetch_into(db, music_world)          # the Church has released one more song
+    assert code == 0, out[-1500:]
+    assert set(api.of_type("songBookData")) >= set(BOOKS), "every run must re-read the three book lists"
+    assert api.of_type("song") == [new], f"a re-run must fetch only the new song; fetched {api.of_type('song')}"
+    assert _latest(db, "song", new) == music_world.song[new]
+
+    code, out, api = fetch_into(db, music_world)          # nothing new
+    assert code == 0, out[-1500:]
+    assert api.of_type("song") == [], f"nothing new, yet songs were fetched again: {api.of_type('song')}"
+
+
+def test_refresh_refetches_every_song(tmp_path, music_world):
+    db = tmp_path / "hymns.db"
+    code, out, _ = fetch_into(db, music_world)
+    assert code == 0, out[-1500:]
+    changed = music_world.copy()
+    slug = "the-morning-breaks"
+    changed.song[slug]["data"]["title"] = "The Morning Breaks (corrected)"
+    code, out, api = fetch_into(db, changed, "--refresh")
+    assert code == 0, out[-1500:]
+    assert set(api.of_type("song")) == _world_slugs(music_world), "--refresh must re-fetch every listed song"
+    assert _latest(db, "song", slug)["data"]["title"] == "The Morning Breaks (corrected)", \
+        "--refresh must store a changed song record as the latest"
+
+
+# ---------------------------------------------------------------------------
+# AC4, AC5: loud failures, nothing partial
+# ---------------------------------------------------------------------------
+
+def _good_then(tmp_path, world, broken):
+    """Fetch `world` into a fresh db, then fetch `broken`; returns (db, code, output) of the second run."""
+    db = tmp_path / "hymns.db"
+    code, out, _ = fetch_into(db, world)
+    assert code == 0, out[-1500:]
+    code, out, _ = fetch_into(db, broken)
+    return db, code, out
+
+
+def test_song_book_list_shape_change_fails_loudly(tmp_path, music_world):
+    broken = music_world.copy()
+    lst = broken.book_list["hymns"]["data"][0]
+    lst["songs"] = lst.pop("songList")
+    db, code, out = _good_then(tmp_path, music_world, broken)
+    assert code != 0, f"a songBookData without data[0].songList must fail the fetch:\n{out[-800:]}"
+    assert "songBookData" in out and "songList" in out, f"the error must name the endpoint and the missing key:\n{out[-800:]}"
+    old = _latest(db, "songBookData", "hymns")
+    assert old is not None and "songList" in old["data"][0], "a malformed response must never become the stored latest"
+
+
+def test_listing_shape_change_fails_loudly(tmp_path, music_world):
+    broken = music_world.copy()
+    del broken.listing[("hymns", "the-spirit-of-god")]["songNumber"]
+    db, code, out = _good_then(tmp_path, music_world, broken)
+    assert code != 0, f"a listing entry without songNumber must fail the fetch:\n{out[-800:]}"
+    assert "songsFilteredList" in out and "songNumber" in out, f"the error must name the endpoint and the key:\n{out[-800:]}"
+    old = _latest(db, "songsFilteredList", "hymns")
+    assert all("songNumber" in e for e in old["data"]), "a malformed listing must never become the stored latest"
+
+
+def test_song_shape_change_fails_loudly_and_build_refuses_partial_data(tmp_path, music_world, scripture_copy):
+    book, new = NEW_SONG
+    broken = music_world.copy()
+    del broken.song[new]["data"]["verses"]
+    db, code, out = _good_then(tmp_path, music_world.without(book, new), broken)
+    assert code != 0, f"a song record without verses must fail the fetch:\n{out[-800:]}"
+    assert new in out and "verses" in out, f"the error must name the song and the missing key:\n{out[-800:]}"
+    assert _latest(db, "song", new) is None, "a malformed song record must not be stored"
+    lists_new = any(x["slug"] == new for x in _latest(db, "songBookData", book)["data"][0]["songList"])
+    code, out = run_script("build_hymns.py", "--db", db, "--scripture-db", scripture_copy)
+    if lists_new:   # the stored book list names a song with no stored record: building would leave it out
+        assert code != 0, "a build with a listed song that has no stored record must fail, not build a partial hymns db"
+        assert new in out, f"the build error must name the song: {out[-800:]}"
+    else:           # the failed run kept the previous lists as they were: the previous, complete data builds
+        assert code == 0, out[-800:]
+
+
+def test_listing_missing_a_listed_song_fails_loudly(tmp_path, music_world):
+    broken = music_world.copy()
+    broken.unlisted.add(("childrens-songbook", "a-song-of-thanks"))
+    _, code, out = _good_then(tmp_path, music_world, broken)
+    assert code != 0, "songsFilteredList lacking a song songBookData lists must fail (no number/section/tags for it)"
+    assert "a-song-of-thanks" in out, f"the error must name the song: {out[-800:]}"
+
+
+def test_http_error_fails_loudly(tmp_path, music_world):
+    from tests.hymns_world import FakeMusicAPI
+    db = tmp_path / "hymns.db"
+    with FakeMusicAPI(music_world) as api:
+        api.fail[("song", "the-morning-breaks")] = 500
+        code, out = run_script("fetch_hymns.py", "--db", db)
+    assert code != 0, "a song that cannot be fetched must fail the run"
+    assert "the-morning-breaks" in out, f"the error must name the song: {out[-800:]}"

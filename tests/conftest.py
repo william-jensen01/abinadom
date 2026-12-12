@@ -227,3 +227,6 @@ def talk_bundle() -> TalkBundle:
 
 # Scripture tests: fake Church API world and fetched/built scripture.db fixtures
 from tests.scripture_world import world, fetched_db, built_db, full_store, full_built, weaviate_env, loaded  # noqa: E402,F401
+# Hymns tests: fake Church music API and fetched/built hymns.db fixtures
+from tests.hymns_world import (music_world, scripture_copy, hymns_fetched, hymns_built, hymn_tools,  # noqa: E402,F401
+                               hymns_loaded, full_hymns_built)
