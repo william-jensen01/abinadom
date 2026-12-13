@@ -74,11 +74,14 @@ from config.pipeline_config import (
     WEAVIATE_COLLECTION_NAMES,
     WEAVIATE_SCRIPTURE_COLLECTION_NAMES,
     WEAVIATE_SCRIPTURE_META_COLLECTION,
+    WEAVIATE_HYMNS_COLLECTION,
 )
 from config.embedding import resolve_embedding_url, get_embedding_function
+from db.hymns import open_hymns_db
 from db.scripture import open_scripture_db
 from loaders.shared_transforms import UNCHECKED_STORY_PARAGRAPH
-from tools import scripture_tools
+from tools import hymn_tools, scripture_tools
+from tools.hymn_tools import HymnStore
 from tools.scripture_tools import NOT_AVAILABLE as SCRIPTURE_NOT_AVAILABLE, ScriptureStore
 
 # ---------------------------------------------------------------------------
@@ -102,6 +105,8 @@ class AppContext:
     client: weaviate.WeaviateClient
     scripture: ScriptureStore | None = None   # None: scripture.db is not available (talk tools are unaffected)
     scripture_loaded: bool = True             # the three Scripture* collections exist in Weaviate
+    hymns: HymnStore | None = None            # None: hymns.db is not available
+    hymns_loaded: bool = False                # the Hymns collection exists in Weaviate
 
 
 # Per-collection property extractor: maps collection key -> text snippet from Weaviate properties.
@@ -189,7 +194,15 @@ def _startup() -> AppContext:
         logger.warning("scripture.db unavailable: %s", exc)
         scripture = None
     loaded, _scripture_report["scripture"] = _scripture_status(client, scripture)
-    return AppContext(client=client, scripture=scripture, scripture_loaded=loaded)
+    database = open_hymns_db()              # hymns.db in SCI_DB_DIR, if it is there
+    hymns = HymnStore(database) if database is not None else None
+    try:
+        hymns_loaded = client.collections.exists(WEAVIATE_HYMNS_COLLECTION)
+    except Exception as exc:  # noqa: BLE001 — hymns are optional
+        logger.warning("Hymns collection check failed: %s", exc)
+        hymns_loaded = False
+    return AppContext(client=client, scripture=scripture, scripture_loaded=loaded, hymns=hymns,
+                      hymns_loaded=hymns_loaded)
 
 
 _scripture_report: dict = {}    # {"scripture": status} after startup; /health reports it
@@ -365,8 +378,8 @@ else:
     logger.info("Auth disabled (local mode — SCALEKIT env vars not fully set)")
 
 MCP_INSTRUCTIONS = (
-    "General Conference talks since 1942 and the standard works (verses, chapter summaries, "
-    "footnotes, the JST). Look in the database before answering from training data; if you "
+    "General Conference talks since 1942, the standard works (verses, chapter summaries, "
+    "footnotes, the JST) and the hymnbooks. Look in the database before answering from training data; if you "
     "add something from your own knowledge, say so. Put quotation marks only around text a tool "
     "returned, and give the speaker, talk title, month and year with every quote from a talk. "
     "Values flagged *_generated (story labels always; titles marked \"(descriptive title)\" or a "
@@ -379,7 +392,8 @@ MCP_INSTRUCTIONS = (
     "each), get_citing_talks (every talk citing a verse, with a count; it also lists talks from "
     "outside conference, which get_talk cannot open), get_verse (verse text, footnotes, JST: "
     "quote a verse from here, not memory), get_chapter_overview (what a chapter is about), "
-    "find_cross_references (verses linked by footnotes), corpus_stats (counts). "
+    "find_cross_references (verses linked by footnotes), corpus_stats (counts), get_hymn (a hymn's words, "
+    "topics and scripture references; search collection hymns finds a hymn by a line of its words or a topic). "
     "To check a quote, search paragraphs for its wording, then read the talk with get_talk: the "
     "speaker may be quoting someone else, so say whose words they are. If nothing matches, say "
     "the wording was not found in conference talks since 1942; never call a quote fake. "
@@ -469,6 +483,8 @@ async def search(
     volume: str | None = None,
     chapter: int | None = None,
     variant: str | None = None,
+    topic: str | None = None,
+    section: str | None = None,
     content_type: str | None = None,
     ctx: Context = None,
 ) -> str:
@@ -479,6 +495,8 @@ async def search(
     Use collection='scripture_verses' to search the scripture text itself (KJV wording
     matters, so alpha=0.0 gives exact-phrase keyword search) and 'scripture_chapters'
     to find which chapter is about a topic.
+    Use collection='hymns' to find a hymn by a line of its words, its title or a topic
+    (Hymns for Home and Church, Hymns, Children's Songbook); each result shows the best-matching stanza.
 
     Talk results carry title, preview, kicker, topics, stories and content_type (each when known), no snippet.
     The title, preview, kicker and topics may be generated (written by a model, not the Church): each is then
@@ -494,10 +512,11 @@ async def search(
         speaker: Optional speaker name filter (substring match, e.g. "Holland").
         year: Optional conference year filter (e.g. 2020).
         season: Optional conference season filter ("April" or "October").
-        collection: Collection to search - "talks", "paragraphs" (default), "citations", or "footnotes".
+        collection: Collection to search - "talks", "paragraphs" (default), "citations", "footnotes",
+            "scripture_verses", "scripture_chapters" or "hymns".
         limit: Number of results to return (default 5, max 20).
         alpha: Blend of vector (1.0) and keyword/BM25 (0.0). Default 0.7 (hybrid); 0.4 for
-            scripture_verses, where people remember KJV wording and keyword matches should weigh more.
+            scripture_verses and hymns, where people remember the wording and keyword matches should weigh more.
         group_by_talk: If True (paragraphs only), cluster results by talk_id.
             Grouped results are always vector-ranked (search_mode "vector_grouped")
             regardless of alpha, and require the embedding service; alpha applies
@@ -514,20 +533,40 @@ async def search(
         offset: Number of results to skip for pagination (default 0).
         sort_by: Sort order for browse path only — 'date_desc' (newest first) or 'date_asc' (oldest first).
         results_per_talk: Max passages per talk when group_by_talk=True (default 3, max 10).
-        book: Scripture collections only. Book name or abbreviation ("Alma", "1 Ne.", "D&C").
+        book: Scripture collections: book name or abbreviation ("Alma", "1 Ne.", "D&C"). hymns: the hymnbook,
+            slug or title ("hymns-for-home-and-church", "Hymns", "Children's Songbook").
         volume: Scripture collections only. Volume title or short name ("Book of Mormon", "bofm").
         chapter: Scripture collections only. Chapter or section number.
         variant: scripture_verses only. "standard" (default), "jst" or "both".
+        topic: hymns only. Keeps hymns with a topic holding these words in order, ignoring capitals
+            ("faith" matches "Articles of Faith", not "faithful").
+        section: hymns only. Keeps hymns whose book section holds these words in order ("Easter").
         content_type: talks only. Keep only talks of this kind: "sermon", "brief_remarks", "report",
             "read_for_speaker" (a talk read by someone else), "prayer", "sustaining" or "other". Default: all
             talks. It describes a whole talk, so any other collection returns an error message.
     """
     app: AppContext = ctx.lifespan_context["app"]
 
+    if collection == "hymns":
+        if not app.hymns_loaded:
+            return hymn_tools.SEARCH_NOT_AVAILABLE
+        if any(x is not None for x in (speaker, year, season, session, cites_scripture, year_from, year_to)):
+            return "speaker, year, season, session, cites_scripture and year_from/to apply only to talk collections."
+        if any(x is not None for x in (volume, chapter, variant)):
+            return "volume, chapter and variant apply only to the scripture_verses and scripture_chapters collections."
+        if content_type is not None:
+            return "content_type applies only to the talks collection."
+        if group_by_talk:
+            return "group_by_talk is only supported for the paragraphs collection."
+        return hymn_tools.search(app.client, query, book=book, topic=topic, section=section, alpha=alpha, limit=limit,
+                                 offset=offset, query_properties=query_properties, sort_by=sort_by)
+
     scripture_key = collection.removeprefix("scripture_") if collection in ("scripture_verses", "scripture_chapters") else None
     col_name = WEAVIATE_SCRIPTURE_COLLECTION_NAMES[scripture_key] if scripture_key else WEAVIATE_COLLECTION_NAMES.get(collection)
     if col_name is None:
-        return f"Unknown collection '{collection}'. Valid: talks, paragraphs, citations, footnotes, scripture_verses, scripture_chapters."
+        return f"Unknown collection '{collection}'. Valid: talks, paragraphs, citations, footnotes, scripture_verses, scripture_chapters, hymns."
+    if topic is not None or section is not None:
+        return "topic and section apply only to the hymns collection."
     if scripture_key and not app.scripture_loaded:
         return SCRIPTURE_NOT_AVAILABLE
     if not scripture_key and any(x is not None for x in (book, volume, chapter, variant)):
@@ -1157,15 +1196,20 @@ async def get_verse(
             main verse before any bracket ("Moses 6:21 (21–68)" is Moses 6:21); Moses refs on other verses are not
             followed.
 
+    When hymns link the verses (standard numbering only), hymns lists them: each hymn's book, number and
+    title, refs (the linked verses among those asked for, e.g. ["Isa. 60:1–3"]) and whole_chapter: true when the
+    hymn links the whole chapter.
+
     Returns JSON {reference, chapter_summary, verses: [{reference, verse, text, jst?, footnotes?}],
-    citing_talks_count?, citing_talks_by_verse?, untitled_talks_omitted?}.
+    citing_talks_count?, citing_talks_by_verse?, untitled_talks_omitted?, hymns?}.
     """
     app: AppContext = ctx.lifespan_context["app"]
     if app.scripture is None:
         return SCRIPTURE_NOT_AVAILABLE
     result = scripture_tools.get_verse(app.scripture, book, chapter, verse_start, verse_end,
                                        include_footnotes=include_footnotes, include_jst=include_jst,
-                                       numbering=numbering, include_citing_talks=include_citing_talks)
+                                       numbering=numbering, include_citing_talks=include_citing_talks,
+                                       hymns=app.hymns.verse_hymns if app.hymns is not None else None)
     return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
 
 
@@ -1269,6 +1313,41 @@ async def find_cross_references(
     if app.scripture is None:
         return SCRIPTURE_NOT_AVAILABLE
     result = scripture_tools.find_cross_references(app.scripture, book, chapter, verse)
+    return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Hymns — read hymns.db directly (no embedding, no Weaviate)
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+async def get_hymn(
+    book: str | None = None,
+    number: str | None = None,
+    title: str | None = None,
+    ctx: Context = None,
+) -> str:
+    """Return a hymn from Hymns for Home and Church, Hymns (1985) or the Children's Songbook: its words, topics,
+    credits, tune, scripture references and media links. No embedding needed.
+
+    Look a hymn up by number (with or without the book) or by its whole title (capitals and the apostrophe style
+    are ignored). When several hymns match (#2 is in two books; two hymns share a title), returns their list.
+
+    Args:
+        book: The hymnbook, slug or title: "hymns-for-home-and-church" ("Hymns for Home and Church"), "hymns"
+            ("Hymns"), "childrens-songbook" ("Children's Songbook").
+        number: The hymn number, as a string ("1", "1054", "20a"); matches only that exact number.
+        title: The whole title ("The Morning Breaks").
+
+    Returns JSON {book, number, title, slug, lang, section, topics, stanzas: [{type, number?, text}], notes?, credits,
+    tune, scriptures: [{link_url, link_text, reference, book, chapter, verse_start, verse_end} | {..., whole_chapter}
+    | {link_url, link_text, unresolved}], media: [{type, url}], arrangement_of?, arrangements?}, or
+    {matches: [{book, number, title}]}. scriptures[].reference reads with get_verse.
+    """
+    app: AppContext = ctx.lifespan_context["app"]
+    if app.hymns is None:
+        return hymn_tools.NOT_AVAILABLE
+    result = app.hymns.get_hymn(book, number, title)
     return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
 
 

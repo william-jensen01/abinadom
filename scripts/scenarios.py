@@ -9,7 +9,8 @@ Targets:
   replica  server.py in this process (fastmcp in-memory client), with the env file's variables
            (WEAVIATE_HOST/PORT/GRPC_PORT, EMBEDDING_URL, SCI_DB_DIR) set before it is imported.
 
-Scenarios are read from scenarios/generated/*.toml, scenarios/handwritten.toml and scenarios/from_experience.toml
+Scenarios are read from scenarios/generated/*.toml, scenarios/handwritten.toml, scenarios/from_experience.toml and
+scenarios/hymns.toml
 (see docs/SCENARIOS.md). Each run is saved to scenarios/.runs/<target>-<UTC time>.json and compared with the
 previous run of the same target: DRIFT (totals, output changed, status changes) is reported but never fails the run.
 A scenario with `measure = "<set>"` is a measure, not a check: it is called once with limit 20 and its expected item's
@@ -313,6 +314,38 @@ def measure_rank(r: Result, expect: dict) -> int | None:
     return find_rank(items, expect["key"], expect["value"], expect.get("contains"), expect.get("equals"))[0]
 
 
+def _where(item, where: dict) -> bool:
+    """item[f] == v for every (f, v) of `where` (numbers compared as numbers)."""
+    return isinstance(item, dict) and all(_canon(item.get(f)) == _canon(v) for f, v in where.items())
+
+
+@check("in_top_where")
+def check_in_top_where(r: Result, path: str, where: dict, k: int, contains: dict | None = None):
+    """Like in_top, but the item is the one whose fields equal all of `where` ({book = "hymns", number = "1"}), for
+    results no single key identifies."""
+    _need_json(r)
+    items = jpath(r.data, path) or []
+    for item in items[:k]:
+        if _where(item, where) and (not contains or all(norm(t) in norm(item.get(f, "")) for f, t in contains.items())):
+            return
+    seen = [{f: x.get(f) for f in where} if isinstance(x, dict) else x for x in items[:k]]
+    raise CheckFailed(f"{where} (with {contains}) not in top {k}; top {k}: {_short(seen)}")
+
+
+@check("ranks_above")
+def check_ranks_above(r: Result, path: str, above: dict, below: dict):
+    """Both items are in the list at `path` and the one matching `above` comes first."""
+    _need_json(r)
+    items = jpath(r.data, path) or []
+    ia = next((i for i, x in enumerate(items) if _where(x, above)), None)
+    ib = next((i for i, x in enumerate(items) if _where(x, below)), None)
+    if ia is None or ib is None:
+        raise CheckFailed(f"{path}: {'above' if ia is None else 'below'} item "
+                          f"{above if ia is None else below} not found among {len(items)}")
+    if ia > ib:
+        raise CheckFailed(f"{path}: {above} at rank {ia + 1}, below {below} at rank {ib + 1}")
+
+
 @check("sorted")
 def check_sorted(r: Result, path: str, order: str = "asc"):
     _need_json(r)
@@ -486,7 +519,7 @@ def drift(prev: dict, cur: dict, tool: str = "") -> list[str]:
 
 def scenario_files(base: Path = SCENARIO_DIR) -> list[Path]:
     files = sorted((base / "generated").glob("*.toml"))
-    files += [p for p in (base / "handwritten.toml", base / "from_experience.toml") if p.exists()]
+    files += [p for p in (base / "handwritten.toml", base / "from_experience.toml", base / "hymns.toml") if p.exists()]
     return files
 
 

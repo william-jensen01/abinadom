@@ -150,6 +150,25 @@ The same rules as for talks apply: only the fetch touches the network, and `buil
 
 **On a deployed server** `scripture.db` is mounted read-only, so an update means replacing the file and recreating the container (`docker compose up -d --force-recreate mcp-server`): the server opens the file and compares build ids only at startup. See [../DEPLOY.md](../DEPLOY.md).
 
+## Hymns
+
+The hymns are another separate store, `db/hymns.db` (never committed), built from the Church music API for three books: Hymns for Home and Church, Hymns (1985) and the Children's Songbook.
+
+| Command | What it does | Talks to the internet? |
+|---|---|---|
+| **`fetch_hymns.py`** | Reads each book's song list and listing (number, section, topics) and stores every song record it does not have yet, unmodified, in `hymns.db`. `--refresh` re-reads every song. | Yes |
+| **`build_hymns.py`** | Turns the stored responses into one record per book and number, and resolves each song's scripture links against `scripture.db`. | No |
+| **`run_hymns_pipeline.py`** | Loads the records into the `Hymns` collection in Weaviate, updating it in place, then waits (about a minute) until keyword search finds them. | No (needs Weaviate and the embedder) |
+
+| Situation | Run |
+|---|---|
+| **Starting from nothing** | `scripture.db` first, then `fetch_hymns.py`, `build_hymns.py`, `run_hymns_pipeline.py` |
+| **The Church released new hymns** (Hymns for Home and Church comes out in batches) | `fetch_hymns.py`, `build_hymns.py`, `run_hymns_pipeline.py` |
+| **The Church corrected songs** | `fetch_hymns.py --refresh`, `build_hymns.py`, `run_hymns_pipeline.py` |
+| **`scripture.db` was rebuilt** | `build_hymns.py`, `run_hymns_pipeline.py` |
+
+A song a book no longer lists is gone from `hymns.db` after the next fetch and build, and from Weaviate after the next load. Like `scripture.db`, a deployed `hymns.db` is replaced as a file and the container recreated (see [../DEPLOY.md](../DEPLOY.md)).
+
 ## Where things live
 
 | What | Where |
@@ -164,3 +183,5 @@ The same rules as for talks apply: only the fetch touches the network, and `buil
 | The commands | `scripts/fetch.py`, `scripts/fetch_sci.py`, `scripts/fetch_talk_metadata.py`, `scripts/build.py`, `scripts/setup_data.py` |
 | Scripture store | `db/scripture.db` (raw pages and parsed tables) |
 | The scripture commands | `scripts/fetch_scriptures.py`, `scripts/build_scriptures.py`, `scripts/run_scripture_pipeline.py` |
+| Hymn store | `db/hymns.db` (raw responses and hymn records) |
+| The hymn commands | `scripts/fetch_hymns.py`, `scripts/build_hymns.py`, `scripts/run_hymns_pipeline.py` |

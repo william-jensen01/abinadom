@@ -20,6 +20,7 @@ import os
 import threading
 import time
 from typing import Any, Dict
+from urllib.parse import quote, urlencode
 
 import requests
 import requests_cache
@@ -101,6 +102,29 @@ def get_content(session: requests.Session, uri: str, retries: int = 1) -> reques
     for attempt in range(retries + 1):
         try:
             response = _get(session, f"{CONTENT_URL}{uri}")
+            if response.status_code < 500 or attempt == retries:
+                return response
+        except requests.exceptions.RequestException:
+            if attempt == retries:
+                raise
+        time.sleep(RETRY_DELAY)
+
+
+MUSIC_API_URL = "https://www.churchofjesuschrist.org/media/music/api"
+
+
+def get_music(session: requests.Session, typ: str, identifier: str, lang: str = "eng",
+              retries: int = 1) -> requests.Response:
+    """GET the Church music API (`api?type=<typ>&lang=<lang>&identifier=<identifier>`), throttled like get_json.
+
+    The identifier is URL-encoded (CloudFront answers 400 to raw JSON braces, brackets and quotes). Returns the
+    Response, so callers can store the body unmodified. Network errors and 5xx answers are retried; after the last
+    try a network error is raised and a 5xx response is returned.
+    """
+    url = f"{MUSIC_API_URL}?{urlencode({'type': typ, 'lang': lang, 'identifier': identifier}, quote_via=quote)}"
+    for attempt in range(retries + 1):
+        try:
+            response = _get(session, url)
             if response.status_code < 500 or attempt == retries:
                 return response
         except requests.exceptions.RequestException:

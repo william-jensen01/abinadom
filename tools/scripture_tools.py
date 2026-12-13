@@ -121,22 +121,27 @@ def _bounds(verse_start: Optional[int], verse_end: Optional[int]) -> tuple[int, 
 
 def get_verse(store: ScriptureStore, book: str, chapter: int, verse_start: Optional[int] = None,
               verse_end: Optional[int] = None, include_footnotes: bool = True, include_jst: bool = False,
-              numbering: str = "standard", include_citing_talks: bool = False):
-    result, scope = _read_verses(store, book, chapter, verse_start, verse_end, include_footnotes, include_jst,
-                                 numbering, include_citing_talks)
+              numbering: str = "standard", include_citing_talks: bool = False, hymns=None):
+    """`hymns(cite, chapter, first verse, last verse)`, when given, lists the hymns linking the verses read; they are
+    added as `hymns` when there are any (never for JST numbering)."""
+    result, scope, span = _read_verses(store, book, chapter, verse_start, verse_end, include_footnotes, include_jst,
+                                       numbering, include_citing_talks)
     if include_citing_talks and scope is not None:
         _attach_citing_counts(result, scope)
+    if hymns is not None and span is not None and (listed := hymns(*span)):
+        result["hymns"] = listed
     return result
 
 
 def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Optional[int],
                  verse_end: Optional[int], include_footnotes: bool, include_jst: bool, numbering: str,
                  want_scope: bool):
-    """(result, scope): get_verse's result (or a message string) and, when `want_scope` and verses were found, the
-    citation scope of those verses (see _citation_keys)."""
+    """(result, scope, span): get_verse's result (or a message string); when `want_scope` and verses were found, the
+    citation scope of those verses (see _citation_keys); and for standard numbering the verses read as (cite
+    abbreviation, chapter, first verse, last verse)."""
     found = store.resolver.resolve(book)
     if found is None:
-        return _unknown_book(book), None
+        return _unknown_book(book), None, None
     b, jst = found
     if jst or (numbering or "").lower() == "jst":
         result = _get_jst_verses(store, b, chapter, verse_start, verse_end)
@@ -145,7 +150,7 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
             # core.db numbers Flag='J' citations in JST chapters and verses, as read here
             keys = {("J", b["core_book_id"], chapter, v["verse"]): v["reference"] for v in result["verses"]}
             scope = ([v["reference"] for v in result["verses"]], keys, {k: {ref} for k, ref in keys.items()}, {})
-        return result, scope
+        return result, scope, None
 
     ch = _chapter(store, b, chapter)
     if ch is None and b["num_chapters"] == 1 and verse_start is None and verse_end is None:
@@ -153,10 +158,10 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
         ch = _chapter(store, b, 1)
         chapter, verse_start = (1, chapter) if ch else (chapter, None)
     if ch is None:
-        return _no_chapter(b, chapter), None
+        return _no_chapter(b, chapter), None, None
     lo, hi = _bounds(verse_start, verse_end)
     if hi < lo:
-        return f"verse_end {verse_end} is before verse_start {verse_start}.", None
+        return f"verse_end {verse_end} is before verse_start {verse_start}.", None, None
 
     verses = store.db.select(
         "SELECT verse_id, verse, text FROM verse WHERE chapter_id = ? AND verse BETWEEN ? AND ? ORDER BY verse",
@@ -164,8 +169,8 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
     if not verses:
         where = format_reference(b["cite_abbr"], chapter)
         if hi == _ALL:
-            return f"No verses in {where}.", None
-        return (f"No verse {lo} in {where}." if lo == hi else f"No verses {lo}–{hi} in {where}."), None
+            return f"No verses in {where}.", None, None
+        return (f"No verse {lo} in {where}." if lo == hi else f"No verses {lo}–{hi} in {where}."), None, None
     by_verse = {v["verse"]: {"reference": format_reference(b["cite_abbr"], chapter, v["verse"]),
                              "verse": v["verse"], "text": v["text"]} for v in verses}
     if include_footnotes:
@@ -180,7 +185,7 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
     if want_scope:
         keys, origin, via = _citation_keys(store, b, chapter, ch["chapter_id"], lo, hi, by_verse)
         scope = ([row["reference"] for row in by_verse.values()], keys, origin, via)
-    return result, scope
+    return result, scope, (b["cite_abbr"], chapter, verses[0]["verse"], verses[-1]["verse"])
 
 
 _IN_RANGE = "JOIN verse v ON v.verse_id = f.verse_id WHERE v.chapter_id = ? AND v.verse BETWEEN ? AND ?"
@@ -471,7 +476,7 @@ def get_citing_talks(store: ScriptureStore, book: str, chapter: int, verse_start
     separately."""
     if (order or "").lower() not in ("newest", "oldest"):
         return f'order must be "newest" or "oldest", not {order!r}.'
-    result, scope = _read_verses(store, book, chapter, verse_start, verse_end, False, False, "standard", True)
+    result, scope, _ = _read_verses(store, book, chapter, verse_start, verse_end, False, False, "standard", True)
     if not isinstance(result, dict):
         return result
     limit = max(1, min(int(limit), MAX_CITING_PAGE))

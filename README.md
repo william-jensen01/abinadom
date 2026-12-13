@@ -13,6 +13,7 @@ An MCP (Model Context Protocol) server that exposes the BYU Scripture Citation I
 
 - **`find_by_scripture`** — Find which talks cite a given scripture by book (required), chapter, and verses. No embedding required.
 - **`corpus_stats`** — Aggregate counts across a collection, optionally grouped by a field (e.g. speaker, year).
+- **`get_hymn`** — A hymn from Hymns for Home and Church, Hymns or the Children's Songbook, by number or title: words, topics, credits, scripture references and media links. `search(collection="hymns")` finds hymns by a line of their words, a title or a topic, and `get_verse` lists the hymns that link a verse.
 
 ## Skills
 

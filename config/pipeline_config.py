@@ -60,6 +60,9 @@ WEAVIATE_SCRIPTURE_META_COLLECTION = "ScriptureMeta"
 # Neighbours on each side of a verse in its embedded context window. Changing it needs --force.
 SCRIPTURE_WINDOW_RADIUS = 1
 
+# --- Hymns collection: one object per hymn record (book, number) ---
+WEAVIATE_HYMNS_COLLECTION = "Hymns"
+
 # --- ChromaDB backward-compatibility (verify_chromadb_pipeline.py) ---
 # Production now uses Weaviate (Phase 24). These names are kept for operators
 # who still run ChromaDB instances and use verify_chromadb_pipeline.py.

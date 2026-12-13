@@ -1,1 +1,2 @@
 scenarios/generated/*.toml linguist-generated=true
+tests/fixtures/hymns/** linguist-generated=true
