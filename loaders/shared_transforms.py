@@ -17,6 +17,7 @@ from typing import Any, Callable, NamedTuple
 
 sys.path.append(str(Path(__file__).parent.parent))
 
+from config.pipeline_config import UNCHECKED_STORY_PARAGRAPH
 from models.talk_metadata import TalkMetadata
 from models.paragraph_data import ParagraphData, TalkParagraphs
 from models.citation_data import CitationData, TalkCitations
@@ -67,8 +68,6 @@ def talk_vector_text(title: str | None, preview: str | None, kicker: str | None,
         text += "\n\n" + "\n".join(body)
     return text
 
-
-UNCHECKED_STORY_PARAGRAPH = 0
 
 
 def prepare_talk_record(

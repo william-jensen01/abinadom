@@ -75,3 +75,6 @@ CHROMADB_COLLECTION_NAMES = {
 
 TALK_METADATA_PROMPT_VERSION = 1
 TALK_METADATA_RELEASE_PREFIX = "talk-metadata-generated"
+
+# get_talk prints a story without its ¶ number when its quote was not found in its paragraph.
+UNCHECKED_STORY_PARAGRAPH = 0
