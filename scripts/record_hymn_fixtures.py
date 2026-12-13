@@ -70,7 +70,7 @@ def record(out: Path) -> None:
             raise RecordError(f"songBookData {book} no longer lists {', '.join(gone)}: update manifest.json")
         (out / f"songBookData.{book}.json").write_text(text, encoding="utf-8")
         cut = listing(session, book, {s["slug"] for s in songs})
-        (out / f"listing.{book}.json").write_text(json.dumps(cut, indent=1, ensure_ascii=False), encoding="utf-8")
+        (out / f"listing.{book}.json").write_text(json.dumps(cut, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
         for s in songs:
             (out / f"song.{s['slug']}.json").write_text(get(session, "song", s["slug"]), encoding="utf-8")
         print(f"{book}: {len(songs)} songs recorded")
