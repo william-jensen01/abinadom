@@ -21,6 +21,7 @@ tasks/lessons.md
 db/build_report.*.json
 db/sci/
 db/talk-metadata/
+db/releases/
 db/reports/
 *.building
 

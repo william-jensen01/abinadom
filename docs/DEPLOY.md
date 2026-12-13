@@ -160,17 +160,15 @@ docker compose run --rm tools scripts/build_scriptures.py     # raw layer -> par
 docker compose run --rm tools scripts/setup_data.py scriptures --from-release
 ```
 
-It takes the newest release for `SCI_DB_VERSION` (or `--from-release <tag>`), checks GitHub's sha256 and the file's `build_id`, and replaces `db/scripture.db` in one move. A file with the same `build_id` is kept. A different one is replaced only with `--force`. Then load Weaviate as in [Load the scriptures](#load-the-scriptures).
+It takes the newest release for `SCI_DB_VERSION` (or `--from-release <tag>`) from the public download URLs, no token needed, checks the file against the release's `SHA256SUMS` and its `build_id`, and replaces `db/scripture.db` in one move. A file with the same `build_id` is kept. A different one is replaced only with `--force`. Then load Weaviate as in [Load the scriptures](#load-the-scriptures).
 
-A public repo needs no token. If the repo is private, or the anonymous GitHub API limit (60 requests an hour) gets in the way, pass one: `docker compose run --rm -e GITHUB_TOKEN="$(gh auth token)" tools ...` (`GH_TOKEN` works too; `gh` itself is not in the image). Without a token, a private repo answers 404.
-
-To publish a new build (the token needs write access to the repo):
+To publish a new build, prepare the release files, then upload them from the host with the `gh` command it prints (`gh` is not in the image):
 
 ```bash
-docker compose run --rm -e GITHUB_TOKEN="$(gh auth token)" tools scripts/scripture_release.py publish
+docker compose run --rm tools scripts/scripture_release.py prepare    # writes db/releases/<tag>/
 ```
 
-It refuses a file whose tables don't hash to its `build_id`, never marks the release as the repo's Latest, and does nothing when the tag already exists.
+It refuses a file whose tables don't hash to its `build_id`, and does nothing when the tag is already published.
 
 ### Hymns: `hymns.db` (optional)
 
@@ -354,7 +352,7 @@ docker compose up -d --force-recreate mcp-server                 # picks up the 
 
 When the talk metadata for `<N>` is published later, run `setup_data.py talks --version <N> --force` and `run_pipeline.py --force` again.
 
-After either of these scripture rebuilds, publish the new `build_id` as its own release (`scripts/scripture_release.py publish`, as above).
+After either of these scripture rebuilds, publish the new `build_id` as its own release (`scripts/scripture_release.py prepare`, as above).
 
 The same applies here: until the container is recreated, the running server answers talk queries with the reloaded Weaviate objects and the old `core.<N>.db`/`content.<N>.db`. See [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md) for what each command does.
 
