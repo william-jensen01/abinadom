@@ -25,7 +25,8 @@ CHURCH_JSON = ["talk_metadata.json", "talk_previews.json", "conference_topics.js
 # Scripts of the Docker deploy path, plus fetch.py, process_topics.py and the db helper: all must start in the image.
 RUNNABLE = ["build.py", "fetch.py", "fetch_scriptures.py", "build_scriptures.py", "run_pipeline.py",
             "run_scripture_pipeline.py", "verify_weaviate_pipeline.py", "verify_weaviate_scripture.py",
-            "field_coverage.py", "process_topics.py", "db_schema_extractor.py"]
+            "field_coverage.py", "process_topics.py", "db_schema_extractor.py", "setup_data.py",
+            "fetch_talk_metadata.py", "scripture_release.py", "fetch_hymns.py", "build_hymns.py", "run_hymns_pipeline.py"]
 NEVER = re.compile(r"(\.db|\.db-shm|\.db-wal|\.sqlite)$|^\.env$|(^|/)\.env$|^data/|^db/sci/|^\.git/|^\.goal/")
 NOT_IN_SERVER = re.compile(r"^(scripts|db/one-off-migration|api|process_topic_talks|tests|docs|data|benchmark|"
                            r"\.planning|tasks|output)/|^(?!skills/).*\.json$")

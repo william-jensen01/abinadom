@@ -79,7 +79,7 @@ from config.pipeline_config import (
 from config.embedding import resolve_embedding_url, get_embedding_function
 from db.hymns import open_hymns_db
 from db.scripture import open_scripture_db
-from loaders.shared_transforms import UNCHECKED_STORY_PARAGRAPH
+from config.pipeline_config import UNCHECKED_STORY_PARAGRAPH
 from tools import hymn_tools, scripture_tools
 from tools.hymn_tools import HymnStore
 from tools.scripture_tools import NOT_AVAILABLE as SCRIPTURE_NOT_AVAILABLE, ScriptureStore
