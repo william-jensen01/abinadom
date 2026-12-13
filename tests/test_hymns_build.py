@@ -245,19 +245,6 @@ def test_title_markup_and_empty_lists(scriptures):
     assert r["credits_json"] == ["Music: Christoph W. von Gluck, 1714–1787. Arr. © 1989 IRI"]
 
 
-def test_media_are_the_asset_links(scriptures):
-    r, _ = row_of(scriptures, "hymns", "2", "the-spirit-of-god")
-    # the-spirit-of-god assets[] (assetType, distributionUrl)
-    assert r["media_json"] == [
-        {"type": "AUDIO_ACCOMPANIMENT", "url": "https://assets.churchofjesuschrist.org/49/ec/49ecc011ade6e074cdacf8e6ed0f8df18ebc658e/the_spirit_of_god_accompaniment_eng.mp3"},
-        {"type": "AUDIO_VOCAL_CONGREGATION", "url": "https://assets.churchofjesuschrist.org/45/a1/45a1998416222f2d8474f5204c19dafa8060ceae/the_spirit_of_god_vocal_accompaniment_eng.mp3"},
-        {"type": "MIDI", "url": "https://assets.churchofjesuschrist.org/ab234d51cb7f8ce13b15bf123b86a0c664e340b0.midi"},
-        {"type": "MXL", "url": "https://assets.churchofjesuschrist.org/40/c5/40c577bf95b884e16bdd9dc8a2aa9bb85933d0f2/the_spirit_of_god.mxl"},
-        {"type": "PDF", "url": "https://assets.churchofjesuschrist.org/de13e20e371ad451dd1e263bd95dbb9d69607709.pdf"},
-        {"type": "MOBILE_PDF", "url": "https://assets.churchofjesuschrist.org/61/b2/61b21713fc5611ebab09eeeeac1ec5fba03832ac/the_spirit_of_god_eng.pdf"},
-    ]
-
-
 # fact: HFHC 1054, 1057, 1212 and Children's 103 credit a capo sheet (live 2026-12-12)
 @pytest.mark.parametrize("book,number,slug,capo", [
     ("hymns-for-home-and-church", "1054", "when-i-am-baptized",

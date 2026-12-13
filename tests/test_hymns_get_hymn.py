@@ -100,20 +100,13 @@ def test_media_are_links_only(hymns_built):
 
 
 def test_scripture_references_end_to_end(records):
-    the_spirit, ps, first = records[(HYMNS, "2")], records[(HYMNS, "108")], records[(CHILDREN, "122a")]
-    by_ref = {x["reference"]: x for x in the_spirit["scriptures"]}
+    """The link rules are tested on test_hymns_build.py's table; here a verse range and a whole chapter reach get_hymn."""
+    by_ref = {x["reference"]: x for x in records[(HYMNS, "2")]["scriptures"]}
+    # fact: the-spirit-of-god links /scriptures/dc-testament/dc/109?id=p79-p80 and /scriptures/dc-testament/dc/110
     assert set(by_ref) == {"D&C 109:79–80", "D&C 110"}
+    assert (by_ref["D&C 109:79–80"]["chapter"], by_ref["D&C 109:79–80"]["verse_start"],
+            by_ref["D&C 109:79–80"]["verse_end"]) == (109, 79, 80)
     assert by_ref["D&C 110"].get("whole_chapter") is True and by_ref["D&C 110"].get("verse_start") is None
-    assert [x["reference"] for x in ps["scriptures"]] == ["Ps. 23", "Isa. 26:3–4"]
-    assert [bool(x.get("whole_chapter")) for x in ps["scriptures"]] == [True, False]
-    assert {x["reference"] for x in first["scriptures"]} >= {"D&C 76:11–14", "D&C 76:20"}
-    matt = [x for x in records[(HYMNS, "217")]["scriptures"] if x["link_url"].startswith("/scriptures/nt/matt/25")]
-    assert [x["reference"] for x in matt] == ["Matt. 25:21"], f"main verse only: {matt}"
-    follow = records[(CHILDREN, "110")]["scriptures"]
-    ranges = [x for x in follow if x["link_url"].rsplit("/", 1)[-1] in ("6-8", "12-50", "1-3")]
-    assert [x["reference"] for x in ranges] == (["Gen. 6", "Gen. 7", "Gen. 8"] + [f"Gen. {c}" for c in range(12, 51)]
-                                                + ["Jonah 1", "Jonah 2", "Jonah 3"])
-    assert all(x.get("whole_chapter") is True for x in ranges)
 
 
 def test_hymn_links_are_stored_by_book_chapter_verse(records, hymns_built):

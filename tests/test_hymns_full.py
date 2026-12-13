@@ -124,6 +124,56 @@ def test_every_scripture_link_is_resolved_or_reported(full, records):
     assert not bad, f"{len(bad)} links: {bad[:10]}"
 
 
+def _spans_of_link_text(text: str):
+    """(book name, [(chapter, first verse or None, last verse or None)]) of the Church's printed reference, e.g.
+    "3 Nephi 1:13–15, 19–21", "Matthew 25:21 (14–30)" (the parenthesised part is context), "Genesis 12–50"; None
+    when the text has another form."""
+    text = re.sub(r"\s*\([^)]*\)\s*$", "", " ".join(text.replace("\xa0", " ").split()))
+    m = re.fullmatch(r"(.+?) (\d+)(?:–(\d+))?(?::(.+))?", text)
+    if not m:
+        return None
+    book, chapter, last_chapter, verses = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+    if verses is None:
+        return book, [(c, None, None) for c in range(chapter, int(last_chapter or chapter) + 1)]
+    if last_chapter:
+        return None
+    spans = []
+    for part in verses.split(", "):
+        v = re.fullmatch(r"(\d+)(?:–(\d+))?", part)
+        if not v:
+            return None
+        spans.append((chapter, int(v.group(1)), int(v.group(2) or v.group(1))))
+    return book, spans
+
+
+def test_every_link_matches_the_churchs_printed_reference(full, records, scripture_copy):
+    """Each link carries the Church's printed reference (linkText) beside its URL: two sources. The references built
+    from the URL must name the same book, chapters and verses as the printed one, for every link."""
+    from db.scripture import open_scripture_db
+    from tools.scripture_tools import ScriptureStore
+    resolver = ScriptureStore.open(open_scripture_db(str(scripture_copy))).resolver
+    _, lists, listing, entries, songs = full
+    unparsed, wrong, total = [], [], 0
+    for (b, n), r in records.items():
+        for link in songs[entries[(b, n)]["slug"]]["scriptures"]:
+            total += 1
+            where = f"{b} #{n} {link['linkText']!r} {link['linkUrl']}"
+            printed = _spans_of_link_text(link["linkText"])
+            found = printed and resolver.resolve(printed[0])
+            if not printed or not found or found[1]:
+                unparsed.append(where)
+                continue
+            want = sorted((found[0]["cite_abbr"], *span) for span in printed[1])
+            got = sorted((x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end") or x.get("verse_start"))
+                         for x in r["scriptures"] if x["link_url"] == link["linkUrl"] and x.get("reference"))
+            if got != want:
+                wrong.append(f"{where}: printed {want}, built {got}")
+    print(f"{total} links, {len(unparsed)} printed references in another form:", *unparsed, sep="\n  ")
+    assert total > 0
+    assert not wrong, f"{len(wrong)} of {total} links disagree with the Church's printed reference:\n" + "\n".join(wrong[:20])
+    assert not unparsed, f"{len(unparsed)} printed references this test cannot read:\n" + "\n".join(unparsed[:20])
+
+
 def test_links_work_both_ways(full, records, weaviate_env, scripture_copy):
     """get_verse on each resolved reference accepts it under the same reference and lists every hymn with a link to
     exactly that span (with that reference in its refs, or its chapter with whole_chapter when the hymn links the
