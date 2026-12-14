@@ -281,7 +281,7 @@ def main() -> None:
         type=int,
         default=DEFAULT_CONCURRENCY,
         metavar="N",
-        help="Talks embedded at once (default: EMBEDDING_CONCURRENCY, 16; 1 = one at a time)",
+        help="Talks embedded at once (default: EMBEDDING_CONCURRENCY, 2; 1 = one at a time)",
     )
     parser.add_argument(
         "--no-embed-cache",

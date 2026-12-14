@@ -15,9 +15,11 @@ TASK_PREFIXES = {
     "query": "search_query: ",
 }
 
-# Requests in flight at once, across every thread using one embedder. llama-server
-# runs one input per slot (-np); keeping every slot busy is what sets the load rate.
-DEFAULT_CONCURRENCY = int(os.environ.get("EMBEDDING_CONCURRENCY", "16"))
+# Requests in flight at once, across every thread using one embedder. llama-server already spreads one
+# request's inputs over its slots; a second request in flight only covers the gap between replies (round
+# trip, reply transfer, the request's underfilled tail). Measured on the production server: 1 -> 138 texts/s,
+# 2 -> 197, 16 -> 196. More only queues texts ahead of live search queries on the same server.
+DEFAULT_CONCURRENCY = int(os.environ.get("EMBEDDING_CONCURRENCY", "2"))
 
 
 class LlamaCppEmbedder:
