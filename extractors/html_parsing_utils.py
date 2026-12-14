@@ -84,6 +84,16 @@ def find_body_container(soup: BeautifulSoup) -> Optional[Tag]:
 # =============================================================================
 
 
+def may_have_class(html: str, class_name: str) -> bool:
+    """
+    False only when no element in html can carry class_name, so a parse to look for it can be skipped.
+
+    A class matches only if its name is in the source text, unless it is spelled with numeric character
+    references (&#99;itation), which the parser decodes in attribute values; so either one means "maybe".
+    """
+    return class_name in html or "&#" in html
+
+
 class ParagraphHTMLContext:
     """
     Wraps a paragraph's raw HTML and lazily parses it once.

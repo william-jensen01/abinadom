@@ -12,7 +12,9 @@ Key implementation notes:
 """
 import logging
 import sys
+import threading
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -25,7 +27,10 @@ from weaviate.classes.data import DataObject
 from weaviate.classes.query import Filter
 from weaviate.util import generate_uuid5
 from loaders import BaseLoader
-from loaders.shared_transforms import TalkBundle, prepare_talk_bundle
+from typing import Any
+
+from config.embedding import vector_from_blob
+from loaders.shared_transforms import PreparedTalk, TalkBundle, prepare_talk
 from config.pipeline_config import WEAVIATE_COLLECTION_NAMES
 
 logger = logging.getLogger(__name__)
@@ -51,6 +56,7 @@ class WeaviateLoader(BaseLoader):
         batch_size: int = 1000,
         buffered: bool = False,
         query_embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
+        writers: int = 2,
     ) -> None:
         super().__init__(embed_fn, batch_size, query_embed_fn)
         self._client = client
@@ -61,6 +67,15 @@ class WeaviateLoader(BaseLoader):
         self._buffer_talk_count: int = 0
         self._insert_failures: dict[int, str] = {}
         self.pointer_stats: Counter = Counter()
+        # load() may be called from many threads; the lock guards the buffers, the
+        # failure map and pointer_stats. Buffered flushes run on `writers` background
+        # threads so inserts overlap embedding; at most `writers` more are queued
+        # (back-pressure on load()) and flush() waits for all of them.
+        self._lock = threading.RLock()
+        self._writers = max(1, writers)
+        self._writer: ThreadPoolExecutor | None = None
+        self._pending: set[Future] = set()
+        self._queue_slots = threading.BoundedSemaphore(self._writers * 2)
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:
@@ -234,48 +249,118 @@ class WeaviateLoader(BaseLoader):
         """
         Load a single talk bundle into Weaviate across all 4 collections.
 
-        Builds (doc, meta, id, vector) tuples via prepare_talk_bundle() and
-        appends DataObjects to per-collection buffers. In buffered mode, buffers
-        flush when any reaches batch_size (see _flush_if_needed); in unbuffered
-        mode (default) each call flushes immediately, matching per-talk inserts.
+        Builds (doc, meta, id, vector) tuples via prepare_talk() and appends
+        DataObjects to per-collection buffers (load_prepared). In buffered mode,
+        buffers go to a background writer when any reaches batch_size; in
+        unbuffered mode (default) each call writes immediately, matching
+        per-talk inserts. Thread-safe.
         """
-        records = prepare_talk_bundle(*bundle, embed_fn=self.embed_fn, pointer_stats=self.pointer_stats)
+        self.load_prepared(prepare_talk(bundle))
 
-        any_buffered = False
-        for key in WEAVIATE_COLLECTION_NAMES:
-            objects = [
+    def load_prepared(self, prepared: PreparedTalk) -> None:
+        """
+        Load a talk prepared by prepare_talk() (possibly in another process): embed the records that
+        have no vector yet, in one embed_fn call, and buffer them like load(). Thread-safe.
+
+        Raises ValueError if embed_fn returns a different number of vectors than records it was given.
+        """
+        records = prepared.records
+        stats = prepared.pointer_stats
+        todo = [(key, i) for key, rows in records.items() for i, row in enumerate(rows) if row[3] is None]
+        fresh: dict = {}
+        if todo and self.embed_fn is not None:
+            vectors = self.embed_fn([records[key][i][0] for key, i in todo])
+            if len(vectors) != len(todo):
+                raise ValueError(
+                    f"embed_fn returned {len(vectors)} vectors for {len(todo)} records (talk_id={prepared.talk_id})"
+                )
+            fresh = dict(zip(todo, vectors))
+        cached = sum(len(rows) for rows in records.values()) - len(todo)
+        if cached and hasattr(self.embed_fn, "count_hits"):
+            self.embed_fn.count_hits(cached)
+
+        def vector(key: str, i: int, value: Any) -> Any:
+            if isinstance(value, (bytes, bytearray)):
+                return vector_from_blob(value)
+            return fresh.get((key, i), value)
+
+        objects_by_key = {
+            key: [
                 DataObject(
                     properties={**meta, "doc_id_str": doc_id},
                     uuid=generate_uuid5(doc_id),
-                    vector={"default": vector},
+                    vector={"default": vector(key, i, vec)},
                 )
-                for doc, meta, doc_id, vector in records[key]
+                for i, (doc, meta, doc_id, vec) in enumerate(records.get(key, []))
             ]
-            if objects:
-                self._buffers[key].extend(objects)
-                any_buffered = True
+            for key in WEAVIATE_COLLECTION_NAMES
+        }
 
-        if any_buffered:
-            self._buffer_talk_count += 1
-
-        if self._buffered:
-            self._flush_if_needed()
-        else:
-            self.flush()
+        with self._lock:
+            self.pointer_stats.update(stats)
+            any_buffered = False
+            for key, objects in objects_by_key.items():
+                if objects:
+                    self._buffers[key].extend(objects)
+                    any_buffered = True
+            if any_buffered:
+                self._buffer_talk_count += 1
+            if not self._buffered:
+                self._write(self._take_buffers())
+                return
+            full = any(len(buf) >= self.batch_size for buf in self._buffers.values())
+            batch = self._take_buffers() if full else None
+        if batch is not None:
+            self._submit(batch)
 
     def _flush_if_needed(self) -> None:
         """Flush buffers if any collection buffer has reached batch_size."""
-        if any(len(buf) >= self.batch_size for buf in self._buffers.values()):
-            self.flush()
+        with self._lock:
+            full = any(len(buf) >= self.batch_size for buf in self._buffers.values())
+            batch = self._take_buffers() if full else None
+        if batch is not None:
+            self._submit(batch)
+
+    def _take_buffers(self) -> dict[str, list[DataObject]] | None:
+        """Swap out the buffers (caller holds the lock). None when they are empty."""
+        if not any(self._buffers.values()):
+            return None
+        batch = self._buffers
+        logger.info(
+            "Flushing %d buffered objects (%d talks) to Weaviate",
+            sum(len(buf) for buf in batch.values()),
+            self._buffer_talk_count,
+        )
+        self._buffers = {key: [] for key in WEAVIATE_COLLECTION_NAMES}
+        self._buffer_talk_count = 0
+        return batch
+
+    def _submit(self, batch: dict[str, list[DataObject]] | None) -> None:
+        """Write batch on a background writer; blocks while the writers are saturated."""
+        if batch is None:
+            return
+        self._queue_slots.acquire()
+        with self._lock:
+            if self._writer is None:
+                self._writer = ThreadPoolExecutor(self._writers, thread_name_prefix="weaviate-write")
+            future = self._writer.submit(self._write, batch)
+            self._pending.add(future)
+
+        def done(f: Future) -> None:
+            with self._lock:
+                self._pending.discard(f)
+            self._queue_slots.release()
+
+        future.add_done_callback(done)
 
     def flush(self) -> None:
-        """Flush all buffered objects to Weaviate, dependents first, talks last.
+        """Flush all buffered objects to Weaviate and wait for every write in progress.
 
         Write order (paragraphs, citations, footnotes, talks) is a crash-safety
         measure: talk_exists() checks only the talks collection, so writing talks
         last guarantees a mid-flush crash leaves the talk looking un-processed,
         triggering safe reprocessing on resume (inserts are idempotent via
-        deterministic UUIDs).
+        deterministic UUIDs). A talk's objects always go out in the same write.
 
         The same rule covers insert errors: if any of a talk's paragraph,
         citation or footnote objects fail, that talk's talk object is withheld
@@ -283,31 +368,33 @@ class WeaviateLoader(BaseLoader):
         pop_insert_failures(). Buffers are always cleared, even on error, to
         avoid infinite retry loops.
         """
-        total = sum(len(buf) for buf in self._buffers.values())
-        if total == 0:
+        with self._lock:
+            batch = self._take_buffers()
+        self._submit(batch)
+        while True:
+            with self._lock:
+                pending = list(self._pending)
+            if not pending:
+                break
+            for future in pending:
+                future.result()
+
+    def _write(self, batch: dict[str, list[DataObject]] | None) -> None:
+        """Insert one swapped-out set of buffers: dependents first, talks last."""
+        if batch is None:
             return
-
-        logger.info(
-            "Flushing %d buffered objects (%d talks) to Weaviate",
-            total,
-            self._buffer_talk_count,
-        )
-
         failed: dict[int, str] = {}
-        try:
-            for key in ["paragraphs", "citations", "footnotes", "talks"]:
-                objects = self._buffers[key]
-                if key == "talks":
-                    objects = [o for o in objects if o.properties.get("talk_id") not in failed]
-                if not objects:
-                    continue
-                self._insert(key, objects, failed)
-        finally:
-            self._buffers = {key: [] for key in WEAVIATE_COLLECTION_NAMES}
-            self._buffer_talk_count = 0
-
-        for talk_id, error in failed.items():
-            self._insert_failures.setdefault(talk_id, error)
+        for key in ["paragraphs", "citations", "footnotes", "talks"]:
+            objects = batch[key]
+            if key == "talks":
+                objects = [o for o in objects if o.properties.get("talk_id") not in failed]
+            if not objects:
+                continue
+            self._insert(key, objects, failed)
+        if failed:
+            with self._lock:
+                for talk_id, error in failed.items():
+                    self._insert_failures.setdefault(talk_id, error)
 
     def _insert(self, key: str, objects: list[DataObject], failed: dict[int, str]) -> None:
         """insert_many one collection; record the talk_id of every object that failed."""
@@ -336,7 +423,8 @@ class WeaviateLoader(BaseLoader):
 
     def pop_insert_failures(self) -> dict[int, str]:
         """Return {talk_id: error} for talks whose inserts failed since the last call."""
-        failures, self._insert_failures = self._insert_failures, {}
+        with self._lock:
+            failures, self._insert_failures = self._insert_failures, {}
         return failures
 
     def talk_exists(self, talk_id: int) -> bool:
@@ -428,6 +516,8 @@ class WeaviateLoader(BaseLoader):
         try:
             self.flush()
         finally:
+            if self._writer is not None:
+                self._writer.shutdown(wait=True)
             self._client.close()
 
     @staticmethod

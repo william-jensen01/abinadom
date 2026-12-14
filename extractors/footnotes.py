@@ -11,6 +11,7 @@ the full footnote text is the data to be embedded.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
+import functools
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from bs4 import BeautifulSoup
 from extractors.html_parsing_utils import (
     ELEMENT_PLACEHOLDER,
     ParagraphHTMLContext,
+    may_have_class,
     filter_paragraph_around_anchor,
     apply_context_window,
     render_span_text,
@@ -51,7 +53,7 @@ def extract_footnotes_from_paragraph(
     """
     warnings: List[str] = []
 
-    if not paragraph.text_raw:
+    if not paragraph.text_raw or not may_have_class(paragraph.text_raw, "noteMarker"):
         return [], warnings
 
     parser = config.get("html_parser", "html.parser")
@@ -137,6 +139,7 @@ def _extract_footnote_text(marker) -> str:
     return render_span_text(marker)
 
 
+@functools.lru_cache(maxsize=512)
 def _build_filtered_paragraph_for_footnote(
     text_raw: str,
     footnote_index: int,

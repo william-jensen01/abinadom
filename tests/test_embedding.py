@@ -27,7 +27,7 @@ def _response(indices_and_vectors):
 
 
 def _embedder(task="document", batch_size=64, responses=None):
-    ef = LlamaCppEmbedder("http://x:1", task=task, batch_size=batch_size)
+    ef = LlamaCppEmbedder("http://x:1", task=task, batch_size=batch_size, concurrency=1)
     ef._session = MagicMock()
     if responses is not None:
         ef._session.post.side_effect = responses
@@ -113,3 +113,141 @@ def test_embed_live(embedding_available):
     vectors = get_embedding_function(url=EMBEDDING_URL)(["hello"])
     assert len(vectors) == 1
     assert len(vectors[0]) == 768
+
+
+# =============================================================================
+# Concurrency and the embedding cache
+# =============================================================================
+
+import threading
+import time
+from array import array
+
+from config.embedding import CachedEmbedder, resolve_embedding_cache_path
+
+
+def _echo_embedder(concurrency=4, batch_size=2, delay=0.0):
+    """An embedder whose server answers each input with [len(text)], tracking requests in flight."""
+    ef = LlamaCppEmbedder("http://x:1", batch_size=batch_size, concurrency=concurrency)
+    state = {"now": 0, "peak": 0, "calls": 0}
+    lock = threading.Lock()
+
+    def post(url, json, timeout):
+        with lock:
+            state["now"] += 1
+            state["calls"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+        time.sleep(delay)
+        with lock:
+            state["now"] -= 1
+        return _response([(i, [float(len(t))]) for i, t in enumerate(json["input"])])
+
+    ef._session = MagicMock()
+    ef._session.post.side_effect = post
+    return ef, state
+
+
+def test_chunks_of_one_call_go_out_concurrently_in_order():
+    ef, state = _echo_embedder(concurrency=4, batch_size=2, delay=0.05)
+    texts = [str(i) * (i + 1) for i in range(16)]
+    out = ef(texts)
+    prefix = len("search_document: ")
+    assert out == [[float(prefix + len(t))] for t in texts]
+    assert state["calls"] == 8
+    assert state["peak"] > 1
+
+
+def test_concurrency_caps_requests_across_threads():
+    ef, state = _echo_embedder(concurrency=3, batch_size=1, delay=0.02)
+    threads = [threading.Thread(target=ef, args=([f"t{i}", f"u{i}"],)) for i in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert state["calls"] == 20
+    assert state["peak"] <= 3
+
+
+def _cached(tmp_path, inner=None, model_id="m1"):
+    inner = inner or _echo_embedder()[0]
+    return CachedEmbedder(inner, str(tmp_path / "cache.db"), model_id=model_id)
+
+
+def test_cache_embeds_each_text_once(tmp_path):
+    inner, state = _echo_embedder()
+    ef = _cached(tmp_path, inner)
+    first = ef(["a", "bb", "a"])
+    assert state["calls"] == 1 and _posted_inputs(inner) == [["search_document: a", "search_document: bb"]]
+    assert (ef.hits, ef.misses) == (1, 2)
+    assert ef(["bb", "a"]) == [first[1], first[0]]
+    assert state["calls"] == 1
+    assert (ef.hits, ef.misses) == (3, 2)
+
+
+def test_cache_persists_and_is_keyed_by_model(tmp_path):
+    inner, state = _echo_embedder()
+    _cached(tmp_path, inner, "m1")(["a"])
+    _cached(tmp_path, inner, "m1")(["a"])
+    assert state["calls"] == 1
+    _cached(tmp_path, inner, "m2")(["a"])
+    assert state["calls"] == 2
+
+
+def test_cache_is_keyed_by_task_prefix(tmp_path):
+    ef = _cached(tmp_path)
+    query = CachedEmbedder(LlamaCppEmbedder("http://x:1", task="query"), str(tmp_path / "cache.db"), model_id="m1")
+    assert ef.key("a") != query.key("a")
+
+
+def test_fresh_and_cached_vectors_are_the_same_float32(tmp_path):
+    inner = _embedder(responses=[_response([(0, [0.1, 1 / 3])])])
+    ef = _cached(tmp_path, inner)
+    fresh = ef(["a"])
+    assert fresh == [array("f", [0.1, 1 / 3]).tolist()]
+    assert ef(["a"]) == fresh
+
+
+def test_cache_misses_go_to_the_server_concurrently(tmp_path):
+    inner, state = _echo_embedder(concurrency=4, batch_size=1, delay=0.02)
+    ef = _cached(tmp_path, inner)
+    threads = [threading.Thread(target=ef, args=([f"t{i}"],)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert state["peak"] > 1
+    assert ef.misses == 8
+
+
+def test_cache_path_from_env(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_CACHE", "/x/y.db")
+    assert resolve_embedding_cache_path() == "/x/y.db"
+    for off in ("off", "0", "", "none"):
+        monkeypatch.setenv("EMBEDDING_CACHE", off)
+        assert resolve_embedding_cache_path() is None
+    monkeypatch.delenv("EMBEDDING_CACHE")
+    assert resolve_embedding_cache_path().endswith("embedding_cache.db")
+
+
+def test_get_embedding_function_wraps_in_cache(tmp_path):
+    ef = get_embedding_function(url="http://x:1", cache_path=str(tmp_path / "c.db"))
+    assert isinstance(ef, CachedEmbedder) and isinstance(ef.inner, LlamaCppEmbedder)
+    assert isinstance(get_embedding_function(url="http://x:1"), LlamaCppEmbedder)
+
+
+def test_model_id_comes_from_server():
+    ef = LlamaCppEmbedder("http://x:1")
+    ef._session = MagicMock()
+    ef._session.get.return_value.json.return_value = {"data": [{"id": "/models/nomic.Q8_0.gguf"}]}
+    assert ef.model_id() == "/models/nomic.Q8_0.gguf"
+    ef._session.get.side_effect = requests.ConnectionError()
+    assert ef.model_id() == "nomic-embed-text"
+
+
+def test_cache_lookup_reads_what_the_embedder_stored(tmp_path):
+    ef = _cached(tmp_path)
+    vec = ef(["a"])[0]
+    lookup = ef.lookup()
+    blobs = lookup(["a", "b", "a"])
+    assert blobs[1] is None and blobs[0] == blobs[2]
+    assert array("f", blobs[0]).tolist() == vec

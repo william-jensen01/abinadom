@@ -12,6 +12,7 @@ context windows — ready for the conference_talk_citations ChromaDB collection.
   Layer 3: Validation       — single citation, talk level, cross-validation
 """
 
+import functools
 import re
 import logging
 from typing import Dict, List, Optional, Tuple, Any
@@ -29,6 +30,7 @@ from models.paragraph_data import ParagraphData, ValidationResult
 from extractors.html_parsing_utils import (
     ELEMENT_PLACEHOLDER,
     ParagraphHTMLContext,
+    may_have_class,
     _find_position_anchor,
     _snap_to_word_boundaries,
     filter_paragraph_around_anchor,
@@ -86,7 +88,7 @@ def extract_citations_from_paragraph(
     Returns a list of dicts with keys:
         citation_id, display_text, citation_location
     """
-    if not paragraph.text_raw:
+    if not paragraph.text_raw or not may_have_class(paragraph.text_raw, "citation"):
         return []
 
     soup = (
@@ -322,6 +324,7 @@ def calculate_citation_position(
 # are now imported from extractors.html_parsing_utils.
 
 
+@functools.lru_cache(maxsize=512)
 def _build_filtered_paragraph(
     text_raw: str,
     citation_id: int,

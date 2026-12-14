@@ -394,6 +394,59 @@ def prepare_talk_bundle(
     }
 
 
+class PreparedTalk(NamedTuple):
+    """A talk's records ready to load, built wherever there is CPU to spare (an extraction worker).
+
+    records:       prepare_talk_bundle() output; a record's vector is a list of floats, the float32 bytes
+                   of a cached vector (config.embedding.vector_from_blob), or None when it still has to be embedded.
+    pointer_stats: this talk's attach_talk_pointers() counts.
+    """
+    talk_id: int
+    records: dict[str, list[tuple[str, dict[str, Any], str, Any]]]
+    pointer_stats: Counter
+
+
+def prepare_talk(
+    bundle: TalkBundle,
+    lookup: Callable[[list[str]], list[bytes | None]] | None = None,
+) -> PreparedTalk:
+    """
+    Build a talk's records without embedding them; lookup (config.embedding.CacheLookup) fills in the
+    vectors the embedding cache already holds, as float32 bytes. The loader embeds the rest.
+    """
+    stats: Counter = Counter()
+    records = prepare_talk_bundle(*bundle, embed_fn=None, pointer_stats=stats)
+    if lookup is not None:
+        flat = [(key, i) for key, rows in records.items() for i in range(len(rows))]
+        if flat:
+            blobs = lookup([records[key][i][0] for key, i in flat])
+            for (key, i), blob in zip(flat, blobs):
+                if blob is not None:
+                    doc, meta, doc_id, _ = records[key][i]
+                    records[key][i] = (doc, meta, doc_id, blob)
+    return PreparedTalk(bundle[0].talk_id, records, stats)
+
+
+def record_document(key: str, props: dict[str, Any]) -> str | None:
+    """
+    The text a stored talk-collection object was embedded from, rebuilt from its properties.
+
+    The inverse of the document choice in prepare_talk_bundle(): key is a WEAVIATE_COLLECTION_NAMES key.
+    Lets scripts/seed_embedding_cache.py file an object's stored vector under the text it was made from.
+    None when the properties can't say (no such key).
+    """
+    if key == "talks":
+        return talk_vector_text(props.get("title"), props.get("talk_preview"), props.get("kicker"),
+                                props.get("topics"), props.get("stories"))
+    if key == "paragraphs":
+        return props.get("text")
+    if key == "citations":
+        return props.get("context_window") or props.get("citation_text_raw")
+    if key == "footnotes":
+        return props.get("context_window") or props.get("footnote_text_raw")
+    return None
+
+
 def load_talk_bundles(bundles: list[TalkBundle], loader) -> dict:
     """Load a list of talk bundles into the given loader. Returns a summary dict."""
     skipped_talks = []
