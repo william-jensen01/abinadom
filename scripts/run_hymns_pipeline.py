@@ -2,7 +2,10 @@
 """Load a built hymns.db into the Weaviate collection Hymns, one object per hymn record.
 
   --db PATH   the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)
-  --force     re-embed every record, changed or not (after a change of embedding model)
+  --force     rewrite every record, changed or not; vectors come from the embedding cache unless the
+              embedding model changed (a different model never reuses them) or --no-embed-cache is given
+  --no-embed-cache
+              embed every text again instead of reusing the embedding cache's vectors
   --wait-timeout SECONDS
               how long to wait for keyword search to find the stored objects (default 600)
 
@@ -24,7 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from config.embedding import get_embedding_function  # noqa: E402
+from config.embedding import add_cache_flag, cache_summary, document_embedder  # noqa: E402
 from config.weaviate_client import get_weaviate_client  # noqa: E402
 from db import HYMNS_DB_PATH  # noqa: E402
 from loaders.hymn_loader import HymnLoader  # noqa: E402
@@ -45,7 +48,8 @@ def read_hymns(path: str) -> list[dict]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", default=HYMNS_DB_PATH, help="the built hymns.db (default $SCI_DB_DIR/hymns.db, else db/hymns.db)")
-    ap.add_argument("--force", action="store_true", help="re-embed every record, changed or not")
+    ap.add_argument("--force", action="store_true", help="rewrite every record, changed or not")
+    add_cache_flag(ap)
     ap.add_argument("--wait-timeout", type=float, default=600, metavar="SECONDS",
                     help="how long to wait for keyword search to find the stored objects (default 600)")
     args = ap.parse_args(argv)
@@ -54,10 +58,13 @@ def main(argv=None) -> int:
         print(f"{args.db} does not exist", file=sys.stderr)
         return 2
     rows = read_hymns(args.db)
-    loader = HymnLoader(client=get_weaviate_client(), embed_fn=get_embedding_function(task="document"))
+    embed_fn = document_embedder(args)
+    loader = HymnLoader(client=get_weaviate_client(), embed_fn=embed_fn)
     try:
         counts = loader.load(rows, force=args.force)
         print(f"Hymns: {len(rows)} records; {counts}")
+        if cache_summary(embed_fn):
+            print(f"embedding cache: {cache_summary(embed_fn)}")
         if loader.failures:
             print(f"{len(loader.failures)} insert failures (first: {loader.failures[0]})", file=sys.stderr)
             return 1

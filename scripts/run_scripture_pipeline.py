@@ -5,6 +5,8 @@
   --book NAME   load one book only (name, cite abbreviation, or URI segment: "Enos", "1 Ne.", "dc"); a slice
                 never writes ScriptureMeta's build_id
   --force       reload instead of resuming (with --book: only that book's objects)
+  --no-embed-cache
+                embed every text again instead of reusing the embedding cache's vectors
 
 Loads one book at a time (its verses, its JST `F` verses, its chapter pages), then the JST verses of books the store
 has no pages for, then the front matter. Resume is by existence: an object whose deterministic UUID is stored is
@@ -23,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from config.embedding import get_embedding_function  # noqa: E402
+from config.embedding import add_cache_flag, cache_summary, document_embedder  # noqa: E402
 from config.scripture_books import CORE_BOOKS, display_book_name  # noqa: E402
 from config.weaviate_client import get_weaviate_client  # noqa: E402
 from db import SCRIPTURE_DB_PATH  # noqa: E402
@@ -120,6 +122,7 @@ def main(argv=None) -> int:
                     help="the built scripture.db (default $SCI_DB_DIR/scripture.db, else db/scripture.db)")
     ap.add_argument("--book", help="load one book only (e.g. Enos)")
     ap.add_argument("--force", action="store_true", help="reload instead of resuming")
+    add_cache_flag(ap)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)-8s %(name)s: %(message)s")
     if not os.path.exists(args.db):
@@ -127,7 +130,8 @@ def main(argv=None) -> int:
         return 2
     build_id, units = read_store(args.db, args.book)
 
-    loader = ScriptureLoader(client=get_weaviate_client(), embed_fn=get_embedding_function(task="document"))
+    embed_fn = document_embedder(args)
+    loader = ScriptureLoader(client=get_weaviate_client(), embed_fn=embed_fn)
     try:
         meta = loader.meta()
         stale = sorted({b for b in (meta.get("build_id"), meta.get("loading_build_id")) if b and b != build_id})
@@ -160,6 +164,8 @@ def main(argv=None) -> int:
         else:
             loader.write_meta(build_id, loading_build_id=build_id)
             print(f"loaded {totals}; ScriptureMeta build_id {build_id[:12]}")
+        if cache_summary(embed_fn):
+            print(f"embedding cache: {cache_summary(embed_fn)}")
         return 0
     finally:
         loader.close()

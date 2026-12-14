@@ -52,10 +52,12 @@ from tqdm import tqdm
 from db import content_db, core_db
 from config.schemas import PARAGRAPH_CONFIG
 from config.embedding import (
+    DEFAULT_CACHE,
     DEFAULT_CONCURRENCY,
     CacheLookup,
+    add_cache_flag,
+    cache_summary,
     get_embedding_function,
-    resolve_embedding_cache_path,
     resolve_embedding_url,
 )
 from extractors.pipeline import process_talk_pipeline
@@ -283,12 +285,7 @@ def main() -> None:
         metavar="N",
         help="Talks embedded at once (default: EMBEDDING_CONCURRENCY, 2; 1 = one at a time)",
     )
-    parser.add_argument(
-        "--no-embed-cache",
-        action="store_true",
-        help="Embed every text again instead of reusing vectors from the embedding cache "
-        "(EMBEDDING_CACHE, default <db dir>/embedding_cache.db)",
-    )
+    add_cache_flag(parser)
     target = parser.add_mutually_exclusive_group()
     target.add_argument(
         "--talk-ids",
@@ -337,8 +334,7 @@ def main() -> None:
     start_time = time.time()
 
     embedding_url = resolve_embedding_url()
-    cache_path = None if args.no_embed_cache else resolve_embedding_cache_path()
-    embedding_fn = get_embedding_function(url=embedding_url, cache_path=cache_path)
+    embedding_fn = get_embedding_function(url=embedding_url, cache_path=None if args.no_embed_cache else DEFAULT_CACHE)
     query_embedding_fn = get_embedding_function(url=embedding_url, task="query")
 
     client = get_weaviate_client()
@@ -482,8 +478,8 @@ def main() -> None:
     print(f"  Load failed:       {load_failed_count}")
     for line in format_pointer_stats(loader.pointer_stats):
         print(f"  {line}")
-    if hasattr(embedding_fn, "hits"):
-        print(f"  Embedding cache:   {embedding_fn.hits} reused, {embedding_fn.misses} embedded ({cache_path})")
+    if cache_summary(embedding_fn):
+        print(f"  Embedding cache:   {cache_summary(embedding_fn)}")
     if failed_talks:
         print(f"  Failed talks log:  {FAILED_TALKS_PATH}")
 

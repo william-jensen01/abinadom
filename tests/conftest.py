@@ -14,6 +14,8 @@ import sys
 # a value sets it itself (monkeypatch).
 for _var in ("SCI_DB_DIR", "SCI_REPORT_DIR"):
     os.environ.pop(_var, None)
+# Document embedders cache vectors in a file by default (config/embedding.py); tests that want one make it in tmp_path.
+os.environ["EMBEDDING_CACHE"] = "off"
 from pathlib import Path
 from urllib.parse import urlparse
 

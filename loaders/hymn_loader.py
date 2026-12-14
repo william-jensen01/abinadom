@@ -24,6 +24,7 @@ from weaviate.util import generate_uuid5
 
 from config.hymn_books import word_runs
 from config.pipeline_config import WEAVIATE_HYMNS_COLLECTION as NAME
+from loaders.shared_transforms import hymn_text
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def prepare_hymn(row: dict) -> tuple[str, dict]:
         "arrangement_of": arrangement_of, "sort": row["hymn_id"],
         "doc_id_str": f"hymn_{row['book_slug']}_{row['number']}",
     }
-    text = f"{row['title']}\n\n{lyrics}" + (f"\n\nTopics: {', '.join(topics)}" if topics else "")
+    text = hymn_text(row["title"], lyrics, topics)
     props["content_hash"] = hashlib.sha256(json.dumps([text, props], ensure_ascii=False, sort_keys=True)
                                            .encode("utf-8")).hexdigest()
     return text, props
