@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import scripts.run_pipeline as run_pipeline
+from loaders.shared_transforms import PreparedTalk
 from scripts.run_pipeline import _get_all_gc_talk_ids, _iter_extractions, _record_failure
 
 
@@ -46,6 +47,11 @@ def _make_validation(is_valid=True):
     v.is_valid = is_valid
     v.errors = [] if is_valid else ["validation error"]
     return v
+
+
+def _stub_prepare(bundle, lookup=None):
+    """prepare_talk for mock bundles: the bundle itself stands in for the records."""
+    return PreparedTalk(bundle[0].talk_id, bundle, Counter())
 
 
 def _default_pipeline(content_db_arg, core_db_arg, talk_id, *args, **kwargs):
@@ -83,7 +89,7 @@ def _run(
     loader.__exit__ = MagicMock(return_value=False)
     loader.existing_talk_ids.return_value = set(loaded_ids)
     loader.pointer_stats = Counter(pointer_stats or {})
-    loader.load.side_effect = load_side_effect
+    loader.load_prepared.side_effect = load_side_effect
     pending = {}
     loader.flush.side_effect = lambda: pending.update(insert_failures or {})
     loader.pop_insert_failures.side_effect = lambda: (dict(pending), pending.clear())[0]
@@ -102,6 +108,7 @@ def _run(
         patch.object(run_pipeline, "core_db", mock_db),
         patch.object(run_pipeline, "_get_all_gc_talk_ids", return_value=list(all_ids)) as all_ids_mock,
         patch.object(run_pipeline, "fetch_all_books", return_value={}),
+        patch.object(run_pipeline, "prepare_talk", side_effect=_stub_prepare),
         patch.object(run_pipeline, "get_weaviate_client", return_value=MagicMock()),
         patch.object(run_pipeline, "WeaviateLoader", return_value=loader) as loader_cls,
         patch.object(run_pipeline, "get_embedding_function", return_value=None),
@@ -125,7 +132,7 @@ def _run(
         validate=validate,
         loader=loader,
         loader_cls=loader_cls,
-        loaded=[c[0][0][0].talk_id for c in loader.load.call_args_list],
+        loaded=[c[0][0].talk_id for c in loader.load_prepared.call_args_list],
         all_ids_mock=all_ids_mock,
         failed=json.loads(failed_path.read_text(encoding="utf-8")) if failed_path.exists() else None,
     )
@@ -176,7 +183,7 @@ def test_full_loop_extracts_validates_and_loads_each_talk(tmp_path):
     r = _run(tmp_path=tmp_path, all_ids=(1, 2))
     assert r.processed == [1, 2]
     assert r.validate.call_count == 2
-    assert r.loader.load.call_count == 2
+    assert r.loader.load_prepared.call_count == 2
     assert r.loader.flush.call_count >= 1  # final flush
 
 
@@ -197,7 +204,7 @@ def test_force_reprocesses_without_scanning(tmp_path):
 def test_extraction_exception_is_recorded(tmp_path):
     r = _run(tmp_path=tmp_path, all_ids=(42,), pipeline_side_effect=_boom)
     assert r.failed == [{"talk_id": 42, "error": "boom"}]
-    assert r.loader.load.call_count == 0
+    assert r.loader.load_prepared.call_count == 0
 
 
 def test_unsuccessful_result_is_recorded(tmp_path):
@@ -211,18 +218,18 @@ def test_unsuccessful_result_is_recorded(tmp_path):
 def test_validation_failure_is_recorded_and_not_loaded(tmp_path):
     r = _run(tmp_path=tmp_path, all_ids=(7,), validation=_make_validation(False))
     assert [e["talk_id"] for e in r.failed] == [7]
-    assert r.loader.load.call_count == 0
+    assert r.loader.load_prepared.call_count == 0
 
 
 def test_load_exception_is_recorded_against_that_talk(tmp_path):
     """An embedding/load error for one talk doesn't take other talks down with it."""
-    def load(bundle):
-        if bundle[0].talk_id == 2:
+    def load(prepared):
+        if prepared.talk_id == 2:
             raise RuntimeError("embed down")
 
     r = _run(tmp_path=tmp_path, all_ids=(1, 2, 3), load_side_effect=load)
     assert r.failed == [{"talk_id": 2, "error": "embed down"}]
-    assert r.loader.load.call_count == 3
+    assert r.loader.load_prepared.call_count == 3
 
 
 def test_final_summary_printed(tmp_path, capsys):
@@ -592,9 +599,10 @@ def test_extract_talk_outcomes():
     with (
         patch.object(run_pipeline, "process_talk_pipeline", side_effect=_default_pipeline),
         patch.object(run_pipeline, "validate_talk", return_value=_make_validation(True)),
+        patch.object(run_pipeline, "prepare_talk", side_effect=_stub_prepare),
     ):
-        talk_id, (kind, bundle) = run_pipeline._extract_talk(4)
-    assert (talk_id, kind, len(bundle)) == (4, "ok", 5)
+        talk_id, (kind, prepared) = run_pipeline._extract_talk(4)
+    assert (talk_id, kind, prepared.talk_id, len(prepared.records)) == (4, "ok", 4, 5)
 
     with patch.object(
         run_pipeline, "process_talk_pipeline",
@@ -616,3 +624,118 @@ def test_workers_flag_reaches_iter_extractions(tmp_path):
     with patch.object(run_pipeline, "_iter_extractions", return_value=iter([])) as it:
         _run(["--workers", "3"], tmp_path=tmp_path)
     assert it.call_args[0][1] == 3
+
+
+# =============================================================================
+# Concurrent loads and background writes
+# =============================================================================
+
+
+def _bundle(talk_id, n_para=3):
+    from tests.test_shared_transforms import (
+        make_paragraph, make_talk_citations, make_talk_footnotes, make_talk_metadata,
+        make_talk_paragraphs, make_validation_report,
+    )
+    paragraphs = make_talk_paragraphs([
+        make_paragraph(paragraph_id=talk_id * 1000 + i, paragraph_number=i, text=f"t{talk_id} p{i}", talk_id=talk_id)
+        for i in range(1, n_para + 1)
+    ])
+    return (make_talk_metadata(talk_id=talk_id), paragraphs, make_talk_citations([]),
+            make_talk_footnotes([]), make_validation_report())
+
+
+def test_loads_from_many_threads_write_every_talk_whole():
+    """Concurrent load() calls with small batches: every object lands, each talk's talk object after its paragraphs."""
+    from config.pipeline_config import WEAVIATE_COLLECTION_NAMES as N
+    import threading
+
+    loader, client = _real_loader(buffered=True, batch_size=7)
+    loader.embed_fn = lambda texts: [[0.0] for _ in texts]
+    _collections_by_name(client)
+    order, lock = [], threading.Lock()
+    for key in ("paragraphs", "talks"):
+        col = client.collections.use(N[key])
+
+        def insert(objects, key=key):
+            with lock:
+                order.extend((key, o.properties["talk_id"]) for o in objects)
+            return SimpleNamespace(has_errors=False, errors={})
+
+        col.data.insert_many.side_effect = insert
+
+    threads = [threading.Thread(target=loader.load, args=(_bundle(t),)) for t in range(1, 41)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    loader.flush()
+
+    paras = [t for k, t in order if k == "paragraphs"]
+    talks = [t for k, t in order if k == "talks"]
+    assert sorted(talks) == list(range(1, 41))
+    assert sorted(paras) == sorted(t for t in range(1, 41) for _ in range(3))
+    for talk_id in range(1, 41):
+        last_para = max(i for i, (k, t) in enumerate(order) if k == "paragraphs" and t == talk_id)
+        assert order.index(("talks", talk_id)) > last_para
+    assert loader.pop_insert_failures() == {}
+
+
+def test_background_write_failures_reach_pop_insert_failures():
+    from config.pipeline_config import WEAVIATE_COLLECTION_NAMES as N
+
+    loader, client = _real_loader(buffered=True, batch_size=1)
+    loader.embed_fn = lambda texts: [[0.0] for _ in texts]
+    cols = _collections_by_name(client)
+    cols[N["paragraphs"]] = MagicMock()
+    cols[N["paragraphs"]].data.insert_many.side_effect = RuntimeError("down")
+    loader.load(_bundle(5))
+    loader.flush()
+    assert loader.pop_insert_failures() == {5: f"weaviate {N['paragraphs']}: down"}
+    assert client.collections.use(N["talks"]).data.insert_many.call_count == 0
+
+
+def test_load_threads_record_each_failure_and_load_the_rest(tmp_path):
+    def load(prepared):
+        if prepared.talk_id in (2, 5):
+            raise RuntimeError(f"embed down {prepared.talk_id}")
+
+    r = _run(["--load-threads", "4"], tmp_path=tmp_path, all_ids=tuple(range(1, 9)), load_side_effect=load)
+    assert sorted(r.loaded) == list(range(1, 9))
+    assert sorted(r.failed, key=lambda e: e["talk_id"]) == [
+        {"talk_id": 2, "error": "embed down 2"}, {"talk_id": 5, "error": "embed down 5"}]
+
+
+def test_load_threads_targeted_deletes_before_each_load(tmp_path):
+    r = _run(["--talk-ids", "1", "2", "3", "--load-threads", "3"], tmp_path=tmp_path, all_ids=(1, 2, 3))
+    calls = [(c[0], c.args[0] if c[0] == "delete_talk" else c.args[0].talk_id)
+             for c in r.loader.method_calls if c[0] in ("delete_talk", "load_prepared")]
+    for talk_id in (1, 2, 3):
+        assert calls.index(("delete_talk", talk_id)) < calls.index(("load_prepared", talk_id))
+
+
+def test_no_embed_cache_flag(tmp_path):
+    with patch.object(run_pipeline, "resolve_embedding_cache_path", return_value="/c.db") as resolve:
+        _run(["--no-embed-cache"], tmp_path=tmp_path, all_ids=(1,))
+    resolve.assert_not_called()
+
+
+def test_prepared_talk_with_cached_vectors_embeds_only_the_rest(tmp_path):
+    """Worker-side lookup fills cached vectors as float32 bytes; the loader embeds only the others."""
+    from array import array
+    from loaders.shared_transforms import prepare_talk
+
+    texts = []
+    lookup = lambda docs: [array("f", [1.0, 2.0]).tobytes() if d.startswith("t7 p1") else None for d in docs]
+    prepared = prepare_talk(_bundle(7), lookup)
+    loader, client = _real_loader(buffered=True)
+
+    def embed(batch):
+        texts.extend(batch)
+        return [[0.5, 0.5] for _ in batch]
+
+    loader.embed_fn = embed
+    loader.load_prepared(prepared)
+    paras = {o.properties["text"]: o.vector["default"] for o in loader._buffers["paragraphs"]}
+    assert paras["t7 p1"] == [1.0, 2.0]
+    assert paras["t7 p2"] == [0.5, 0.5]
+    assert "t7 p1" not in texts and len(texts) == 3  # talk record + paragraphs 2 and 3

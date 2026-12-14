@@ -602,3 +602,35 @@ class TestAttachTalkPointers:
             "Questions on paragraphs: 3 of 3 attached (talk only: none)",
         ]
         assert format_pointer_stats(Counter()) == []
+
+
+class TestRecordDocument:
+    """record_document() rebuilds, from stored properties, exactly the text prepare_talk_bundle embedded."""
+
+    def test_every_record_round_trips(self):
+        from loaders.shared_transforms import prepare_talk_bundle, record_document
+
+        metadata = make_talk_metadata(topics=["Faith", "Hope"], kicker="A kicker", talk_preview="Preview")
+        paragraphs = make_talk_paragraphs([make_paragraph(), make_paragraph(paragraph_id=88200002, paragraph_number=2,
+                                                                            text="Second.")])
+        citations = make_talk_citations([make_citation(), make_citation(citation_id=2, context_window="")])
+        footnotes = make_talk_footnotes([make_footnote(), make_footnote(footnote_id=88200101, context_window="")])
+        records = prepare_talk_bundle(metadata, paragraphs, citations, footnotes, make_validation_report())
+        for key, rows in records.items():
+            assert rows
+            for document, meta, _doc_id, _vec in rows:
+                assert record_document(key, meta) == document, key
+
+    def test_talk_without_optional_fields(self):
+        from loaders.shared_transforms import prepare_talk_bundle, record_document
+
+        metadata = make_talk_metadata(topics=[], kicker=None, talk_preview=None)
+        records = prepare_talk_bundle(metadata, make_talk_paragraphs(), make_talk_citations([]),
+                                      make_talk_footnotes([]), make_validation_report())
+        document, meta, _, _ = records["talks"][0]
+        assert record_document("talks", meta) == document
+
+    def test_unknown_key(self):
+        from loaders.shared_transforms import record_document
+
+        assert record_document("hymns", {"text": "x"}) is None

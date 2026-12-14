@@ -2,15 +2,20 @@
 """
 Full pipeline orchestrator script.
 
-Runs every extraction stage (talk metadata → validation via process_talk_pipeline,
-then loading via load_talk_bundles) over all General Conference talks in the database.
+Runs every extraction stage (talk metadata → validation via process_talk_pipeline),
+then loads each talk (WeaviateLoader.load_prepared), over all General Conference talks
+in the database.
 
 Features:
   - Resume from last successfully flushed talk (skip-if-processed via Weaviate)
   - --force flag to re-process already-loaded talks
   - Weaviate writes buffered across talks by default (--unbuffered to disable)
   - Talks whose Weaviate inserts fail are recorded in failed_talks.json
-  - Extraction + validation run in parallel worker processes (--workers)
+  - Extraction, validation and record building run in parallel worker processes
+    (--workers); the workers also look vectors up in the embedding cache
+  - Talks embed concurrently (--load-threads) and Weaviate writes run in the
+    background, so the embedding server's slots stay full
+  - Embedding cache: text embedded before is never embedded again (--no-embed-cache)
   - --talk-ids / --from-failed to redo specific talks (clean delete + reload)
   - tqdm progress bar (no per-talk INFO log lines)
   - Incremental failed_talks.json writes after each failure
@@ -26,6 +31,7 @@ Usage:
 """
 
 import argparse
+import functools
 import itertools
 import json
 import logging
@@ -33,10 +39,10 @@ import multiprocessing
 import os
 import sys
 import time
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 # Ensure project root is on sys.path when running as a script
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -45,12 +51,18 @@ from tqdm import tqdm
 
 from db import content_db, core_db
 from config.schemas import PARAGRAPH_CONFIG
-from config.embedding import get_embedding_function, resolve_embedding_url
+from config.embedding import (
+    DEFAULT_CONCURRENCY,
+    CacheLookup,
+    get_embedding_function,
+    resolve_embedding_cache_path,
+    resolve_embedding_url,
+)
 from extractors.pipeline import process_talk_pipeline
 from extractors.citations import fetch_all_books
 from extractors.validation import validate_talk
 from config.weaviate_client import get_weaviate_client
-from loaders.shared_transforms import format_pointer_stats
+from loaders.shared_transforms import format_pointer_stats, prepare_talk
 from loaders.weaviate_loader import WeaviateLoader
 
 logger = logging.getLogger(__name__)
@@ -66,8 +78,9 @@ LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 # "error" (payload = message).
 Outcome = Tuple[int, Tuple[str, Any]]
 
-# Per-process book cache, filled by _init_worker()
+# Per-process state, set by _init_worker(): the book cache and the embedding cache lookup
 _book_cache: Dict[int, Any] = {}
+_cache_lookup: Optional[Callable[[List[str]], List[Optional[bytes]]]] = None
 
 
 def _get_all_gc_talk_ids() -> List[int]:
@@ -115,18 +128,24 @@ def _write_failed_talks(failed_talks: List[Dict[str, Any]]) -> None:
         json.dump(failed_talks, f, indent=2, ensure_ascii=False)
 
 
-def _init_worker() -> None:
-    """Prepare a process for extraction: logging and the book cache."""
-    global _book_cache
+def _init_worker(cache: Optional[Tuple[str, str, str]] = None) -> None:
+    """
+    Prepare a process for extraction: logging, the book cache and, when cache is
+    (path, model id, task prefix), read-only lookups in the embedding cache.
+    """
+    global _book_cache, _cache_lookup
     if not logging.getLogger().handlers:
         logging.basicConfig(level=logging.WARNING, format=LOG_FORMAT)
     _book_cache = fetch_all_books(core_db)
+    _cache_lookup = CacheLookup(*cache) if cache else None
 
 
 def _extract_talk(talk_id: int) -> Outcome:
     """
-    Extract and validate one talk. Runs in a worker process.
+    Extract, validate and prepare one talk. Runs in a worker process.
 
+    The talk's records are built here, with every vector the embedding cache
+    already holds, so the loading process only embeds what is new and writes.
     Never raises: any failure comes back as an "error" outcome so the main
     process can record it against the right talk.
     """
@@ -154,7 +173,7 @@ def _extract_talk(talk_id: int) -> Outcome:
             result.footnotes,
             validation,
         )
-        return talk_id, ("ok", bundle)
+        return talk_id, ("ok", prepare_talk(bundle, _cache_lookup))
     except Exception as exc:
         logger.error("talk_id=%d failed: %s", talk_id, exc)
         return talk_id, ("error", str(exc))
@@ -257,6 +276,19 @@ def main() -> None:
         metavar="N",
         help="Extraction worker processes (default: CPU count; 1 = no pool)",
     )
+    parser.add_argument(
+        "--load-threads",
+        type=int,
+        default=DEFAULT_CONCURRENCY,
+        metavar="N",
+        help="Talks embedded at once (default: EMBEDDING_CONCURRENCY, 16; 1 = one at a time)",
+    )
+    parser.add_argument(
+        "--no-embed-cache",
+        action="store_true",
+        help="Embed every text again instead of reusing vectors from the embedding cache "
+        "(EMBEDDING_CACHE, default <db dir>/embedding_cache.db)",
+    )
     target = parser.add_mutually_exclusive_group()
     target.add_argument(
         "--talk-ids",
@@ -305,7 +337,8 @@ def main() -> None:
     start_time = time.time()
 
     embedding_url = resolve_embedding_url()
-    embedding_fn = get_embedding_function(url=embedding_url)
+    cache_path = None if args.no_embed_cache else resolve_embedding_cache_path()
+    embedding_fn = get_embedding_function(url=embedding_url, cache_path=cache_path)
     query_embedding_fn = get_embedding_function(url=embedding_url, task="query")
 
     client = get_weaviate_client()
@@ -340,53 +373,98 @@ def main() -> None:
         to_process = [tid for tid in all_talk_ids if tid not in loaded_ids]
         skipped_count = len(all_talk_ids) - len(to_process)
 
-        # --- Main loop: workers extract + validate, this process loads ---
-        outcomes = _iter_extractions(to_process, args.workers)
+        # --- Main loop: workers extract + validate, load threads embed + buffer ---
+        # Each load embeds one talk; with load_threads of them in flight the
+        # embedding server's slots stay full while the loader's writer threads
+        # insert earlier talks into Weaviate.
+        cache_args = None
+        if hasattr(embedding_fn, "lookup"):
+            cache_args = (embedding_fn.path, embedding_fn.model_id, embedding_fn.prefix)
+        outcomes = _iter_extractions(
+            to_process, args.workers, initializer=functools.partial(_init_worker, cache_args)
+        )
+        progress = tqdm(total=len(to_process), unit="talk", desc="Pipeline")
+        load_threads = max(1, args.load_threads)
+        load_pool = ThreadPoolExecutor(load_threads, thread_name_prefix="load") if load_threads > 1 else None
+        loading: Dict[Any, int] = {}
+
+        def load_one(talk_id: int, bundle: Any) -> None:
+            # Targeted redo: clear old objects so nothing is left orphaned.
+            # Done only after extraction + validation succeed, so a redo
+            # that fails there leaves the previous version in place. If
+            # the reload's inserts then fail, the talk is gone from
+            # Weaviate until redone; it is recorded in failed_talks.json.
+            if targeted:
+                loader.delete_talk(talk_id)
+            # Embed and hand to the loader, which does the only buffering
+            loader.load_prepared(bundle)
+
+        def loaded(talk_id: int, error: BaseException | None) -> None:
+            nonlocal processed_count, failed_count
+            if error is None:
+                processed_count += 1
+            else:
+                logger.error("talk_id=%d failed: %s", talk_id, error)
+                tqdm.write(f"[ERROR] talk_id={talk_id}: {error}")
+                _record_failure(talk_id, str(error), failed_talks, carried)
+                failed_count += 1
+            progress.update(1)
+            record_load_failures()
+
+        def drain(limit: int) -> None:
+            """Handle finished loads until at most limit are still running."""
+            while len(loading) > limit:
+                done, _ = wait(loading, return_when=FIRST_COMPLETED)
+                for future in done:
+                    loaded(loading.pop(future), future.exception())
+
         try:
-            for talk_id, (kind, payload) in tqdm(
-                outcomes, total=len(to_process), unit="talk", desc="Pipeline"
-            ):
+            for talk_id, (kind, payload) in outcomes:
                 if kind == "error":
                     tqdm.write(f"[ERROR] talk_id={talk_id}: {payload}")
                     _record_failure(talk_id, payload, failed_talks, carried)
                     failed_count += 1
+                    progress.update(1)
                     continue
 
                 if kind == "validation":
                     tqdm.write(f"[WARN] talk_id={talk_id} validation failed")
                     _record_failure(talk_id, f"validation: {payload}", failed_talks, carried)
                     validation_failed_count += 1
+                    progress.update(1)
                     continue
 
-                try:
-                    # Targeted redo: clear old objects so nothing is left orphaned.
-                    # Done only after extraction + validation succeed, so a redo
-                    # that fails there leaves the previous version in place. If
-                    # the reload's inserts then fail, the talk is gone from
-                    # Weaviate until redone; it is recorded in failed_talks.json.
-                    if targeted:
-                        loader.delete_talk(talk_id)
+                if load_pool is None:
+                    try:
+                        load_one(talk_id, payload)
+                    except Exception as exc:
+                        loaded(talk_id, exc)
+                    else:
+                        loaded(talk_id, None)
+                    continue
 
-                    # Embed and hand to the loader, which does the only buffering
-                    loader.load(payload)
-                    processed_count += 1
-
-                except Exception as exc:
-                    logger.error("talk_id=%d failed: %s", talk_id, exc)
-                    tqdm.write(f"[ERROR] talk_id={talk_id}: {exc}")
-                    _record_failure(talk_id, str(exc), failed_talks, carried)
-                    failed_count += 1
-
-                record_load_failures()
+                loading[load_pool.submit(load_one, talk_id, payload)] = talk_id
+                drain(load_threads * 2 - 1)
+            drain(0)
         finally:
-            # Stop the workers, then write whatever the loader still holds and
-            # record its insert failures, even when the run stops on an error
-            # or Ctrl-C (the loader's own close() would flush without recording).
+            # Stop the workers and the loads, then write whatever the loader
+            # still holds and record its insert failures, even when the run
+            # stops on an error or Ctrl-C (the loader's own close() would flush
+            # without recording).
             close_outcomes = getattr(outcomes, "close", None)
             if close_outcomes is not None:
                 close_outcomes()
+            if load_pool is not None:
+                for future in loading:
+                    future.cancel()
+                load_pool.shutdown(wait=True)
+                for future, talk_id in loading.items():
+                    if not future.cancelled():
+                        loaded(talk_id, future.exception())
+                loading.clear()
             loader.flush()
             record_load_failures()
+            progress.close()
 
     # Targeted runs rewrite the merged log so talks that now succeed are removed
     if targeted:
@@ -404,6 +482,8 @@ def main() -> None:
     print(f"  Load failed:       {load_failed_count}")
     for line in format_pointer_stats(loader.pointer_stats):
         print(f"  {line}")
+    if hasattr(embedding_fn, "hits"):
+        print(f"  Embedding cache:   {embedding_fn.hits} reused, {embedding_fn.misses} embedded ({cache_path})")
     if failed_talks:
         print(f"  Failed talks log:  {FAILED_TALKS_PATH}")
 

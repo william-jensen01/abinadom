@@ -45,7 +45,7 @@ How it is used:
 | Load | `loaders/` | Weaviate collections |
 
 - `extractors/pipeline.py` runs paragraphs → citations → footnotes for one talk, parsing each paragraph's HTML once and sharing it through `ParagraphHTMLContext`.
-- `loaders/shared_transforms.prepare_talk_bundle` turns a talk's step outputs into records and embeds them per talk in batches. The embedder (`config/embedding.py`) is injected into the loader. When diagnosing embedding behaviour, check what `run_pipeline.py` / `server.py` pass in.
+- `loaders/shared_transforms.prepare_talk_bundle` turns a talk's step outputs into records. `run_pipeline.py` builds them in the extraction workers (`prepare_talk`), with every vector the embedding cache already holds; the loader (`load_prepared`) embeds the rest per talk and writes. The embedder (`config/embedding.py`) is injected into the loader. When diagnosing embedding behaviour, check what `run_pipeline.py` / `server.py` pass in.
 - Collection names live in `config/pipeline_config.WEAVIATE_COLLECTION_NAMES`: `ConferenceTalks`, `ConferenceTalkParagraphs`, `ConferenceTalkCitations` and `ConferenceTalkFootnotes`.
 - Weaviate UUIDs are `generate_uuid5(doc_id)`. The `doc_id` formats are `talk_{id}`, `para_{id}`, `cite_{citation_id}_{paragraph_id}` and `fn_{id}` (`loaders/shared_transforms.py`). That makes reloads overwrite instead of duplicating, and `server.py` looks talks up by the same IDs. Changing a format breaks both.
 
@@ -60,6 +60,11 @@ How it is used:
 - The server embeds queries with `task="query"`.
 
 Using the wrong one raises no error; search results just get worse.
+
+Loading is bound by the embedding server, so `run_pipeline.py` keeps it busy and avoids asking it twice:
+
+- **Concurrency:** `LlamaCppEmbedder` sends up to `EMBEDDING_CONCURRENCY` requests at once (default 16, llama-server's `-np` slots), capped across every thread that shares it. `run_pipeline.py` embeds `--load-threads` talks at once (default the same), and the loader writes to Weaviate on background threads, so extraction, embedding and inserts overlap.
+- **Cache:** `CachedEmbedder` keeps every document vector in `embedding_cache.db` in `SCI_DB_DIR` (`EMBEDDING_CACHE` sets another path; `off` turns it off; `--no-embed-cache` skips it for one run). The key is sha256(server model id, task prefix, text), so a `--force` reload or a new SCI release embeds only text that changed, and a different model never reuses old vectors. `scripts/seed_embedding_cache.py` fills it from the vectors already in a Weaviate (read only).
 
 ## Server
 
