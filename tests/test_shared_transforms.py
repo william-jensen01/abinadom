@@ -633,4 +633,46 @@ class TestRecordDocument:
     def test_unknown_key(self):
         from loaders.shared_transforms import record_document
 
-        assert record_document("hymns", {"text": "x"}) is None
+        assert record_document("scripture_meta", {"text": "x"}) is None
+
+
+class TestRecordDocumentScripturesAndHymns:
+    """record_document() rebuilds the text the scripture and hymn loaders embed, from what they store."""
+
+    VERSE = {"book": "Alma", "book_uri": "alma", "cite_abbr": "Alma", "volume": "bofm", "chapter": 32, "aid": "a1",
+             "footnote_count": 0, "jst_refs": [], "has_jst": False}
+
+    def test_verses_and_jst(self):
+        from loaders.shared_transforms import prepare_verse_records, record_document
+
+        verses = [{**self.VERSE, "verse": n, "text": f"verse {n}"} for n in (1, 2, 3)]
+        jst = [{"book": "Genesis", "book_uri": "gen", "cite_abbr": "Gen.", "volume": "ot", "chapter": 1, "verse": 1,
+                "text": "JST text", "kjv_refs": []}]
+        records = prepare_verse_records(verses, jst)
+        assert len(records) == 4
+        for document, meta, _, _ in records:
+            assert record_document("verses", meta) == document
+
+    def test_chapters_with_and_without_parts(self):
+        from loaders.shared_transforms import prepare_chapter_records, record_document
+
+        chapters = [
+            {"page_uri": "alma/32", "book": "Alma", "volume": "bofm", "number": 32, "cite_abbr": "Alma",
+             "title": "Alma 32", "summary": "Faith is like a seed.", "intro": None, "kind": "chapter", "verse_count": 43},
+            {"page_uri": "title-page", "book": None, "volume": "bofm", "number": None, "cite_abbr": None,
+             "title": "Title Page", "summary": None, "intro": "An account.", "kind": "front", "verse_count": 0},
+        ]
+        for document, meta, _, _ in prepare_chapter_records(chapters):
+            assert record_document("chapters", meta) == document
+
+    def test_hymns_with_and_without_topics(self):
+        import json
+        from loaders.hymn_loader import prepare_hymn
+        from loaders.shared_transforms import record_document
+
+        base = {"book_slug": "hymns", "number": "2", "slug": "the-spirit-of-god", "title": "The Spirit of God",
+                "section": "Restoration", "stanzas_json": json.dumps([{"text": "The Spirit of God"}, {"text": "We'll sing"}]),
+                "arrangement_of_book": None, "arrangement_of_number": None, "hymn_id": 2}
+        for topics in (["Restoration", "Joy"], []):
+            text, props = prepare_hymn({**base, "topics_json": json.dumps(topics)})
+            assert record_document("hymns", props) == text

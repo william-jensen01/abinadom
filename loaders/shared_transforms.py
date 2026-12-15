@@ -429,11 +429,11 @@ def prepare_talk(
 
 def record_document(key: str, props: dict[str, Any]) -> str | None:
     """
-    The text a stored talk-collection object was embedded from, rebuilt from its properties.
+    The text a stored object was embedded from, rebuilt from its properties.
 
-    The inverse of the document choice in prepare_talk_bundle(): key is a WEAVIATE_COLLECTION_NAMES key.
-    Lets scripts/seed_embedding_cache.py file an object's stored vector under the text it was made from.
-    None when the properties can't say (no such key).
+    key: a WEAVIATE_COLLECTION_NAMES key (talks, paragraphs, citations, footnotes), or verses, chapters
+    (WEAVIATE_SCRIPTURE_COLLECTION_NAMES) or hymns. The inverse of how each loader picks the text it embeds,
+    so scripts/seed_embedding_cache.py can file an object's stored vector under that text. None for any other key.
     """
     if key == "talks":
         return talk_vector_text(props.get("title"), props.get("talk_preview"), props.get("kicker"),
@@ -444,6 +444,12 @@ def record_document(key: str, props: dict[str, Any]) -> str | None:
         return props.get("context_window") or props.get("citation_text_raw")
     if key == "footnotes":
         return props.get("context_window") or props.get("footnote_text_raw")
+    if key == "verses":
+        return props.get("context_window")
+    if key == "chapters":
+        return chapter_text(props.get("reference"), props.get("title"), props.get("intro"), props.get("summary"))
+    if key == "hymns":
+        return hymn_text(props.get("title"), props.get("lyrics"), props.get("topics"))
     return None
 
 
@@ -550,6 +556,16 @@ def prepare_verse_records(
     return _records(pending, skip, embed_fn)
 
 
+def chapter_text(reference: str, title: str | None, intro: str | None, summary: str | None) -> str:
+    """Text embedded for a ScriptureChapters object: "{reference}: {title}\n{intro}\n{summary}", empty parts as ""."""
+    return f"{reference}: {title or ''}\n{intro or ''}\n{summary or ''}"
+
+
+def hymn_text(title: str, lyrics: str, topics: list[str] | None) -> str:
+    """Text embedded for a Hymns object: title, blank line, lyrics, then "Topics: ..." when it has any."""
+    return f"{title}\n\n{lyrics}" + (f"\n\nTopics: {', '.join(topics)}" if topics else "")
+
+
 def prepare_chapter_records(
     chapters: list[dict],
     embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
@@ -566,7 +582,7 @@ def prepare_chapter_records(
         doc_id = f"chapter_{c['page_uri']}"
         has_number = c.get("cite_abbr") and c.get("number") is not None
         reference = f"{c['cite_abbr']} {c['number']}" if has_number else c["title"]
-        text = f"{reference}: {c.get('title') or ''}\n{c.get('intro') or ''}\n{c.get('summary') or ''}"
+        text = chapter_text(reference, c.get("title"), c.get("intro"), c.get("summary"))
         pending.append((text, {
             "book": c.get("book"), "volume": c.get("volume"), "chapter": c.get("number"), "reference": reference,
             "title": c.get("title"), "summary": c.get("summary"), "intro": c.get("intro"), "kind": c["kind"],

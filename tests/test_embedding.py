@@ -229,9 +229,14 @@ def test_cache_path_from_env(monkeypatch):
     assert resolve_embedding_cache_path().endswith("embedding_cache.db")
 
 
-def test_get_embedding_function_wraps_in_cache(tmp_path):
-    ef = get_embedding_function(url="http://x:1", cache_path=str(tmp_path / "c.db"))
-    assert isinstance(ef, CachedEmbedder) and isinstance(ef.inner, LlamaCppEmbedder)
+def test_document_embedders_cache_by_default_and_queries_never(tmp_path, monkeypatch):
+    monkeypatch.setenv("EMBEDDING_CACHE", str(tmp_path / "default.db"))
+    ef = get_embedding_function(url="http://x:1")
+    assert isinstance(ef, CachedEmbedder) and ef.path == str(tmp_path / "default.db")
+    assert isinstance(ef.inner, LlamaCppEmbedder)
+    assert isinstance(get_embedding_function(url="http://x:1", task="query"), LlamaCppEmbedder)
+    assert isinstance(get_embedding_function(url="http://x:1", cache=False), LlamaCppEmbedder)
+    monkeypatch.setenv("EMBEDDING_CACHE", "off")
     assert isinstance(get_embedding_function(url="http://x:1"), LlamaCppEmbedder)
 
 

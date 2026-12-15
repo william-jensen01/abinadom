@@ -61,10 +61,10 @@ How it is used:
 
 Using the wrong one raises no error; search results just get worse.
 
-Loading is bound by the embedding server, so `run_pipeline.py` keeps it busy and avoids asking it twice:
+Loading is bound by the embedding server, so the loaders keep it busy and avoid asking it twice:
 
 - **Concurrency:** `LlamaCppEmbedder` sends up to `EMBEDDING_CONCURRENCY` requests at once (default 2: the server spreads one request over its slots, so a second request in flight only hides the gap between replies; more just queues texts ahead of search queries), capped across every thread that shares it. `run_pipeline.py` embeds `--load-threads` talks at once (default the same), and the loader writes to Weaviate on background threads, so extraction, embedding and inserts overlap.
-- **Cache:** `CachedEmbedder` keeps every document vector in `embedding_cache.db` in `SCI_DB_DIR` (`EMBEDDING_CACHE` sets another path; `off` turns it off; `--no-embed-cache` skips it for one run). The key is sha256(server model id, task prefix, text), so a `--force` reload or a new SCI release embeds only text that changed, and a different model never reuses old vectors. `scripts/seed_embedding_cache.py` fills it from the vectors already in a Weaviate (read only).
+- **Cache:** every document embedder (`get_embedding_function(task="document")`, so the talk, scripture and hymn loaders alike) goes through `CachedEmbedder`, which keeps each vector in `embedding_cache.db` in `SCI_DB_DIR` (`EMBEDDING_CACHE` sets another path; `off` turns it off; each loader's `--no-embed-cache` skips it for one run). Query embedders never cache. The key is sha256(server model id, task prefix, text), so a `--force` reload or a new release embeds only text that changed, and a different model never reuses old vectors. `scripts/seed_embedding_cache.py` fills it from the vectors already in a Weaviate (read only): talk, scripture and hymn collections, each object's embedded text rebuilt from its properties (`shared_transforms.record_document`).
 
 ## Server
 

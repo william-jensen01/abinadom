@@ -111,7 +111,7 @@ def _run(
         patch.object(run_pipeline, "prepare_talk", side_effect=_stub_prepare),
         patch.object(run_pipeline, "get_weaviate_client", return_value=MagicMock()),
         patch.object(run_pipeline, "WeaviateLoader", return_value=loader) as loader_cls,
-        patch.object(run_pipeline, "get_embedding_function", return_value=None),
+        patch.object(run_pipeline, "get_embedding_function", return_value=None) as get_embedding,
         patch.object(run_pipeline, "resolve_embedding_url", return_value=None),
         patch.object(
             run_pipeline,
@@ -134,6 +134,7 @@ def _run(
         loader_cls=loader_cls,
         loaded=[c[0][0].talk_id for c in loader.load_prepared.call_args_list],
         all_ids_mock=all_ids_mock,
+        get_embedding=get_embedding,
         failed=json.loads(failed_path.read_text(encoding="utf-8")) if failed_path.exists() else None,
     )
 
@@ -713,10 +714,13 @@ def test_load_threads_targeted_deletes_before_each_load(tmp_path):
         assert calls.index(("delete_talk", talk_id)) < calls.index(("load_prepared", talk_id))
 
 
-def test_no_embed_cache_flag(tmp_path):
-    with patch.object(run_pipeline, "resolve_embedding_cache_path", return_value="/c.db") as resolve:
-        _run(["--no-embed-cache"], tmp_path=tmp_path, all_ids=(1,))
-    resolve.assert_not_called()
+def test_document_embedder_uses_the_cache_unless_no_embed_cache(tmp_path):
+    def document_cache(r):
+        return [c.kwargs.get("cache", True) for c in r.get_embedding.call_args_list
+                if c.kwargs.get("task", "document") == "document"]
+
+    assert document_cache(_run(tmp_path=tmp_path, all_ids=(1,))) == [True]
+    assert document_cache(_run(["--no-embed-cache"], tmp_path=tmp_path, all_ids=(1,))) == [False]
 
 
 def test_prepared_talk_with_cached_vectors_embeds_only_the_rest(tmp_path):

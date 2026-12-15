@@ -272,16 +272,37 @@ def resolve_embedding_cache_path() -> str | None:
     return os.path.join(DB_DIR, "embedding_cache.db")
 
 
+def cache_summary(embed_fn) -> str | None:
+    """'N reused, M embedded (path)' for a CachedEmbedder, for a load's summary; None for any other embedder."""
+    if not isinstance(embed_fn, CachedEmbedder):
+        return None
+    return f"{embed_fn.hits} reused, {embed_fn.misses} embedded ({embed_fn.path})"
+
+
+def add_cache_flag(parser) -> None:
+    """The loaders' --no-embed-cache flag (argparse)."""
+    parser.add_argument(
+        "--no-embed-cache", action="store_true",
+        help="embed every text again instead of reusing vectors from the embedding cache "
+             "(EMBEDDING_CACHE, default <db dir>/embedding_cache.db)",
+    )
+
+
 def get_embedding_function(
-    url: str | None = None, task: str = "document", cache_path: str | None = None
+    url: str | None = None, task: str = "document", cache: bool = True
 ) -> LlamaCppEmbedder | CachedEmbedder:
     """
-    Return a LlamaCppEmbedder configured for nomic-embed-text.
+    Return an embedder for nomic-embed-text.
 
-    url:        Optional base URL override. Defaults to resolve_embedding_url().
-    task:       "document" for indexing, "query" for search queries.
-    cache_path: Optional embedding cache (CachedEmbedder) to wrap it in.
+    Document embedders (loading) go through the embedding cache, so no loader embeds a text twice; query
+    embedders (search) never do, since a query is embedded once and its vector is not kept.
+
+    url:   Optional base URL override. Defaults to resolve_embedding_url().
+    task:  "document" for indexing, "query" for search queries.
+    cache: For a document embedder, use the embedding cache at resolve_embedding_cache_path() (EMBEDDING_CACHE,
+           else <db dir>/embedding_cache.db; EMBEDDING_CACHE=off turns it off). False: no cache.
     """
     base_url = url or resolve_embedding_url()
     embedder = LlamaCppEmbedder(base_url=base_url, task=task)
+    cache_path = resolve_embedding_cache_path() if cache and task == "document" else None
     return CachedEmbedder(embedder, cache_path) if cache_path else embedder

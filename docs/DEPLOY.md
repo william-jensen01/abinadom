@@ -350,7 +350,7 @@ mv db/scripture.new.db db/scripture.db
 docker compose up -d --force-recreate mcp-server                 # picks up the new SCI_DB_VERSION
 ```
 
-`run_pipeline.py` keeps every vector it makes in `/data/embedding_cache.db` (`db/` on the host), so a `--force` reload only embeds text that changed. On a host whose Weaviate was loaded before the cache existed, fill it once from the loaded vectors before reloading: `docker compose run --rm tools scripts/seed_embedding_cache.py`.
+Every loader (`run_pipeline.py`, `run_scripture_pipeline.py`, `run_hymns_pipeline.py`) keeps the vectors it makes in `/data/embedding_cache.db` (`db/` on the host), so a `--force` reload only embeds text that changed. On a host whose Weaviate was loaded before the cache existed, fill it once from the loaded vectors before reloading: `docker compose run --rm tools scripts/seed_embedding_cache.py`.
 
 When the talk metadata for `<N>` is published later, run `setup_data.py talks --version <N> --force` and `run_pipeline.py --force` again.
 
