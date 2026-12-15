@@ -24,7 +24,8 @@ pytestmark = pytest.mark.skipif(
     reason="starts many subprocesses (~25s); set SCI_TEST_DEPLOY=1 to run",
 )
 
-STEPS = ["build.py", "fetch_scriptures.py", "build_scriptures.py", "scripture_release.py"]
+STEPS = ["build.py", "fetch_scriptures.py", "build_scriptures.py", "scripture_release.py", "fetch_hymns.py",
+         "build_hymns.py", "hymns_release.py"]
 LOADS = ["run_pipeline.py", "verify_weaviate_pipeline.py", "run_scripture_pipeline.py", "verify_weaviate_scripture.py",
          "verify_chromadb_pipeline.py", "field_coverage.py", "UPDATE.py", "upgrade.py"]
 
@@ -193,23 +194,38 @@ def test_scriptures_fetch_failure_stops(tree, ctx):
     assert [c["script"] for c in calls] == ["fetch_scriptures.py"], f"build_scriptures.py must not run: {calls}"
 
 
-@pytest.mark.parametrize("args,argv", [(["--from-release"], ["install"]),
-                                       (["--from-release", "scripture-sci55-20261108-9c1079dd", "--force"],
-                                        ["install", "--tag", "scripture-sci55-20261108-9c1079dd", "--force"])])
-def test_scriptures_from_release(tree, ctx, args, argv):
+RELEASES = {"scriptures": ("scripture_release.py", "scripture-sci55-20261108-9c1079dd"),
+            "hymns": ("hymns_release.py", "hymns-20261215-0123abcd")}
+
+
+@pytest.mark.parametrize("category", RELEASES)
+@pytest.mark.parametrize("tagged", [False, True])
+def test_from_release(tree, ctx, category, tagged):
     vol, rec = ctx
-    code, out, calls = setup(tree, vol, rec, ["scriptures", *args])
+    script, t = RELEASES[category]
+    args, argv = (["--from-release", t, "--force"], ["install", "--tag", t, "--force"]) if tagged \
+        else (["--from-release"], ["install"])
+    code, out, calls = setup(tree, vol, rec, [category, *args])
     assert code == 0, out[-1500:]
-    assert [(c["script"], c["argv"]) for c in calls] == [("scripture_release.py", argv)], \
-        f"--from-release must run only scripture_release.py {argv} (no Church fetch, no build): {calls}"
+    assert [(c["script"], c["argv"]) for c in calls] == [(script, argv)], \
+        f"--from-release must run only {script} {argv} (no Church fetch, no build): {calls}"
     assert calls[0]["SCI_DB_DIR"] == str(vol)
     no_loads(calls)
 
 
-def test_scriptures_force_needs_from_release(tree, ctx):
+@pytest.mark.parametrize("category", RELEASES)
+def test_force_needs_from_release(tree, ctx, category):
     vol, rec = ctx
-    code, out, calls = setup(tree, vol, rec, ["scriptures", "--force"])
+    code, out, calls = setup(tree, vol, rec, [category, "--force"])
     assert code != 0 and calls == [], f"--force without --from-release must be refused before any step: {calls}"
+
+
+def test_hymns(tree, ctx):
+    vol, rec = ctx
+    code, out, calls = setup(tree, vol, rec, ["hymns"])
+    assert code == 0, out[-1500:]
+    assert [c["script"] for c in calls] == ["fetch_hymns.py", "build_hymns.py"], calls
+    no_loads(calls)
 
 
 @pytest.mark.parametrize("args", [[], ["talks", "scriptures"], ["everything"]])

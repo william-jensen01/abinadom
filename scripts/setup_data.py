@@ -3,7 +3,7 @@
 
     setup_data.py talks [--version N|latest] [--base-url URL] [--force]
     setup_data.py scriptures [--from-release [TAG]] [--force]
-    setup_data.py hymns
+    setup_data.py hymns [--from-release [TAG]] [--force]
 
 talks       fetch_sci.py --version <N>, fetch_talk_metadata.py --version <N>, then build.py --version <N>, then prints
             the .env line SCI_DB_VERSION=<N>.
@@ -16,7 +16,10 @@ talks       fetch_sci.py --version <N>, fetch_talk_metadata.py --version <N>, th
 scriptures  fetch_scriptures.py, then build_scriptures.py. With --from-release, scripture_release.py install instead:
             the built scripture.db from the newest scripture-sci<SCI_DB_VERSION>-* GitHub release (or TAG), no
             Church API requests. --force (with --from-release only) replaces a scripture.db with another build_id.
-hymns       fetch_hymns.py, then build_hymns.py (links are resolved against scripture.db, so build that first).
+hymns       fetch_hymns.py, then build_hymns.py (links are resolved against scripture.db, so build that first). With
+            --from-release, hymns_release.py install instead: the built hymns.db from the newest hymns-* GitHub
+            release (or TAG), no Church API requests; run plain `hymns` after it to add songs published since.
+            --force (with --from-release only) replaces a hymns.db with another build_id.
 
 Each step runs as its own script with this process's environment; a failed step stops the run with its exit code.
 """
@@ -78,26 +81,25 @@ def talks(args) -> int:
     return 0
 
 
-def scriptures(args) -> int:
-    if args.from_release is not None:
-        tag = [] if args.from_release == LATEST else ["--tag", args.from_release]
-        return step("scripture_release.py", "install", *tag, *(["--force"] if args.force else []))
-    if args.force:
-        print("error: --force goes with --from-release", file=sys.stderr)
-        return 2
-    for script in ("fetch_scriptures.py", "build_scriptures.py"):
-        code = step(script)
-        if code:
-            return code
-    return 0
+def release_or_build(release: str, steps: tuple):
+    """--from-release runs `release` install alone; otherwise each of `steps` (fetch, build) in turn."""
+    def run(args) -> int:
+        if args.from_release is not None:
+            tag = [] if args.from_release == LATEST else ["--tag", args.from_release]
+            return step(release, "install", *tag, *(["--force"] if args.force else []))
+        if args.force:
+            print("error: --force goes with --from-release", file=sys.stderr)
+            return 2
+        for script in steps:
+            code = step(script)
+            if code:
+                return code
+        return 0
+    return run
 
 
-def hymns(_args) -> int:
-    for script in ("fetch_hymns.py", "build_hymns.py"):
-        code = step(script)
-        if code:
-            return code
-    return 0
+scriptures = release_or_build("scripture_release.py", ("fetch_scriptures.py", "build_scriptures.py"))
+hymns = release_or_build("hymns_release.py", ("fetch_hymns.py", "build_hymns.py"))
 
 
 def main(argv=None) -> int:
@@ -115,7 +117,11 @@ def main(argv=None) -> int:
                    help="install the built scripture.db from a GitHub release (default: newest for SCI_DB_VERSION)")
     s.add_argument("--force", action="store_true", help="with --from-release: replace a scripture.db of another build")
     s.set_defaults(run=scriptures)
-    sub.add_parser("hymns", help="fetch the hymnbooks and build hymns.db").set_defaults(run=hymns)
+    h = sub.add_parser("hymns", help="fetch the hymnbooks and build hymns.db, or install a release of it")
+    h.add_argument("--from-release", nargs="?", const=LATEST, metavar="TAG",
+                   help="install the built hymns.db from a GitHub release (default: the newest)")
+    h.add_argument("--force", action="store_true", help="with --from-release: replace a hymns.db of another build")
+    h.set_defaults(run=hymns)
     args = ap.parse_args(argv)
     return args.run(args)
 
