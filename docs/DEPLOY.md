@@ -368,7 +368,7 @@ After either of these scripture rebuilds, publish the new `build_id` as its own 
 
 The same applies here: until the container is recreated, the running server answers talk queries with the reloaded Weaviate objects and the old `core.<N>.db`/`content.<N>.db`. See [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md) for what each command does.
 
-New hymns (the Church released more of Hymns for Home and Church, or corrected a song). A new `scripture.db` needs this too, since the hymn links are resolved against it:
+New hymns (the Church released more of Hymns for Home and Church, or corrected a song):
 
 ```bash
 cp db/hymns.db db/hymns.new.db
