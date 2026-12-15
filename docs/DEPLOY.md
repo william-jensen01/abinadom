@@ -187,6 +187,16 @@ docker compose run --rm tools scripts/build_hymns.py     # raw layer -> hymn rec
 
 `fetch_hymns.py` reads the three book lists on every run and fetches only the songs it has not stored (`--refresh` fetches every song again), one request at a time; the first run makes about 700 requests. It exits non-zero naming the endpoint or song when a request fails or a response is not shaped as expected; re-run it. `build_hymns.py` runs offline, rebuilds from scratch each time, fails naming any listed song it has no data for, and prints the scripture links it could not resolve. `hymns.db` is never committed.
 
+**From a release instead.** Built files are published as GitHub releases of this repo, tagged `hymns-<YYYYMMDD>-<build id>`. A release is the whole `hymns.db`, raw layer included, so it needs no `scripture.db` and makes no Church requests:
+
+```bash
+docker compose run --rm tools scripts/setup_data.py hymns --from-release
+```
+
+It takes the newest `hymns-*` release (or `--from-release <tag>`) and checks and replaces `db/hymns.db` as the scripture release does: same `build_id` kept, a different one replaced only with `--force`. To add songs the Church published after the release, run `setup_data.py hymns` afterwards; it fetches only those. Then load Weaviate as in [Load the hymns](#load-the-hymns).
+
+To publish a new build: `docker compose run --rm tools scripts/hymns_release.py prepare` writes `db/releases/<tag>/` and prints the `gh release create` command to run on the host.
+
 ### About `scripts/fetch.py`
 
 `scripts/fetch.py` downloads Church conference data. It runs in the container like every other script (`docker compose run --rm tools scripts/fetch.py ...`), but its output is not kept: the Church JSON files (the ones the build reads and the topics index) are baked into the `tools` image from the repository, and what a container writes there vanishes with it. Only its talk-page cache is kept: compose points `SCI_HTTP_CACHE` at `/data/http_cache.sqlite` (the `./db` mount), so later runs, including `fetch --all`, reuse downloaded talks instead of fetching them again. To refresh that JSON, run `fetch.py` on a development machine (see [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md)), commit the result, and run `docker compose build tools` again.
@@ -368,6 +378,8 @@ docker compose run --rm tools scripts/run_hymns_pipeline.py --db /data/hymns.new
 mv db/hymns.new.db db/hymns.db
 docker compose up -d --force-recreate mcp-server
 ```
+
+Then publish the new `build_id` as its own release (`scripts/hymns_release.py prepare`, as above).
 
 ### Build-id mismatch warning
 

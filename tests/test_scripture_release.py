@@ -1,20 +1,13 @@
 """scripts/scripture_release.py: install a built scripture.db from a GitHub release, or prepare one for publishing.
 
 The databases here are small ones the test makes (the normalized schema, one volume row, a build_meta whose build_id
-is the tables' real hash). GitHub is a local stand-in for the public release download URLs and release list, as in
-tests/talk_metadata_server.py:
-
-    <url>/download/<tag>/scripture.db.gz   <url>/download/<tag>/SHA256SUMS   <url>/api/releases?per_page=..&page=..
+is the tables' real hash). GitHub is a local stand-in for the public release download URLs and release list, (tests/release_server.py).
 """
 import gzip
 import hashlib
-import json
 import sqlite3
 import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -23,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_scriptures  # noqa: E402
 import scripture_release as sr  # noqa: E402
+from tests.release_server import ReleaseServer  # noqa: E402
 
 
 def make_db(path: Path, name="Old Testament", sci="55", built_at="2026-11-08T00:08:08Z", build_id=None) -> str:
@@ -45,60 +39,8 @@ def tag(build_id, sci="55", date="20261108"):
     return f"scripture-sci{sci}-{date}-{build_id[:8]}"
 
 
-class Releases:
-    """releases: [(tag, scripture.db.gz bytes or None)], newest first as GitHub lists them. sums: {tag: SHA256SUMS}
-    overriding the right one. per_page caps the list page size (to test paging). Every GET is logged as its path."""
-
-    def __init__(self, releases=(), sums=None, per_page=None):
-        self.assets = {t: d for t, d in releases if d is not None}
-        self.tags = [t for t, _ in releases]
-        self.sums = {t: f"{hashlib.sha256(d).hexdigest()}  {sr.ASSET}\n".encode() for t, d in self.assets.items()}
-        self.sums.update(sums or {})
-        self.per_page, self.log = per_page, []
-        outer = self
-
-        class H(BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def send(self, status, body=b"Not Found"):
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_GET(self):
-                u = urlparse(self.path)
-                outer.log.append(u.path)
-                parts = u.path.strip("/").split("/")
-                if parts == ["api", "releases"]:
-                    q = parse_qs(u.query)
-                    per = min(int(q["per_page"][0]), outer.per_page or 100)
-                    page = int(q["page"][0])
-                    rows = [{"tag_name": t, "draft": False} for t in outer.tags][(page - 1) * per: page * per]
-                    return self.send(200, json.dumps(rows).encode())
-                if len(parts) == 3 and parts[0] == "download":
-                    t, asset = parts[1], parts[2]
-                    if asset == "SHA256SUMS" and t in outer.sums:
-                        return self.send(200, outer.sums[t])
-                    if asset == sr.ASSET and t in outer.assets:
-                        return self.send(200, outer.assets[t])
-                self.send(404)
-
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.urls = ["--base-url", url + "/download", "--api-url", url + "/api/releases"]
-
-    def downloads(self):
-        return [p for p in self.log if p.endswith(sr.ASSET)]
-
-    def __enter__(self):
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        return self
-
-    def __exit__(self, *a):
-        self.httpd.shutdown()
-        self.httpd.server_close()
+def Releases(releases=(), sums=None, per_page=None):
+    return ReleaseServer(sr.ASSET, releases, sums, per_page)
 
 
 @pytest.fixture
@@ -195,6 +137,14 @@ def test_tag_and_file_must_agree(tmp_path, sci, built, capsys):
     with Releases([("scripture-sci55-20261108-ffffffff", data)]) as s:
         assert install(s, dest) == 1
     assert "the file says build" in capsys.readouterr().err and not dest.exists()
+
+
+def test_tag_and_file_must_agree_on_sci_release(tmp_path, sci, built, capsys):
+    build_id, data = built
+    dest = tmp_path / "data" / "scripture.db"
+    with Releases([(tag(build_id, sci="57"), data)]) as s:
+        assert install(s, dest, "--tag", tag(build_id, sci="57")) == 1
+    assert "the file says SCI 55" in capsys.readouterr().err and not dest.exists()
 
 
 def test_no_release_for_sci_version_names_the_others(tmp_path, sci, built, capsys):
