@@ -52,7 +52,6 @@ from tqdm import tqdm
 from db import content_db, core_db
 from config.schemas import PARAGRAPH_CONFIG
 from config.embedding import (
-    DEFAULT_CACHE,
     DEFAULT_CONCURRENCY,
     CacheLookup,
     add_cache_flag,
@@ -334,7 +333,7 @@ def main() -> None:
     start_time = time.time()
 
     embedding_url = resolve_embedding_url()
-    embedding_fn = get_embedding_function(url=embedding_url, cache_path=None if args.no_embed_cache else DEFAULT_CACHE)
+    embedding_fn = get_embedding_function(url=embedding_url, cache=not args.no_embed_cache)
     query_embedding_fn = get_embedding_function(url=embedding_url, task="query")
 
     client = get_weaviate_client()

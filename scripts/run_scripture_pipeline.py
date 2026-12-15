@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from config.embedding import add_cache_flag, cache_summary, document_embedder  # noqa: E402
+from config.embedding import add_cache_flag, cache_summary, get_embedding_function  # noqa: E402
 from config.scripture_books import CORE_BOOKS, display_book_name  # noqa: E402
 from config.weaviate_client import get_weaviate_client  # noqa: E402
 from db import SCRIPTURE_DB_PATH  # noqa: E402
@@ -130,7 +130,7 @@ def main(argv=None) -> int:
         return 2
     build_id, units = read_store(args.db, args.book)
 
-    embed_fn = document_embedder(args)
+    embed_fn = get_embedding_function(cache=not args.no_embed_cache)
     loader = ScriptureLoader(client=get_weaviate_client(), embed_fn=embed_fn)
     try:
         meta = loader.meta()

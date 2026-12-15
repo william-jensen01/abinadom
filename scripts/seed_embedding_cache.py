@@ -83,7 +83,7 @@ def main() -> None:
     path = args.cache or resolve_embedding_cache_path()
     if not path:
         sys.exit("The embedding cache is off (EMBEDDING_CACHE); pass --cache PATH.")
-    cache = CachedEmbedder(get_embedding_function(cache_path=None), path, model_id=args.model_id)
+    cache = CachedEmbedder(get_embedding_function(cache=False), path, model_id=args.model_id)
     print(f"Seeding {path} for model {cache.model_id}")
     start = time.time()
     client = get_weaviate_client()

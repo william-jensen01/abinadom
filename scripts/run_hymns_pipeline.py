@@ -27,7 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from config.embedding import add_cache_flag, cache_summary, document_embedder  # noqa: E402
+from config.embedding import add_cache_flag, cache_summary, get_embedding_function  # noqa: E402
 from config.weaviate_client import get_weaviate_client  # noqa: E402
 from db import HYMNS_DB_PATH  # noqa: E402
 from loaders.hymn_loader import HymnLoader  # noqa: E402
@@ -58,7 +58,7 @@ def main(argv=None) -> int:
         print(f"{args.db} does not exist", file=sys.stderr)
         return 2
     rows = read_hymns(args.db)
-    embed_fn = document_embedder(args)
+    embed_fn = get_embedding_function(cache=not args.no_embed_cache)
     loader = HymnLoader(client=get_weaviate_client(), embed_fn=embed_fn)
     try:
         counts = loader.load(rows, force=args.force)

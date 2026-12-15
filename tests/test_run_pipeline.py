@@ -715,14 +715,12 @@ def test_load_threads_targeted_deletes_before_each_load(tmp_path):
 
 
 def test_document_embedder_uses_the_cache_unless_no_embed_cache(tmp_path):
-    from config.embedding import DEFAULT_CACHE
-
     def document_cache(r):
-        return [c.kwargs.get("cache_path", DEFAULT_CACHE) for c in r.get_embedding.call_args_list
+        return [c.kwargs.get("cache", True) for c in r.get_embedding.call_args_list
                 if c.kwargs.get("task", "document") == "document"]
 
-    assert document_cache(_run(tmp_path=tmp_path, all_ids=(1,))) == [DEFAULT_CACHE]
-    assert document_cache(_run(["--no-embed-cache"], tmp_path=tmp_path, all_ids=(1,))) == [None]
+    assert document_cache(_run(tmp_path=tmp_path, all_ids=(1,))) == [True]
+    assert document_cache(_run(["--no-embed-cache"], tmp_path=tmp_path, all_ids=(1,))) == [False]
 
 
 def test_prepared_talk_with_cached_vectors_embeds_only_the_rest(tmp_path):

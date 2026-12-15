@@ -288,17 +288,8 @@ def add_cache_flag(parser) -> None:
     )
 
 
-def document_embedder(args) -> "LlamaCppEmbedder | CachedEmbedder":
-    """The document embedder a loader script uses, honouring --no-embed-cache."""
-    return get_embedding_function(task="document", cache_path=None if args.no_embed_cache else DEFAULT_CACHE)
-
-
-# get_embedding_function's cache_path default: the embedding cache for document embedders, none for queries.
-DEFAULT_CACHE = "default"
-
-
 def get_embedding_function(
-    url: str | None = None, task: str = "document", cache_path: str | None = DEFAULT_CACHE
+    url: str | None = None, task: str = "document", cache: bool = True
 ) -> LlamaCppEmbedder | CachedEmbedder:
     """
     Return an embedder for nomic-embed-text.
@@ -306,13 +297,12 @@ def get_embedding_function(
     Document embedders (loading) go through the embedding cache, so no loader embeds a text twice; query
     embedders (search) never do, since a query is embedded once and its vector is not kept.
 
-    url:        Optional base URL override. Defaults to resolve_embedding_url().
-    task:       "document" for indexing, "query" for search queries.
-    cache_path: The cache a document embedder uses. Default: resolve_embedding_cache_path() (EMBEDDING_CACHE,
-                else <db dir>/embedding_cache.db; EMBEDDING_CACHE=off turns it off). None: no cache.
+    url:   Optional base URL override. Defaults to resolve_embedding_url().
+    task:  "document" for indexing, "query" for search queries.
+    cache: For a document embedder, use the embedding cache at resolve_embedding_cache_path() (EMBEDDING_CACHE,
+           else <db dir>/embedding_cache.db; EMBEDDING_CACHE=off turns it off). False: no cache.
     """
     base_url = url or resolve_embedding_url()
     embedder = LlamaCppEmbedder(base_url=base_url, task=task)
-    if cache_path == DEFAULT_CACHE:
-        cache_path = resolve_embedding_cache_path() if task == "document" else None
+    cache_path = resolve_embedding_cache_path() if cache and task == "document" else None
     return CachedEmbedder(embedder, cache_path) if cache_path else embedder
