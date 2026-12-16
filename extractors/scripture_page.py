@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from config.scripture_books import BOOK_CROSSWALK
+from config.scripture_books import BIBLE_VOLUMES, BOOK_CROSSWALK, jst_bible_book
 
 VOLUMES = ("ot", "nt", "bofm", "dc-testament", "pgp")
 TOC_VOLUMES = VOLUMES + ("jst",)
@@ -21,9 +21,8 @@ CHAPTER_KINDS = ("chapter", "section", "front_matter", "declaration", "facsimile
 
 # a JST verse named in a footnote's text: "JST Gen. 8:13 …", "JST 1 Cor. 14:2 …", "JST Gen. 8:23–24 …"
 JST_TEXT_REF = re.compile(r"JST\s+((?:\d\s+)?[A-Z][A-Za-z]*\.?)\s+(\d+):(\d+)(?:\s*[–—-]\s*(\d+))?(?!\d)")
-# core.db BookID of each Bible book, by cite abbreviation and by URI segment (the JST covers the OT and NT)
-JST_BOOK_BY_CITE = {cite: core for (vol, _), (cite, core) in BOOK_CROSSWALK.items() if vol in ("ot", "nt")}
-JST_BOOK_BY_SEGMENT = {seg: core for (vol, seg), (_, core) in BOOK_CROSSWALK.items() if vol in ("ot", "nt")}
+# core.db BookID of each Bible book by cite abbreviation (the JST covers the OT and NT)
+JST_BOOK_BY_CITE = {cite: core for (vol, _), (cite, core) in BOOK_CROSSWALK.items() if vol in BIBLE_VOLUMES}
 
 
 def soup(markup: str) -> BeautifulSoup:
@@ -97,8 +96,8 @@ def book_uri(uri: str) -> Optional[str]:
 
 def jst_book(uri: str) -> Optional[int]:
     """core.db BookID of a JST appendix URI: `/scriptures/jst/jst-gen/9` -> 101 (Genesis)."""
-    segs = segments(uri or "")
-    return JST_BOOK_BY_SEGMENT.get(segs[1].removeprefix("jst-")) if len(segs) > 1 and segs[0] == "jst" else None
+    bible = jst_bible_book(uri)
+    return BOOK_CROSSWALK[bible][1] if bible else None
 
 
 def link_uri(href: str) -> Optional[str]:

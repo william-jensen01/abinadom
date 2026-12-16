@@ -336,3 +336,30 @@ def test_whole_chapter_ref_is_incoming_for_every_verse(real_store):
         assert notes and all(n.get("whole_chapter") for n in notes), verse
     verse_refs = [n for s in find_cross_references(real_store, "Ex", 4, 16)["incoming"] for n in s["footnotes"]]
     assert verse_refs and not any(n.get("whole_chapter") for n in verse_refs)
+
+
+def test_hymns_and_teachings_are_asked_in_the_numbering_read(real_store):
+    """get_verse asks the Teachings store for the verses in the numbering it read them in: in JST numbering the JST
+    verses ("JST Matt." 3:24, which teachings.db names as the build resolved its JST links), never the Bible's verses of
+    the same numbers. Hymns are asked in standard numbering only."""
+    asked = []
+
+    def hymns(*span):
+        asked.append(("hymns", *span))
+
+    def teachings(*span):
+        asked.append(("teachings", *span))
+        return {"teachings": ["listed"]} if span[0] == "JST Matt." else None
+
+    jst = get_verse(real_store, "JST Matthew", 3, 24, 26, hymns=hymns, teachings=teachings)
+    assert jst["reference"] == "JST Matt. 3:24–26" and jst["teachings"] == ["listed"]
+    assert asked == [("teachings", "JST Matt.", 3, 24, 26)]
+    asked.clear()
+    assert get_verse(real_store, "Matthew", 3, 24, numbering="jst", hymns=hymns, teachings=teachings)["teachings"]
+    assert asked == [("teachings", "JST Matt.", 3, 24, 24)]
+    asked.clear()
+    kjv = get_verse(real_store, "Matthew", 3, 4, hymns=hymns, teachings=teachings)
+    assert "teachings" not in kjv and asked == [("hymns", "Matt.", 3, 4, 4), ("teachings", "Matt.", 3, 4, 4)]
+    asked.clear()
+    assert isinstance(get_verse(real_store, "JST Matthew", 3, 47, hymns=hymns, teachings=teachings), str)
+    assert asked == [], "no verses read, nothing asked"

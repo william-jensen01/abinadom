@@ -7,10 +7,10 @@ scripture.db; get_verse's citing talk counts and get_citing_talks also read core
 import re
 import sqlite3
 from dataclasses import dataclass
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from config.book_resolver import BookResolver
-from config.scripture_books import BOOK_CROSSWALK, CORE_BOOKS
+from config.scripture_books import BOOK_CROSSWALK, CORE_BOOKS, jst_bible_book
 import db as sci_db
 from db import Database
 
@@ -56,17 +56,16 @@ def _jst_reference(row: dict) -> str:
     return f"JST {CORE_BOOKS.get(row['core_book_id'], (None, None, '?'))[2]} {row['chapter']}:{row['verse']}"
 
 
-_JST_CITES = {path: cite for (volume, path), (cite, _) in BOOK_CROSSWALK.items() if volume in ("ot", "nt")}
 _JST_TEXT_CITE = re.compile(r"JST\s+((?:\d\s+)?[A-Z][A-Za-z]*\.?)\s+\d")
 
 
 def _jst_link_target(r: dict) -> Optional[str]:
     """"JST Ex. 33:20" for a ref into the JST appendix (`/scriptures/jst/jst-ex/33`, verses from the link) or a
     JST verse named by a note's text, when it has no jst_verse row; else the label (it names the JST passage)."""
-    parts = (r.get("target_uri") or "").split("/")      # /scriptures/jst/jst-<book>/<chapter>
-    path = parts[3].removeprefix("jst-") if len(parts) == 5 else None
-    if path in _JST_CITES and parts[2] == "jst" and parts[4].isdigit():
-        return format_reference(f"JST {_JST_CITES[path]}", int(parts[4]), r.get("target_verse_start"),
+    uri = r.get("target_uri") or ""
+    bible, chapter = jst_bible_book(uri), uri.rsplit("/", 1)[-1]      # /scriptures/jst/jst-<book>/<chapter>
+    if bible and uri.count("/") == 4 and chapter.isdigit():
+        return format_reference(f"JST {BOOK_CROSSWALK[bible][0]}", int(chapter), r.get("target_verse_start"),
                                 r.get("target_verse_end"))
     m = _JST_TEXT_CITE.match(r.get("label") or "") if r.get("ref_type") == "jst-note" else None
     if m and r.get("target_chapter") is not None:
@@ -119,19 +118,32 @@ def _bounds(verse_start: Optional[int], verse_end: Optional[int]) -> tuple[int, 
 # get_verse
 # ---------------------------------------------------------------------------
 
+class VerseSpan(NamedTuple):
+    """The verses get_verse read, as the hymns and Teachings stores name them: cite is the book's cite abbreviation,
+    "JST Matt." in JST numbering (jst)."""
+    cite: str
+    chapter: int
+    first: int
+    last: int
+    jst: bool = False
+
+
 def get_verse(store: ScriptureStore, book: str, chapter: int, verse_start: Optional[int] = None,
               verse_end: Optional[int] = None, include_footnotes: bool = True, include_jst: bool = False,
               numbering: str = "standard", include_citing_talks: bool = False, hymns=None, teachings=None):
     """`hymns(cite, chapter, first verse, last verse)`, when given, lists the hymns linking the verses read; they are
     added as `hymns` when there are any (never for JST numbering). `teachings(cite, chapter, first verse, last
-    verse)`, when given, returns the fields to add for the Teachings passages linking them (None: none)."""
+    verse)`, when given, returns the fields to add for the Teachings passages linking them (None: none); in JST
+    numbering cite is "JST Matt.", so it lists the passages that link the JST verses, never those of the Bible's."""
     result, scope, span = _read_verses(store, book, chapter, verse_start, verse_end, include_footnotes, include_jst,
                                        numbering, include_citing_talks)
     if include_citing_talks and scope is not None:
         _attach_citing_counts(result, scope)
-    if hymns is not None and span is not None and (listed := hymns(*span)):
+    if span is None:
+        return result
+    if hymns is not None and not span.jst and (listed := hymns(span.cite, span.chapter, span.first, span.last)):
         result["hymns"] = listed
-    if teachings is not None and span is not None and (fields := teachings(*span)):
+    if teachings is not None and (fields := teachings(span.cite, span.chapter, span.first, span.last)):
         result.update(fields)
     return result
 
@@ -140,8 +152,7 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
                  verse_end: Optional[int], include_footnotes: bool, include_jst: bool, numbering: str,
                  want_scope: bool):
     """(result, scope, span): get_verse's result (or a message string); when `want_scope` and verses were found, the
-    citation scope of those verses (see _citation_keys); and for standard numbering the verses read as (cite
-    abbreviation, chapter, first verse, last verse)."""
+    citation scope of those verses (see _citation_keys); and the verses read (a VerseSpan), when there are any."""
     found = store.resolver.resolve(book)
     if found is None:
         return _unknown_book(book), None, None
@@ -153,7 +164,11 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
             # core.db numbers Flag='J' citations in JST chapters and verses, as read here
             keys = {("J", b["core_book_id"], chapter, v["verse"]): v["reference"] for v in result["verses"]}
             scope = ([v["reference"] for v in result["verses"]], keys, {k: {ref} for k, ref in keys.items()}, {})
-        return result, scope, None
+        span = None
+        if isinstance(result, dict):
+            span = VerseSpan(f"JST {b['cite_abbr']}", chapter, result["verses"][0]["verse"],
+                             result["verses"][-1]["verse"], jst=True)
+        return result, scope, span
 
     ch = _chapter(store, b, chapter)
     if ch is None and b["num_chapters"] == 1 and verse_start is None and verse_end is None:
@@ -188,7 +203,7 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
     if want_scope:
         keys, origin, via = _citation_keys(store, b, chapter, ch["chapter_id"], lo, hi, by_verse)
         scope = ([row["reference"] for row in by_verse.values()], keys, origin, via)
-    return result, scope, (b["cite_abbr"], chapter, verses[0]["verse"], verses[-1]["verse"])
+    return result, scope, VerseSpan(b["cite_abbr"], chapter, verses[0]["verse"], verses[-1]["verse"])
 
 
 _IN_RANGE = "JOIN verse v ON v.verse_id = f.verse_id WHERE v.chapter_id = ? AND v.verse BETWEEN ? AND ?"

@@ -178,6 +178,25 @@ def _note_order(key: str):
     return (0, int(m.group(1)), "") if m else (1, 0, key)
 
 
+def scripture_links(page, scriptures: Scriptures):
+    """Each scripture link of a page's blocks and of their footnotes, resolved: (block, seq, note or None, href, link
+    text, ref) per item a link resolves to (Scriptures.resolve), seq counting a block's items from 1, its own links
+    first, then its footnotes' in note order. A Bible link the text right before it calls the Joseph Smith Translation
+    is read in its JST book (names_jst)."""
+    notes_on = {}
+    for n in sorted(page.notes, key=lambda n: _note_order(n.key)):
+        notes_on.setdefault(n.pid, []).append(n)
+    for b in page.blocks:
+        hrefs = [(None, *x) for x in zip(b.scripture_hrefs, b.scripture_texts, b.scripture_before, strict=True)]
+        hrefs += [(n, *x) for n in notes_on.get(b.data_aid, [])
+                  for x in zip(n.scripture_hrefs, n.scripture_texts, n.scripture_before, strict=True)]
+        seq = 0
+        for note, href, text, before in hrefs:
+            for ref in scriptures.resolve(href, jst=names_jst(before, text)):
+                seq += 1
+                yield b, seq, note, href, text, ref
+
+
 class Writer:
     def __init__(self, conn, index, scriptures: Scriptures):
         self.conn, self.index, self.scriptures = conn, index, scriptures
@@ -235,26 +254,15 @@ class Writer:
                 self.insert("block_source", dict(block_id=by_seq[b.seq], talk_id=s.talk_id, method=s.method,
                                                  note_id=note_ids[s.note_key], via=s.via))
 
-        notes_on = {}
-        for n in sorted(page.notes, key=lambda n: _note_order(n.key)):
-            notes_on.setdefault(n.pid, []).append(n)
-        for b in page.blocks:
-            hrefs = [(None, *x) for x in zip(b.scripture_hrefs, b.scripture_texts, b.scripture_before, strict=True)]
-            hrefs += [(note_ids[n.key], *x) for n in notes_on.get(b.data_aid, [])
-                      for x in zip(n.scripture_hrefs, n.scripture_texts, n.scripture_before, strict=True)]
-            seq = 0
-            for note_id, href, text, before in hrefs:
-                for ref in self.scriptures.resolve(href, jst=names_jst(before, text)):
-                    seq += 1
-                    if "unresolved" in ref:
-                        self.unresolved[ref["unresolved"]] += 1
-                        if len(self.unresolved_sample) < SAMPLE:
-                            self.unresolved_sample.append(f"{page.where()} {b.data_aid} {href}: {ref['unresolved']}")
-                    self.insert("block_scripture", dict(
-                        block_id=by_seq[b.seq], seq=seq, note_id=note_id, href=href, link_text=text,
-                        reference=ref.get("reference"), book=ref.get("book"), chapter=ref.get("chapter"),
-                        verse_start=ref.get("verse_start"), verse_end=ref.get("verse_end"),
-                        unresolved=ref.get("unresolved")))
+        for b, seq, note, href, text, ref in scripture_links(page, self.scriptures):
+            if "unresolved" in ref:
+                self.unresolved[ref["unresolved"]] += 1
+                if len(self.unresolved_sample) < SAMPLE:
+                    self.unresolved_sample.append(f"{page.where()} {b.data_aid} {href}: {ref['unresolved']}")
+            self.insert("block_scripture", dict(
+                block_id=by_seq[b.seq], seq=seq, note_id=note_ids[note.key] if note else None, href=href,
+                link_text=text, reference=ref.get("reference"), book=ref.get("book"), chapter=ref.get("chapter"),
+                verse_start=ref.get("verse_start"), verse_end=ref.get("verse_end"), unresolved=ref.get("unresolved")))
 
         for aid, blocks, text in embed_units(page.blocks):
             first = blocks[0]

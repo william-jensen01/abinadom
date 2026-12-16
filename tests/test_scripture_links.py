@@ -7,8 +7,8 @@ import pytest
 from bs4 import BeautifulSoup
 
 from extractors.teachings_content import text_before
-from utils.scripture_links import (LinkError, Scriptures, ScripturesError, names_jst, shorthand_end, span_range,
-                                   verse_list)
+from utils.scripture_links import (NOT_A_CHAPTER, LinkError, Scriptures, ScripturesError, names_jst, shorthand_end,
+                                   span_range, verse_list)
 
 
 @pytest.fixture(scope="module")
@@ -60,6 +60,30 @@ def C(reference, book, chapter):
     ("/study/scriptures/ot/gen/6?span=3-5", [V("Gen. 6:3–5", "Gen.", 6, 3, 5)]),
     ("/study/scriptures/dc-testament/dc/84?span=84:109-10", [V("D&C 84:109–110", "D&C", 84, 109, 110)]),
     ("/study/scriptures/dc-testament/dc/58/?lang=eng", [C("D&C 58", "D&C", 58)]),
+    # the older relative form (lorenzo-snow figure captions, stored pages): leading ../ steps, the chapter as
+    # <n>.html, `verse` for `id`: chapter-18 "John 21:16–17", chapter-1 "D&C 88:118"; made up in it: `id`
+    ("../../scriptures/nt/john/21.html?verse=16-17#p16", [V("John 21:16–17", "John", 21, 16, 17)]),
+    ("../../scriptures/dc-testament/dc/88.html?verse=118#p118", [V("D&C 88:118", "D&C", 88, 118, 118)]),
+    ("../../scriptures/ot/ps/23.html?id=p4", [V("Ps. 23:4", "Ps.", 23, 4, 4)]),
+    # the Joseph Smith Translation appendix's links, its id the JST verses: teachings-joseph-smith chapter-6
+    # "Joseph Smith Translation, Matthew 3:43–46", chapter-7 "... Matthew 3:43", chapter-8 "... Hebrews 7:3",
+    # chapter-47 "Joseph Smith Translation of the Bible, Genesis 50:24–36" (in a footnote); howard-w-hunter chapter-5
+    # "Joseph Smith Translation, Genesis 50:25–33"; joseph-fielding-smith chapter-7 "... Genesis 50:30–31";
+    # russell-m-nelson 07-agency-and-accountability "Joseph Smith Translation, Matthew 6:38 (in the Bible appendix)";
+    # thomas-s-monson chapter-21 "Ephesians, chapter 4, verse 26"
+    ("/study/scriptures/jst/jst-matt/3?lang=eng&id=p43-p46#p43", [V("JST Matt. 3:43–46", "JST Matt.", 3, 43, 46)]),
+    ("/study/scriptures/jst/jst-matt/3?lang=eng&id=p43#p43", [V("JST Matt. 3:43", "JST Matt.", 3, 43, 43)]),
+    ("/study/scriptures/jst/jst-heb/7?lang=eng&id=p3#p3", [V("JST Heb. 7:3", "JST Heb.", 7, 3, 3)]),
+    ("/study/scriptures/jst/jst-gen/50?lang=eng&id=p24-p36#p24", [V("JST Gen. 50:24–36", "JST Gen.", 50, 24, 36)]),
+    ("/study/scriptures/jst/jst-gen/50?lang=eng&id=p25-p33#p25", [V("JST Gen. 50:25–33", "JST Gen.", 50, 25, 33)]),
+    ("/study/scriptures/jst/jst-gen/50?lang=eng&id=p30-p31#p30", [V("JST Gen. 50:30–31", "JST Gen.", 50, 30, 31)]),
+    ("/study/scriptures/jst/jst-matt/6?lang=eng&id=p38#p38", [V("JST Matt. 6:38", "JST Matt.", 6, 38, 38)]),
+    ("/study/scriptures/jst/jst-eph/4?lang=eng&id=p26#p26", [V("JST Eph. 4:26", "JST Eph.", 4, 26, 26)]),
+    # made up (JST forms the appendix has): a whole JST chapter; the appendix page that is JST Gen. 1–8 (the Book of
+    # Moses), each chapter whole; JST Gen. 50 has 38 verses (KJV Gen. 50 has 26), so its JST verses are checked
+    ("/study/scriptures/jst/jst-matt/3?lang=eng", [C("JST Matt. 3", "JST Matt.", 3)]),
+    ("/study/scriptures/jst/jst-gen/1-8?lang=eng", [C(f"JST Gen. {c}", "JST Gen.", c) for c in range(1, 9)]),
+    ("/study/scriptures/jst/jst-gen/50?span=50:36-38", [V("JST Gen. 50:36–38", "JST Gen.", 50, 36, 38)]),
 ])
 def test_teachings_link_resolves(scriptures, url, refs):
     assert scriptures.resolve(url) == refs
@@ -79,15 +103,29 @@ def test_teachings_link_resolves(scriptures, url, refs):
     # made up: a whole book, a volume
     ("/study/scriptures/ot/gen?lang=eng", "Gen. (/scriptures/ot/gen) names a whole book, not a chapter"),
     ("/study/scriptures/ot?lang=eng", "'Old Testament' (/scriptures/ot) is a scripture page without verses"),
-    # joseph-smith chapter-8: "Joseph Smith Translation, Hebrews 7:3" (the JST books are not in scripture.db yet)
-    ("/study/scriptures/jst/jst-heb/7?lang=eng&id=p3#p3",
-     "book /scriptures/jst/jst-heb is not in scripture.db: the Joseph Smith Translation's books are not loaded yet"),
+    # the JST appendix page of Romans 7 prints verses 26–27, which scripture.db's jst_verse (the SCI release's JST)
+    # does not have; a JST chapter jst_verse has no verses for; a JST book that is no Bible book's; a whole JST book
+    ("/study/scriptures/jst/jst-rom/7?lang=eng&id=p26-p27#p26",
+     "verses 26–27 are not all in JST Rom. 7 (25 verses in scripture.db's jst_verse)"),
+    ("/study/scriptures/jst/jst-matt/29?lang=eng", "JST Matt. 29 is not in scripture.db's jst_verse"),
+    ("/study/scriptures/jst/jst-gen/50?lang=eng&id=p39", "verse 39 is not in JST Gen. 50 (38 verses in"),
+    ("/study/scriptures/jst/jst-alma/32?lang=eng&id=p21",
+     "/scriptures/jst/jst-alma is not a Joseph Smith Translation book: the JST's books are the Bible's"),
+    ("/study/scriptures/jst/jst-matt?lang=eng", "JST Matt. (/scriptures/jst/jst-matt) names a whole book, not a chapter"),
+    ("/study/scriptures/jst/introduction?lang=eng",
+     "'Introduction' (/scriptures/jst/introduction) is a scripture page without verses"),
     # joseph-fielding-smith chapter-25: "[Joseph Smith Translation, Matthew 3:24–26]" linked to Matthew 3 (17 verses);
     # read without the text before it (test_jst_named_by_the_text_before_the_link reads it with)
     ("/study/scriptures/nt/matt/3?lang=eng&id=p24-p26#p24", "verses 24–26 are not all in Matt. 3"),
     # made up: a query part other than id and lang; a range that ends before it starts even read as shorthand;
     # a span that does; a span past its last chapter's end; a chapter that is not there
     ("/study/scriptures/dc-testament/dc/84?lang=eng&id=p33&x=1", "cannot read the link's query 'lang=eng&id=p33&x=1'"),
+    ("../../scriptures/ot/ps/23.html?id=p1&verse=2", "cannot read the link's query 'id=p1&verse=2': both 'id' and"),
+    ("../../../manual/teachings-joseph-smith/chapter-6", NOT_A_CHAPTER),
+    ("scriptures/ot/ps/23", NOT_A_CHAPTER),
+    # the hymns' oldest form puts the verse in the path ("../../../../../../../scriptures/bofm/2-ne/31.20" in
+    # press-forward-saints' credits): not read
+    ("../../../../../../../scriptures/bofm/2-ne/31.20", NOT_A_CHAPTER),
     ("/study/scriptures/dc-testament/dc/84?id=p45-p40", "cannot read the verse range 'p45-p40' in 'p45-p40'"),
     ("/study/scriptures/ot/gen/6?span=7:3-6:9", "cannot read the span '7:3-6:9': it ends before it starts"),
     ("/study/scriptures/ot/gen/6?span=6:20-7:30", "verses 1–30 are not all in Gen. 7 (24 verses in scripture.db)"),
@@ -151,22 +189,56 @@ def test_jst_named_by_the_text_before_the_link(scriptures):
     before = text_before(a, p)
     assert before.endswith("waxed strong.” [Joseph Smith Translation,"), before
     assert names_jst(before, "Matthew 3:24–26")
-    got = scriptures.resolve(a["href"], jst=True)
-    assert got == [{"unresolved": "book /scriptures/jst/jst-matt is not in scripture.db: the Joseph Smith "
-                                  "Translation's books are not loaded yet (the link is to Matt. 3; the text before "
-                                  "it names the Joseph Smith Translation)"}]
+    assert scriptures.resolve(a["href"], jst=True) == [V("JST Matt. 3:24–26", "JST Matt.", 3, 24, 26)]
     # jst on a link that is not a Bible book's changes nothing
     assert scriptures.resolve("/study/scriptures/dc-testament/dc/58?lang=eng", jst=True) == [C("D&C 58", "D&C", 58)]
 
 
-def test_jst_book_resolves_once_scripture_db_lists_it(scriptures, monkeypatch):
-    """When scripture.db lists a JST book (uri /scriptures/jst/jst-matt), its links resolve like any other book's."""
-    matt_id, _ = scriptures.books["/scriptures/nt/matt"]
-    monkeypatch.setitem(scriptures.books, "/scriptures/jst/jst-matt", (matt_id, "JST Matt."))
-    assert scriptures.resolve("/study/scriptures/jst/jst-matt/3?lang=eng&id=p4-p6#p4") == [
-        V("JST Matt. 3:4–6", "JST Matt.", 3, 4, 6)]
-    assert scriptures.resolve("/study/scriptures/nt/matt/3?lang=eng&id=p4-p6#p4", jst=True) == [
-        V("JST Matt. 3:4–6", "JST Matt.", 3, 4, 6)]
+@pytest.mark.parametrize("url,bible,jst", [
+    # The Bible links the text before calls the Joseph Smith Translation: joseph-fielding-smith chapter-25
+    # "[Joseph Smith Translation, Matthew 3:24–26]" (Matt. 3 has 17 verses, JST Matt. 3 has 46), lorenzo-snow
+    # chapter-8 "[Joseph Smith Translation, Exodus 32:12]", joseph-fielding-smith chapter-12 "[Joseph Smith
+    # Translation, Hebrews 7:3]". Each JST verse is in jst_verse; read without jst, the link is the Bible's verse.
+    ("/study/scriptures/nt/matt/3?lang=eng&id=p24-p26#p24", "verses 24–26 are not all in Matt. 3",
+     V("JST Matt. 3:24–26", "JST Matt.", 3, 24, 26)),
+    ("/study/scriptures/ot/ex/32?lang=eng&id=p12#p12", V("Ex. 32:12", "Ex.", 32, 12, 12),
+     V("JST Ex. 32:12", "JST Ex.", 32, 12, 12)),
+    ("/study/scriptures/nt/heb/7?lang=eng&id=p3#p3", V("Heb. 7:3", "Heb.", 7, 3, 3),
+     V("JST Heb. 7:3", "JST Heb.", 7, 3, 3)),
+])
+def test_a_bible_link_the_text_calls_the_jst_reads_its_jst_book(scriptures, url, bible, jst):
+    plain = scriptures.resolve(url)
+    assert (plain[0]["unresolved"].startswith(bible) if isinstance(bible, str) else plain == [bible]), plain
+    assert scriptures.resolve(url, jst=True) == [jst]
+
+
+def test_jst_books_are_their_bible_books_in_jst_numbering(scriptures):
+    """A JST book is no book row of scripture.db: it is the Bible book's row, read in jst_verse."""
+    assert not any(uri.startswith("/scriptures/jst/") for uri in scriptures.books)
+    matt = scriptures.book("/scriptures/jst/jst-matt")
+    assert matt.jst and matt.cite == "JST Matt." and matt.book_id == scriptures.books["/scriptures/nt/matt"].book_id
+    assert scriptures.book("/scriptures/jst/jst-matt/3") is None, "a book URI, not a chapter's"
+    assert scriptures.book("/scriptures/jst/jst-alma") is None and scriptures.book("/scriptures/jst/introduction") is None
+    assert scriptures.last_verse(matt, 3) == 46 and scriptures.last_verse(scriptures.books["/scriptures/nt/matt"], 3) == 17
+
+
+def test_jst_verse_chapters_are_numbered_without_gaps(scriptures):
+    """A JST chapter's verses are checked against its last verse (Scriptures.last_verse): that holds because every
+    chapter of jst_verse is numbered 1..last, once each."""
+    bad = scriptures.conn.execute("SELECT book_id, chapter FROM jst_verse GROUP BY book_id, chapter "
+                                  "HAVING MIN(verse) != 1 OR MAX(verse) != COUNT(*) OR COUNT(DISTINCT verse) != COUNT(*)"
+                                  ).fetchall()
+    assert bad == []
+
+
+def test_jst_bible_book():
+    from config.scripture_books import JST_BOOKS, jst_bible_book
+    assert len(JST_BOOKS) == 66
+    assert jst_bible_book("/scriptures/jst/jst-matt/3") == jst_bible_book("/scriptures/jst/jst-matt") == ("nt", "matt")
+    assert jst_bible_book("/scriptures/jst/jst-1-cor/7") == ("nt", "1-cor")
+    for uri in ("/scriptures/jst/introduction", "/scriptures/jst/jst-alma/32", "/scriptures/nt/matt/3",
+                "/scriptures/jst", "", None):
+        assert jst_bible_book(uri) is None, uri
 
 
 def test_missing_scripture_db(tmp_path):

@@ -1220,10 +1220,10 @@ async def get_verse(
     title, refs (the linked verses among those asked for, e.g. ["Isa. 60:1–3"]) and whole_chapter: true when the
     hymn links the whole chapter.
 
-    When Teachings of Presidents of the Church passages link the verses in their text or footnotes (standard
-    numbering only), teachings lists up to 10: the president's own words first (verse in the paragraph, then in
-    its footnote), then life stories, study questions and Related Scriptures lists; one per book within each,
-    newest book first. Each: {book, president, page, chapter?, title, para, section, text, link, refs,
+    When Teachings of Presidents of the Church passages link the verses in their text or footnotes (in JST
+    numbering, those linking the JST verses: "JST Matthew" 3:24), teachings lists up to 10: the president's own
+    words first (verse in the paragraph, then in its footnote), then life stories, study questions and Related
+    Scriptures lists; one per book within each, newest book first. Each: {book, president, page, chapter?, title, para, section, text, link, refs,
     whole_chapter?, via_note? (only a footnote links it), source_talk? {talk_id, title, date, speaker} (the
     conference talk it is excerpted from: get_talk(talk_id))}, listed in book order; teachings_total counts them
     all, and teachings_by_book [{president, book, count}] says where the rest are (get_teachings_chapter reads

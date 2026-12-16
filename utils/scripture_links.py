@@ -1,13 +1,16 @@
 """Scripture links on Church pages, resolved to references in get_verse's form against a built scripture.db.
 
 A link is `[https://<host>][/study]/scriptures/<volume>/<book>/<chapter>[-<chapter>][?<query>][#<anchor>]` (an href's
-value, HTML entities already decoded). The query is percent-decoded and may hold:
+value, HTML entities already decoded). The Church's older relative form, `../../scriptures/<volume>/<book>/<chapter>
+[.html]` (leading `../` steps, the chapter sometimes with `.html`), is read the same way when what follows the steps
+is a scriptures path. The query is percent-decoded and may hold:
 
 - `lang=<code>`: ignored.
 - `id=<verse list>`: comma-separated `pN` or `pN-pM`, the `p` sometimes left out (`p3-p4,6`), a parenthesised part
   being context only (`p21(p14-p30)` is verse 21). An end smaller than its start is shorthand that replaces the
   start's last digits (`109-p10` is 109–110). An id of the chapter's heading (`title`, `intro1`, ...) or no id is
   the whole chapter.
+- `verse=<verse list>`: the older form of `id` (`21.html?verse=16-17`), read as `id`.
 - `span=<c>:<v>-<c>:<v>`: a range that may cross chapters (`6:26-7:69`); one item per chapter, the first and last
   chapters as verse ranges and every chapter between them whole.
 
@@ -16,26 +19,34 @@ verse_start, verse_end}, {reference, book, chapter, whole_chapter: True}, or {un
 chapter link (a study help such as the Bible Dictionary, a page without verses such as the Book of Mormon's title
 page), its book, chapter or verses are not in scripture.db, or its query cannot be read.
 
-The Joseph Smith Translation links its own books (/scriptures/jst/jst-matt/3): they resolve like any other book once
-scripture.db lists them. A plain Bible link that the text right before it calls the Joseph Smith Translation
-("[Joseph Smith Translation, <a>Matthew 3:24–26</a>]") is resolved with `jst=True` (see `names_jst`).
+The Joseph Smith Translation's appendix links its books as `/scriptures/jst/jst-<Bible book>/<chapter>`, its `id`
+naming JST verses (`jst-matt/3?id=p43-p46` is JST Matt. 3:43–46). scripture.db has no book row for them: a JST book
+is its Bible book read in JST numbering (`Book.jst`), its chapters and verses those of the Bible book's jst_verse
+rows, as get_verse(book="JST Matthew") reads them. Its items name it as get_verse does ("JST Matt. 3:43–46", book
+"JST Matt."). A plain Bible link that the text right before it calls the Joseph Smith Translation
+("[Joseph Smith Translation, <a>Matthew 3:24–26</a>]") is resolved with `jst=True` (see `names_jst`): read in its
+JST book.
 """
 import os
 import re
 import sqlite3
+from dataclasses import dataclass
+from typing import Optional
 from urllib.parse import parse_qsl, urlsplit
 
-PATH = re.compile(r"^/scriptures/(?P<book>[a-z0-9-]+/[a-z0-9/-]+?)/(?P<ch>\d+)(?:-(?P<ch_end>\d+))?$")
+from config.scripture_books import BIBLE_VOLUMES, jst_bible_book
+
+PATH = re.compile(r"^/scriptures/(?P<book>[a-z0-9-]+/[a-z0-9/-]+?)/(?P<ch>\d+)(?:-(?P<ch_end>\d+))?(?:\.html)?$")
+RELATIVE = re.compile(r"^(?:\.\./)+(?=(?:study/)?scriptures/)")    # the older form's leading ../ steps
 ID_RANGE = re.compile(r"^p?(\d+)(?:[-–]p?(\d+))?$")
 SPAN = re.compile(r"^(?:(\d+):)?(\d+)(?:[-–](?:(\d+):)?(\d+))?$")
 HEADING_ID = re.compile(r"^(?:title|title_number|subtitle|intro|study_summary)\d*$")   # parts of a chapter's heading
-QUERY_KEYS = ("id", "span", "lang")
+QUERY_KEYS = ("id", "verse", "span", "lang")
 NOT_A_CHAPTER = "not a scripture chapter link (/scriptures/<volume>/<book>/<chapter>)"
 STUDY_HELPS = {"bd": ("the Bible Dictionary", "a Bible Dictionary entry"),
                "tg": ("the Topical Guide", "a Topical Guide entry"),
                "gs": ("the Guide to the Scriptures", "a Guide to the Scriptures entry"),
                "triple-index": ("the Index to the Triple Combination", "an Index to the Triple Combination entry")}
-BIBLE = ("ot", "nt")
 JST_BEFORE = re.compile(r"(?:Joseph Smith Translation|JST)(?: of the Bible)?\s*[,:]\s*[\[(]?\s*$")
 JST_TEXT = re.compile(r"^\s*[\[(]?\s*(?:Joseph Smith Translation|JST)\b")
 
@@ -76,8 +87,8 @@ def shorthand_end(start: int, end: int):
 
 
 def query_parts(query) -> dict:
-    """The link query's `id` and `span` values, percent-decoded ({} for none); raises LinkError for a query with
-    any other part, or a repeated one."""
+    """The link query's `id` and `span` values, percent-decoded ({} for none), an older form's `verse` as `id`;
+    raises LinkError for a query with any other part, a repeated one, or both `id` and `verse`."""
     if not query:
         return {}
     parts = parse_qsl(query, keep_blank_values=True)
@@ -87,7 +98,12 @@ def query_parts(query) -> dict:
             raise LinkError(f"cannot read the link's query {query!r}: unknown part {k!r}")
         if keys.count(k) > 1:
             raise LinkError(f"cannot read the link's query {query!r}: {k!r} given more than once")
-    return {k: v for k, v in parts if k != "lang" and v != ""}
+    out = {k: v for k, v in parts if k != "lang" and v != ""}
+    if "verse" in out:
+        if "id" in out:
+            raise LinkError(f"cannot read the link's query {query!r}: both 'id' and 'verse'")
+        out["id"] = out.pop("verse")
+    return out
 
 
 def verse_list(query):
@@ -131,6 +147,15 @@ def span_range(span: str, chapter: int):
     return (c1, v1), (c2, v2)
 
 
+@dataclass(frozen=True)
+class Book:
+    """A book links resolve in: a book row of scripture.db (`book_id`), read in its own numbering, or with `jst` that
+    Bible book read in the Joseph Smith Translation's (its jst_verse rows)."""
+    book_id: int
+    cite: str               # "Matt.", or "JST Matt." for a JST book
+    jst: bool = False
+
+
 class Scriptures:
     """Book, chapter and verse lookups in a built scripture.db (read-only)."""
 
@@ -140,8 +165,9 @@ class Scriptures:
                                   "scripture links are resolved against it")
         self.conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            self.books = {uri: (book_id, cite) for book_id, uri, cite in
+            self.books = {uri: Book(book_id, cite) for book_id, uri, cite in
                           self.conn.execute("SELECT book_id, uri, cite_abbr FROM book")}
+            self.conn.execute("SELECT 1 FROM jst_verse LIMIT 1").fetchall()
             self.pages = {uri: (kind, title) for uri, kind, title in
                           self.conn.execute("SELECT uri, kind, title FROM page WHERE kind NOT IN ('chapter', 'section')")}
             self.build_id = (self.conn.execute("SELECT value FROM build_meta WHERE key = 'build_id'").fetchone()
@@ -160,35 +186,48 @@ class Scriptures:
     def close(self) -> None:
         self.conn.close()
 
-    def last_verse(self, book_id: int, chapter: int):
-        """The chapter's last verse number, 0 for a chapter without verses, None when there is no such chapter."""
-        key = (book_id, chapter)
+    def book(self, uri: str) -> Optional[Book]:
+        """The book a link's book URI names, or None: a book row of scripture.db (`/scriptures/nt/matt`), or a JST
+        book (`/scriptures/jst/jst-matt`): its Bible book's row read in JST numbering."""
+        if uri in self.books:
+            return self.books[uri]
+        bible = jst_bible_book(uri)
+        b = self.books.get(f"/scriptures/{bible[0]}/{bible[1]}") if bible and uri.count("/") == 3 else None
+        return Book(b.book_id, f"JST {b.cite}", jst=True) if b else None
+
+    def last_verse(self, book: Book, chapter: int):
+        """The chapter's last verse number, 0 for a chapter without verses, None when there is no such chapter. A JST
+        book's chapter is there when jst_verse has verses for it (its verses are numbered from 1 without gaps)."""
+        key = (book.book_id, book.jst, chapter)
         if key not in self._verses:
-            row = self.conn.execute("SELECT c.chapter_id, MAX(v.verse) FROM chapter c LEFT JOIN verse v USING "
-                                    "(chapter_id) WHERE c.book_id = ? AND c.number = ? GROUP BY c.chapter_id",
-                                    key).fetchone()
-            self._verses[key] = None if row is None else (row[1] or 0)
+            if book.jst:
+                row = self.conn.execute("SELECT MAX(verse) FROM jst_verse WHERE book_id = ? AND chapter = ?",
+                                        (book.book_id, chapter)).fetchone()
+                self._verses[key] = row[0]
+            else:
+                row = self.conn.execute("SELECT c.chapter_id, MAX(v.verse) FROM chapter c LEFT JOIN verse v USING "
+                                        "(chapter_id) WHERE c.book_id = ? AND c.number = ? GROUP BY c.chapter_id",
+                                        (book.book_id, chapter)).fetchone()
+                self._verses[key] = None if row is None else (row[1] or 0)
         return self._verses[key]
 
     def resolve(self, url: str, jst: bool = False) -> list[dict]:
         """The references a link names (see the module docstring), in the link's order. jst: the link's text calls
         it the Joseph Smith Translation (names_jst), so a Bible book's link is read in its JST book."""
         parts = urlsplit((url or "").strip())
-        path = re.sub(r"^/study(?=/)", "", parts.path).rstrip("/").lower()
+        path = re.sub(r"^/study(?=/)", "", RELATIVE.sub("/", parts.path)).rstrip("/").lower()
         if parts.scheme and parts.scheme not in ("http", "https"):
             path = ""
         m = PATH.match(path)
         if not m:
             return [{"unresolved": self._not_a_chapter(path)}]
         book_uri = f"/scriptures/{m.group('book')}"
-        linked = None
         volume, _, abbr = m.group("book").partition("/")
-        if jst and volume in BIBLE and "/" not in abbr:
-            linked, book_uri = book_uri, f"/scriptures/jst/jst-{abbr}"
-        book = self.books.get(book_uri)
+        if jst and volume in BIBLE_VOLUMES and "/" not in abbr:
+            book_uri = f"/scriptures/jst/jst-{abbr}"
+        book = self.book(book_uri)
         if book is None:
-            return [{"unresolved": self._missing_book(book_uri, linked, m.group("ch"))}]
-        book_id, cite = book
+            return [{"unresolved": self._missing_book(book_uri)}]
         try:
             query = query_parts(parts.query)
         except LinkError as e:
@@ -212,26 +251,26 @@ class Scriptures:
                     if c1 < c < c2:
                         wanted.append((c, None, None))
                     else:
-                        top = self.last_verse(book_id, c)
+                        top = self.last_verse(book, c)
                         wanted.append((c, v1 if c == c1 else 1, v2 if c == c2 else (top or v1)))
         if not wanted:
             wanted = [(c, None, None) for c in range(first, last + 1)]
-        return [self._item(book_id, cite, w) for w in wanted]
+        return [self._item(book, w) for w in wanted]
 
-    def _item(self, book_id: int, cite: str, wanted) -> dict:
+    def _item(self, book: Book, wanted) -> dict:
         if isinstance(wanted, LinkError):
             return {"unresolved": str(wanted)}
         chapter, a, b = wanted
-        top = self.last_verse(book_id, chapter)
+        cite, store = book.cite, "scripture.db's jst_verse" if book.jst else "scripture.db"
+        top = self.last_verse(book, chapter)
         if top is None:
-            return {"unresolved": f"{format_reference(cite, chapter)} is not in scripture.db"}
+            return {"unresolved": f"{format_reference(cite, chapter)} is not in {store}"}
         if a is None:
             return {"reference": format_reference(cite, chapter), "book": cite, "chapter": chapter,
                     "whole_chapter": True}
         if not 1 <= a <= b <= top:
             verses = f"verse {a} is not" if a == b else f"verses {a}–{b} are not all"
-            return {"unresolved": f"{verses} in {format_reference(cite, chapter)} "
-                                  f"({top} verses in scripture.db)"}
+            return {"unresolved": f"{verses} in {format_reference(cite, chapter)} ({top} verses in {store})"}
         return {"reference": format_reference(cite, chapter, a, b), "book": cite, "chapter": chapter,
                 "verse_start": a, "verse_end": b}
 
@@ -247,18 +286,20 @@ class Scriptures:
             if path in self.pages:
                 kind, title = self.pages[path]
                 return f"{title!r} ({path}) is a scripture page without verses ({kind.replace('_', ' ')})"
-            if path in self.books:
-                return f"{self.books[path][1]} ({path}) names a whole book, not a chapter"
+            if (book := self.book(path)) is not None:
+                return f"{book.cite} ({path}) names a whole book, not a chapter"
+            if rest.startswith("jst/jst-") and rest.count("/") == 1:
+                return self._missing_book(path)
         elif path == "/scriptures":
             return "the scriptures' contents page, not verses"
         return NOT_A_CHAPTER
 
-    def _missing_book(self, book_uri: str, linked, chapter: str) -> str:
-        reason = f"book {book_uri} is not in scripture.db"
+    def _missing_book(self, book_uri: str) -> str:
+        bible = jst_bible_book(book_uri)
+        if bible:
+            return (f"book /scriptures/{bible[0]}/{bible[1]} is not in scripture.db (the Joseph Smith Translation's "
+                    f"book {book_uri} is read in its jst_verse rows)")
         if book_uri.startswith("/scriptures/jst/"):
-            reason += ": the Joseph Smith Translation's books are not loaded yet"
-            if linked:
-                cite = self.books.get(linked, (None, linked))[1]
-                reason += (f" (the link is to {format_reference(cite, int(chapter))}; the text before it names the "
-                           "Joseph Smith Translation)")
-        return reason
+            return (f"{book_uri} is not a Joseph Smith Translation book: the JST's books are the Bible's "
+                    "(/scriptures/jst/jst-<Bible book>, e.g. /scriptures/jst/jst-matt)")
+        return f"book {book_uri} is not in scripture.db"

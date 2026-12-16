@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from config.teachings_books import BOOKS
-from tests.scripture_world import need_core_db, need_full_db, q, q1, run_script
+from tests.scripture_world import need_core_db, need_full_db, need_real_db, q, q1, run_script
 from tests.teachings_world import NELSON, TAYLOR, fetch_into, load_world
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -195,3 +195,43 @@ def _body(text, old, new):
     assert old in table[rid][1]
     table[rid] = ("T", table[rid][1].replace(old, new, 1))
     return rsc.stream(table)
+
+
+# The Joseph Smith Translation links of the real pages, read from the real teachings.db's raw layer (the stored
+# pages, whatever its built tables) and resolved as the build does (build_teachings.scripture_links); each expected
+# reference is the JST verses the link's text names, each in scripture.db's jst_verse.
+JST_PAGES = {
+    "teachings-joseph-smith/chapter-6": [("Joseph Smith Translation, Matthew 3:43–46", "JST Matt. 3:43–46")],
+    "teachings-joseph-smith/chapter-8": [("Joseph Smith Translation, Hebrews 7:3", "JST Heb. 7:3")],
+    "teachings-joseph-smith/chapter-47": [("Joseph Smith Translation of the Bible, Genesis 50:24–36",
+                                           "JST Gen. 50:24–36")],
+    # plain Bible links the text right before calls the Joseph Smith Translation ("[Joseph Smith Translation, <a>")
+    "teachings-of-presidents-of-the-church-joseph-fielding-smith/chapter-25-the-birth-of-jesus-christ-good-tidings-"
+    "of-great-joy": [("Matthew 3:24–26", "JST Matt. 3:24–26")],
+    "teachings-of-presidents-of-the-church-lorenzo-snow/chapter-8-search-me-o-god-and-know-my-heart": [
+        ("Exodus 32:12", "JST Ex. 32:12")],
+    "teachings-of-presidents-of-the-church-joseph-fielding-smith/chapter-12-the-oath-and-covenant-of-the-priesthood": [
+        ("Hebrews 7:3", "JST Heb. 7:3")],
+}
+
+
+def test_jst_links_of_the_stored_pages(scripture_copy):
+    from build_teachings import scripture_links
+    from config.teachings_books import LANG
+    from extractors import rsc
+    from extractors.teachings_content import check_page
+    from tests.test_teachings_store import FULL_TEACHINGS_DB
+    from utils.scripture_links import Scriptures
+    path = need_real_db(FULL_TEACHINGS_DB, "teachings db (SCI_TEST_TEACHINGS_DB)")
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    with Scriptures(str(scripture_copy)) as scriptures:
+        for slug, expected in JST_PAGES.items():
+            row = conn.execute("SELECT json FROM raw_latest WHERE endpoint = 'page' AND lang = ? AND identifier = ?",
+                               (LANG, f"/manual/{slug}")).fetchone()
+            assert row, f"/manual/{slug} is not stored"
+            page, problems = check_page(rsc.page(row[0]))
+            assert page is not None and not problems, problems
+            jst = [(text, ref.get("reference") or ref.get("unresolved")) for _, _, _, href, text, ref
+                   in scripture_links(page, scriptures) if "/jst/" in href or ref.get("book", "").startswith("JST ")]
+            assert jst == expected, slug
+    conn.close()

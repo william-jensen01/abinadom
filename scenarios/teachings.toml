@@ -218,6 +218,43 @@ checks = [
 ]
 
 [[scenario]]
+id = "teachings.get_verse.jst_matt_3_24"
+tool = "get_verse"
+source = "rendered page teachings-of-presidents-of-the-church-joseph-fielding-smith/chapter-25-the-birth-of-jesus-christ-good-tidings-of-great-joy ¶27: '[Joseph Smith Translation, <a href=/scriptures/nt/matt/3?id=p24-p26>Matthew 3:24–26</a>]' (KJV Matt. 3 has 17 verses; scripture.db jst_verse has JST Matt. 3:24–26, flag F); teachings.db block_scripture: the only passage linking JST Matt. 3:24"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "JST Matthew", chapter = 3, verse_start = 24 }
+checks = [
+  { type = "eq", path = "reference", value = "JST Matt. 3:24" },
+  { type = "eq", path = "teachings_total", value = 1 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para", "refs"], values = [["teachings-of-presidents-of-the-church-joseph-fielding-smith", 25, 27, ["JST Matt. 3:24"]]] },
+]
+
+[[scenario]]
+id = "teachings.get_verse.jst_heb_7_3"
+tool = "get_verse"
+source = "rendered pages: teachings-joseph-smith/chapter-8 ¶10 links /scriptures/jst/jst-heb/7?id=p3 ('Joseph Smith Translation, Hebrews 7:3'); teachings-of-presidents-of-the-church-joseph-fielding-smith/chapter-12-the-oath-and-covenant-of-the-priesthood ¶38 links /scriptures/nt/heb/7?id=p3 after '[Joseph Smith Translation,'; teachings.db block_scripture: the two passages linking JST Heb. 7:3"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "JST Hebrews", chapter = 7, verse_start = 3 }
+checks = [
+  { type = "eq", path = "teachings_total", value = 2 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para", "refs"], values = [["teachings-joseph-smith", 8, 10, ["JST Heb. 7:3"]], ["teachings-of-presidents-of-the-church-joseph-fielding-smith", 12, 38, ["JST Heb. 7:3"]]] },
+]
+
+[[scenario]]
+id = "teachings.get_verse.heb_7_3_not_jst"
+tool = "get_verse"
+source = "teachings.db block_scripture: teachings-joseph-smith/chapter-8 ¶29 links /scriptures/nt/heb/7?id=p3 (no JST named before it), the only passage linking KJV Heb. 7:3; the JST links of Heb. 7:3 (jst_heb_7_3) are listed on JST Heb. 7:3 only"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "Hebrews", chapter = 7, verse_start = 3 }
+checks = [
+  { type = "eq", path = "teachings_total", value = 1 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para", "refs"], values = [["teachings-joseph-smith", 8, 29, ["Heb. 7:3"]]] },
+]
+
+[[scenario]]
 id = "teachings.search.quote.01"
 tool = "search_teachings"
 measure = "teachings_quote"
