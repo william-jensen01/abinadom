@@ -128,6 +128,10 @@ def test_scripture_links(built):
                  "JOIN page p USING (page_id) WHERE p.uri = ? ORDER BY s.block_id, s.seq", (CH14,))
     assert (0, "D&C 107:22–24", "D&C", 107, 22, 24, None) in [r[1:] for r in rows]
     assert all((r[2] is None) == (r[7] is not None) for r in rows), "a row is resolved or has a reason"
+    # the link text as the page shows it, beside the reference it resolves to
+    texts = q(db, "SELECT s.link_text, s.reference FROM block_scripture s JOIN block k USING (block_id) "
+                  "JOIN page p USING (page_id) WHERE p.uri = ? AND s.reference = 'D&C 107:22–24'", (CH14,))
+    assert texts and all(t == "D&C 107:22–24" for t, _ in texts), texts
 
 
 def test_rebuild_is_identical(built, tmp_path):

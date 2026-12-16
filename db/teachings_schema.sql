@@ -90,8 +90,9 @@ CREATE TABLE note (
   reference_uris_json  TEXT NOT NULL,        -- referenceUris as served ([{type, href, text}]), [] when none
   links_json           TEXT NOT NULL,        -- every href in the note
   source_talk_id       INTEGER REFERENCES talk(talk_id),  -- the talk it resolves to (rules 1–5), NULL: none
-  source_method        TEXT,                 -- gc_link | conference_report | ensign | repeat_title | title_match
-                                             -- (several: "a+b")
+  source_method        TEXT,                 -- gc_link | conference_report | ensign | repeat_title | title_match,
+                                             -- "+"-joined when several ("a+b"); "+see_also": named only after
+                                             -- "see also"
   source_reason        TEXT,                 -- NULL when matched; none | ambiguous
   UNIQUE (page_id, key)
 );
@@ -132,6 +133,7 @@ CREATE TABLE block_scripture (
   seq            INTEGER NOT NULL,           -- order within the block
   note_id        INTEGER REFERENCES note(note_id),  -- the footnote the link is in; NULL: the block's own text
   href           TEXT NOT NULL,              -- as served
+  link_text      TEXT NOT NULL,              -- the link's text as the page shows it ("Alma 32:21", "verse 18")
   reference      TEXT,                       -- get_verse's form: "Isa. 60:1–3", "D&C 121"
   book           TEXT,                       -- scripture.db cite abbreviation, "Isa."
   chapter        INTEGER,

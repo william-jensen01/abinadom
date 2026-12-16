@@ -199,6 +199,7 @@ class Writer:
     def page(self, book_id: int, seq: int, page) -> None:
         from db.teachings_sources import resolve_page
         from extractors.teachings_content import embed_units
+        from loaders.shared_transforms import teachings_text     # the loader rebuilds embed_text with it
         page_id = self.insert("page", dict(book_id=book_id, seq=seq, uri=page.uri, slug=page.slug, kind=page.kind,
                                            chapter_number=page.chapter_number, title=page.title,
                                            title_number=page.title_number, seo_title=page.seo_title,
@@ -237,10 +238,11 @@ class Writer:
         for n in sorted(page.notes, key=lambda n: _note_order(n.key)):
             notes_on.setdefault(n.pid, []).append(n)
         for b in page.blocks:
-            hrefs = [(None, h) for h in b.scripture_hrefs]
-            hrefs += [(note_ids[n.key], h) for n in notes_on.get(b.data_aid, []) for h in n.scripture_hrefs]
+            hrefs = [(None, h, t) for h, t in zip(b.scripture_hrefs, b.scripture_texts, strict=True)]
+            hrefs += [(note_ids[n.key], h, t) for n in notes_on.get(b.data_aid, [])
+                      for h, t in zip(n.scripture_hrefs, n.scripture_texts, strict=True)]
             seq = 0
-            for note_id, href in hrefs:
+            for note_id, href, text in hrefs:
                 for ref in self.scriptures.resolve(href):
                     seq += 1
                     if "unresolved" in ref:
@@ -248,14 +250,14 @@ class Writer:
                         if len(self.unresolved_sample) < SAMPLE:
                             self.unresolved_sample.append(f"{page.where()} {b.data_aid} {href}: {ref['unresolved']}")
                     self.insert("block_scripture", dict(
-                        block_id=by_seq[b.seq], seq=seq, note_id=note_id, href=href,
+                        block_id=by_seq[b.seq], seq=seq, note_id=note_id, href=href, link_text=text,
                         reference=ref.get("reference"), book=ref.get("book"), chapter=ref.get("chapter"),
                         verse_start=ref.get("verse_start"), verse_end=ref.get("verse_end"),
                         unresolved=ref.get("unresolved")))
 
         for aid, blocks, text in embed_units(page.blocks):
             first = blocks[0]
-            embed_text = "\n".join(x for x in (f"{page.president}: {page.title}", first.subsection, text) if x)
+            embed_text = teachings_text(page.president, page.title, first.subsection, text)
             unit_id = self.insert("embed_unit", dict(
                 unit_key=f"{page.book}/{page.slug}/{aid}", page_id=page_id, block_id=by_seq[first.seq],
                 para=paras[aid], text=text, embed_text=embed_text, words=len(text.split())))

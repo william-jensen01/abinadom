@@ -209,6 +209,8 @@ class Block:
                                      # repeats (Nelson chapter 27 has two paragraphs with one data-aid)
     stanza: Optional[str]            # a poetry line's stanza, as the data-aid of the stanza's first line
     category: Tuple[str, ...]        # (page kind, region, section key, container, element): the decision's key
+    plain: str = ""                  # text without the footnote markers' numbers: what is embedded
+    scripture_texts: List[str] = field(default_factory=list)  # each a.scripture-ref's text, as scripture_hrefs
 
     @property
     def words(self) -> int:
@@ -227,6 +229,7 @@ class Note:
     reference_uris: List[dict]       # referenceUris as served ([{type, href, text}])
     scripture_hrefs: List[str]
     links: List[str]                 # every href in the note (cross-refs, scripture refs, plain links)
+    scripture_texts: List[str] = field(default_factory=list)  # each a.scripture-ref's text, as scripture_hrefs
 
 
 @dataclass
@@ -258,9 +261,11 @@ def collapse(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-def block_text(el: Tag) -> str:
+def block_text(el: Tag, markers: bool = True) -> str:
     """The rendered text of a block: its strings as served (no separators added), whitespace collapsed as a browser
-    does, <br> kept as a line break. Footnote markers carry no text (an empty <sup>), comments are not text."""
+    does, <br> kept as a line break; comments are not text. Footnote markers (a.note-ref) are an empty <sup> on most
+    pages, but carry their number on some (Joseph Smith, Lorenzo Snow: "dishonesty!6"): markers=False leaves that
+    text out."""
     parts: List[str] = []
 
     def walk(node):
@@ -272,6 +277,8 @@ def block_text(el: Tag) -> str:
             elif isinstance(child, Tag):
                 if child.name == "br":
                     parts.append("\n")
+                elif not markers and child.name == "a" and "note-ref" in (child.get("class") or []):
+                    continue
                 elif child.name not in NO_TEXT:
                     walk(child)
     walk(el)
@@ -341,7 +348,8 @@ def parse_note(key: str, fn: dict) -> Note:
                 data_aid=p.get("data-aid") if p else None, id=p.get("id") if p else None,
                 text=block_text(s), html=fn.get("text") or "", reference_uris=list(fn.get("referenceUris") or []),
                 scripture_hrefs=[a.get("href", "") for a in s.select("a.scripture-ref")],
-                links=[a.get("href", "") for a in s.find_all("a") if a.get("href")])
+                links=[a.get("href", "") for a in s.find_all("a") if a.get("href")],
+                scripture_texts=[block_text(a) for a in s.select("a.scripture-ref")])
 
 
 def _section_headings(el: Tag) -> Dict[str, Tag]:
@@ -351,6 +359,8 @@ def _section_headings(el: Tag) -> Dict[str, Tag]:
         if anc.name != "section":
             continue
         head = anc.find("header", recursive=False)
+        if head is None:
+            head = _orphan_header(anc)
         if head is None:
             continue
         for tag in ("h2", "h3", "h4"):
@@ -362,6 +372,16 @@ def _section_headings(el: Tag) -> Dict[str, Tag]:
                     if tn is not None:
                         found["h3-number"] = tn
     return found
+
+
+def _orphan_header(section: Tag) -> Optional[Tag]:
+    """The header of the section just before a section without one, when that section holds only its header: the
+    page split one subsection in two (Monson chapter 6 §5: the heading in one section, its paragraphs in the next)."""
+    prev = section.find_previous_sibling(True)
+    if prev is None or prev.name != "section":
+        return None
+    children = prev.find_all(True, recursive=False)
+    return children[0] if len(children) == 1 and children[0].name == "header" else None
 
 
 def parse_page(page: dict) -> Page:
@@ -460,7 +480,9 @@ def _block(el: Tag, seq: int, page: Page, top_header: Optional[Tag], where: str)
                  scripture_hrefs=[a.get("href", "") for a in el.select("a.scripture-ref")],
                  cross_ref_hrefs=[a.get("href", "") for a in el.select("a.cross-ref")],
                  decision=decision, unit=_unit(el, element, container), stanza=_stanza(el, element),
-                 category=(page.kind, region, section_key or "-", container, element))
+                 category=(page.kind, region, section_key or "-", container, element),
+                 plain=block_text(el, markers=False),
+                 scripture_texts=[block_text(a) for a in el.select("a.scripture-ref")])
 
 
 def _check_no_loose_text(root: BeautifulSoup, where: str) -> None:
@@ -491,17 +513,18 @@ def _stanza(el: Tag, element: str) -> Optional[str]:
 
 
 def embed_units(blocks: Iterable[Block]) -> List[Tuple[str, List[Block], str]]:
-    """The embedded paragraphs of a page: [(unit data-aid, its blocks, text)], in order. A poem's lines are joined by
-    line breaks (a blank line between stanzas), a table row's cells by a line break."""
+    """The embedded paragraphs of a page: [(unit data-aid, its blocks, text)], in order. The text is the blocks'
+    text without footnote marker numbers (Block.plain); a poem's lines are joined by line breaks (a blank line
+    between stanzas), a table row's cells by a line break."""
     units: Dict[str, List[Block]] = {}
     for b in blocks:
         if b.decision == EMBED:
             units.setdefault(b.unit, []).append(b)
     out = []
     for aid, bs in units.items():
-        text = bs[0].text
+        text = bs[0].plain
         for prev, b in zip(bs, bs[1:]):
-            text += ("\n\n" if b.stanza != prev.stanza else "\n") + b.text
+            text += ("\n\n" if b.stanza != prev.stanza else "\n") + b.plain
         out.append((aid, bs, text))
     return out
 

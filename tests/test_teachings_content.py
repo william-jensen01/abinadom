@@ -126,3 +126,30 @@ def test_html_comments_are_not_text():
                                         '</figcaption></figure> -->', 1)
     parsed, problems = check_page(page)
     assert problems == [] and [b.text for b in parsed.blocks] == [b.text for b in plain.blocks]
+
+
+def test_a_headerless_section_after_a_header_only_section_takes_its_heading():
+    # as on Monson chapter 6 §5: the subsection's header sits alone in one section, its paragraphs in the next
+    page = load(TAYLOR)
+    head = ('<h3 data-aid="128273944" id="title4">There are two priesthoods, namely the Melchizedek and Aaronic.</h3>\n'
+            '</header>\n')
+    assert page["body"].count(head) == 1
+    page["body"] = page["body"].replace(head, head + "</section>\n<section>\n")
+    parsed, problems = check_page(page)
+    assert problems == []
+    split = [b for b in parsed.blocks if b.data_aid == "128273945"]
+    assert [b.subsection for b in split] == ["There are two priesthoods, namely the Melchizedek and Aaronic."]
+    assert [b.subsection for b in parse_page(load(TAYLOR)).blocks] == [b.subsection for b in parsed.blocks]
+
+
+def test_footnote_marker_numbers_stay_in_the_text_but_are_not_embedded():
+    # Joseph Smith and Lorenzo Snow pages print the marker's number inside a.note-ref ("dishonesty!6")
+    page = load(TAYLOR)
+    empty = '<sup class="marker" data-value="1" aria-label="1"></sup>'
+    assert page["body"].count(empty) == 1
+    page["body"] = page["body"].replace(empty, '<sup class="marker" data-value="1" aria-label="1">1</sup>')
+    parsed = parse_page(page)
+    intro = next(b for b in parsed.blocks if b.data_aid == "128273935")
+    assert intro.text.endswith("God has revealed.1") and intro.plain.endswith("God has revealed.")
+    [(_, _, text)] = [u for u in embed_units(parsed.blocks) if u[0] == "128273935"]
+    assert text == intro.plain
