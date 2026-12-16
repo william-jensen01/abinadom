@@ -62,16 +62,16 @@ checks = [
 [[scenario]]
 id = "teachings.chapter.nelson_15_source"
 tool = "get_teachings_chapter"
-source = "rendered page russell-m-nelson/15-prayer: 69 paragraphs, 28 note markers; #p9 ('Prophets have long told us to pray humbly and frequently.') marks note 4, which links /general-conference/2003/04/sweet-power-of-prayer = core.55.db talk_metadata talk 6801 'Sweet Power of Prayer' (2003-04-05)"
+source = "rendered page russell-m-nelson/15-prayer: 69 paragraphs, 28 note markers; #p9 ('Prophets have long told us to pray humbly and frequently.') marks note 4, which links /general-conference/2003/04/sweet-power-of-prayer = core.55.db talk_metadata talk 6801 'Sweet Power of Prayer' (2003-04-05); talk ids in get_talk's form talk_<id>"
 known_fail = "teachings not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "Nelson", page = "15-prayer" }
 checks = [
   { type = "distinct", path = "blocks[].para", eq = 69 },
   { type = "len", path = "footnotes", eq = 28 },
-  { type = "subset", path = "footnotes", fields = ["marker", "talk_id"], values = [["4", 6801]] },
-  { type = "eq", path = "talks.6801.title", value = "Sweet Power of Prayer" },
-  { type = "eq", path = "talks.6801.date", value = "2003-04-05" },
+  { type = "subset", path = "footnotes", fields = ["marker", "talk_id"], values = [["4", "talk_6801"]] },
+  { type = "eq", path = "talks.talk_6801.title", value = "Sweet Power of Prayer" },
+  { type = "eq", path = "talks.talk_6801.date", value = "2003-04-05" },
 ]
 
 [[scenario]]
@@ -144,6 +144,31 @@ checks = [
 ]
 
 [[scenario]]
+id = "teachings.search.filter_kind_life_taylor"
+tool = "search_teachings"
+source = "the John Taylor life and ministry page has no h2 headings (section_key NULL in teachings.db); 41 of its paragraphs are embedded; kind finds them all"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Taylor", book = "John Taylor", kind = "life-and-ministry", alpha = 0.0, limit = 10 }
+checks = [
+  { type = "all", path = "results[].kind", op = "eq", value = "life-and-ministry", min_items = 5 },
+  { type = "eq", path = "total", value = 41 },
+]
+
+[[scenario]]
+id = "teachings.search.repeat_merged.nelson_1_33"
+tool = "search_teachings"
+source = "teachings.db: Nelson chapter 1 ¶33 (Teachings, #p_vJMhu, footnote to talk 8702) and ¶65 (Invitations and Promises, #p_v6QJD) hold the same text, found in no other paragraph"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Here is the great news of God’s plan: the very things that will make your mortal life the best it can be", book = "Nelson", alpha = 0.0, limit = 5 }
+checks = [
+  { type = "eq", path = "results[0].para", value = 33 },
+  { type = "eq", path = "results[0].source_talk.talk_id", value = "talk_8702" },
+  { type = "subset", path = "results[0].also_in", fields = ["section", "para"], values = [["Invitations and Promises", 65]] },
+]
+
+[[scenario]]
 id = "teachings.search.unknown_section"
 tool = "search_teachings"
 source = "section values are teachings.db section_key values; 'Videos' sections are media, never searchable"
@@ -181,15 +206,15 @@ checks = [
 [[scenario]]
 id = "teachings.get_verse.capped_dc_121_45"
 tool = "get_verse"
-source = "teachings.db: 32 passages link D&C 121:45 (text or footnotes, whole-chapter links included); get_verse lists 10, one per book in president order"
+source = "teachings.db block_scripture: 32 passages in 15 books link D&C 121:45 (text or footnotes, whole-chapter links included). 12 are the president's own words linking it in their text (Teachings sections): Joseph Smith ch10 ¶20, Woodruff ch4 ¶17, Grant ch11 ¶36, Lee ch10 ¶31 and ch20 ¶8, Benson ch17 ¶29 and ch24 ¶33, Hinckley ch18 ¶11, ¶13, ¶39, Nelson ch25 ¶52, ¶54. One per book newest first, round after round: the first round takes 7, the second Nelson ¶54, Hinckley ¶13, Benson ch24 ¶33"
 known_fail = "teachings not deployed to prod yet"
 known_fail_targets = ["prod"]
 args = { book = "D&C", chapter = 121, verse_start = 45 }
 checks = [
   { type = "eq", path = "teachings_total", value = 32 },
   { type = "len", path = "teachings", eq = 10 },
-  { type = "distinct", path = "teachings[].book", eq = 10 },
-  { type = "len", path = "teachings_by_book", ge = 10 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para"], values = [["teachings-joseph-smith", 10, 20], ["teachings-wilford-woodruff", 4, 17], ["teachings-heber-j-grant", 11, 36], ["teachings-harold-b-lee", 10, 31], ["teachings-of-presidents-of-the-church-ezra-taft-benson", 17, 29], ["teachings-of-presidents-of-the-church-ezra-taft-benson", 24, 33], ["teachings-of-presidents-of-the-church-gordon-b-hinckley", 18, 11], ["teachings-of-presidents-of-the-church-gordon-b-hinckley", 18, 13], ["teachings-of-presidents-of-the-church-russell-m-nelson", 25, 52], ["teachings-of-presidents-of-the-church-russell-m-nelson", 25, 54]] },
+  { type = "len", path = "teachings_by_book", eq = 15 },
 ]
 
 [[scenario]]
