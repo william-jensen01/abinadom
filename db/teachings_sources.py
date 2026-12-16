@@ -5,18 +5,22 @@ Facts only, by these rules and no others (a footnote that none of them resolves 
 1. `gc_link`: a link in the footnote to `/general-conference/YYYY/MM/<slug>` → the talk whose `talk_metadata.uri_gc`
    it is.
 2. `conference_report`: "Conference Report, Apr.|Oct. YYYY, PAGE" → that conference (Publication 'Conference Report',
-   Year, Annual A/S) → the talk of the book's president whose page range holds PAGE.
+   Year, Annual A/S) → the talk of the book's president whose page range holds PAGE (the cited start page; where two
+   talks hold it, the one whose range holds every cited page).
 3. `ensign`: "Ensign|Liahona, Mon. YYYY, PAGE" → the conference whose issue that is (IssueDate's month, Publication
-   Ensign/Liahona) → the talk of the book's president whose page range holds PAGE. Ensign-era rows carry only a start
-   page: a talk runs to the next talk's start page.
+   Ensign/Liahona) → the talk of the book's president whose page range holds PAGE, as in rule 2. Ensign-era rows
+   carry only a start page: a talk runs to the next talk's start page.
 4. `repeat_title`: a short repeat citation `“Title,” PAGE.` → the talk an earlier footnote of the same page resolved,
-   whose full citation names the same title.
+   whose full citation names the same title (in the part of that footnote that names the talk: before its "see
+   also", or after it for a "+see_also" match).
 5. `title_match`: where rule 2 or 3 names several talks for one citation, or none while the cited pages reach the
    start of the conference's (issue's) last talk, whose end page core does not hold: the talk of the book's
    president in that same conference (issue) whose title equals a title the footnote quotes (curly and straight quotes,
    capitals, whitespace and trailing punctuation ignored). Exactly one such talk, or the citation names none.
 
-A footnote whose citations resolve to two different talks gives none (never guess). A paragraph gets the talk of its
+A footnote whose citations resolve to two different talks gives none (never guess). A talk named only after the
+footnote's first "see also", where the part before it neither quotes the talk's title nor cites a Conference Report,
+is recorded with "+see_also" after its rules (the excerpt's own source is another work). A paragraph gets the talk of its
 own footnote (its last marker, the one that ends the excerpt); a Teachings paragraph without a footnote takes the
 next footnote in the same subsection (a footnote ends a multi-paragraph excerpt).
 
@@ -26,6 +30,8 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
+
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 import db
 from extractors.teachings_content import Block, Note, Page
@@ -62,6 +68,7 @@ ISSUE = re.compile(r"\b(?:Ensign|Liahona|Ensign or Liahona),\s*(" + "|".join(MON
 # a short repeat citation: only a quoted title and a page (range)
 REPEAT = re.compile(r"(?:See |In )?“([^”]+?),?”\s*(\d+)(?:[–-]\d+)?\.?")
 TITLE_IN_FULL = re.compile(r"“([^”]+?),?”")
+SEE_ALSO = re.compile(r"\bsee also\b", re.I)
 
 # Paragraphs that inherit the next footnote (rule "a footnote ends a multi-paragraph excerpt"): prose of the
 # Teachings sections, outside figures (study boxes, captions).
@@ -148,7 +155,8 @@ class TalkIndex:
 class NoteSource:
     key: str
     talk_id: Optional[int]
-    method: Optional[str]          # gc_link | conference_report | ensign | repeat_title | title_match ("+": several)
+    method: Optional[str]          # gc_link | conference_report | ensign | repeat_title | title_match ("+": several;
+                                   # "+see_also": named only after "see also")
     found: Dict[int, List[str]] = field(default_factory=dict)  # every talk a rule named → the rules naming it
     reason: Optional[str] = None   # why no talk: none | ambiguous
 
@@ -163,38 +171,76 @@ class BlockSource:
 
 
 def match_note(note: Note, book: str, index: TalkIndex, title_match: bool = True) -> NoteSource:
-    """Rules 1–3 and 5 on one footnote (rule 4 needs the page: resolve_page). title_match=False leaves rule 5 out."""
+    """Rules 1–3 and 5 on one footnote (rule 4 needs the page: resolve_page). title_match=False leaves rule 5 out.
+
+    A talk named only after the footnote's first "see also" gets "+see_also" after its rules in the method, unless
+    the part before it quotes the talk's title or cites a Conference Report (the same sermon in another
+    publication): the excerpt's own source is another work, the talk a further place to read it."""
     speakers = index.president_ids(book)
     found: Dict[int, List[str]] = {}
+    in_see_also: Dict[int, List[bool]] = {}     # talk → for each citation naming it, whether it follows "see also"
+
+    def name(tid: int, rule: str, after: bool) -> None:
+        found.setdefault(tid, []).append(rule)
+        in_see_also.setdefault(tid, []).append(after)
+
+    after_links = _links_after_see_also(note)
     hrefs = note.links + [u.get("href", "") for u in note.reference_uris]
     for href in hrefs:
         m = GC_LINK.search(href or "")
         if m:
             tid = index.by_uri.get("/general-conference/{}/{}/{}".format(*m.groups()).rstrip("/"))
             if tid is not None:
-                found.setdefault(tid, []).append("gc_link")
-    citations = []    # (rule, conference key, first page, last page)
+                name(tid, "gc_link", href in after_links)
+    see_also = SEE_ALSO.search(note.text)
+    cut = see_also.start() if see_also else len(note.text)
+    citations = []    # (rule, conference key, first page, last page, after "see also")
     for m in CONFERENCE_REPORT.finditer(note.text):
         key = ("Conference Report", (int(m.group(2)), "A" if m.group(1) == "Apr" else "S"))
-        citations.append(("conference_report", key, *_pages(m.group(3), m.group(4))))
+        citations.append(("conference_report", key, *_pages(m.group(3), m.group(4)), m.start() >= cut))
     for m in ISSUE.finditer(note.text):
         key = ("issue", f"{m.group(2)}-{MONTHS[m.group(1)]:02d}")
-        citations.append(("ensign", key, *_pages(m.group(3), m.group(4))))
+        citations.append(("ensign", key, *_pages(m.group(3), m.group(4)), m.start() >= cut))
     titles = {title_norm(t) for t in TITLE_IN_FULL.findall(note.text)} if title_match else set()
-    for rule, key, first, last in citations:
-        talks = index.talks_at(key, first, last, speakers)
+    titles_before = {title_norm(t) for t in TITLE_IN_FULL.findall(note.text[:cut])}
+    for rule, key, first, last, after in citations:
+        talks = index.talks_at(key, first, first, speakers)          # the talk holding the cited start page
+        if len(talks) > 1:                                           # two talks hold it: the one holding the range
+            whole = [t for t in talks if t in index.talks_at(key, first, last, speakers)]
+            talks = whole if len(whole) == 1 else talks
         open_from = index.open_from.get(key)
         if titles and (len(talks) > 1 or (not talks and open_from is not None and last >= open_from)):
             named = index.titled(key, titles, speakers)
             if len(named) == 1:
                 talks, rule = named, "title_match"
+                after = after or _title_of(index, named[0]) not in titles_before   # the title it matched
         for tid in talks:
-            found.setdefault(tid, []).append(rule)
+            name(tid, rule, after)
     found = {tid: sorted(set(rules)) for tid, rules in found.items()}
     if len(found) == 1:
         tid, rules = next(iter(found.items()))
+        before = note.text[:cut]
+        if see_also and all(in_see_also[tid]) and _title_of(index, tid) not in titles_before \
+                and not CONFERENCE_REPORT.search(before):
+            rules = rules + ["see_also"]
         return NoteSource(note.key, tid, "+".join(rules), found)
     return NoteSource(note.key, None, None, found, "ambiguous" if found else "none")
+
+
+def _title_of(index: TalkIndex, tid: int) -> str:
+    return title_norm(index.talks[tid]["title"] or "")
+
+
+def _links_after_see_also(note: Note) -> Set[str]:
+    """The hrefs of the note's links that come after its first "see also" (none without one)."""
+    soup = BeautifulSoup(note.html or "", "html.parser")
+    text, after = "", set()
+    for node in soup.descendants:
+        if isinstance(node, NavigableString) and not isinstance(node, Comment):
+            text += str(node)
+        elif isinstance(node, Tag) and node.name == "a" and node.get("href") and SEE_ALSO.search(text):
+            after.add(node["href"])
+    return after
 
 
 def resolve_page(page: Page, index: TalkIndex, title_match: bool = True
@@ -211,7 +257,7 @@ def resolve_page(page: Page, index: TalkIndex, title_match: bool = True
             if earlier is not None:
                 src = NoteSource(note.key, earlier.talk_id, "repeat_title", {earlier.talk_id: ["repeat_title"]})
         if src.talk_id is not None and src.method != "repeat_title" and not rep:
-            for t in TITLE_IN_FULL.findall(note.text):
+            for t in TITLE_IN_FULL.findall(_cited_part(note.text, src.method)):
                 titles.setdefault(_title_key(t), src)
         notes[note.key] = src
 
@@ -241,6 +287,15 @@ def resolve_page(page: Page, index: TalkIndex, title_match: bool = True
                 blocks[p.data_aid] = BlockSource(p.data_aid, ns.talk_id, ns.method, ns.key, "next_note")
         pending = []
     return notes, blocks
+
+
+def _cited_part(text: str, method: str) -> str:
+    """The part of a footnote that names its talk: after its first "see also" for a "+see_also" match, else before
+    it (the other part cites other works, whose titles a repeat citation must not take)."""
+    m = SEE_ALSO.search(text)
+    if m is None:
+        return text
+    return text[m.start():] if method.endswith("see_also") else text[:m.start()]
 
 
 def _pages(first: str, last: Optional[str]) -> Tuple[int, int]:

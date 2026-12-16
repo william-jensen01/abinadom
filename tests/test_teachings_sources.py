@@ -76,9 +76,9 @@ def test_rule_5_title_of_the_issues_last_talk(index):
     assert {b.talk_id for b in blocks.values()} == {4274}
 
 
-def _note(text, links=()):
+def _note(text, links=(), html=""):
     from extractors.teachings_content import Note
-    return Note(key="note1", marker="1.", pid="x", data_aid=None, id=None, text=text, html="", reference_uris=[],
+    return Note(key="note1", marker="1.", pid="x", data_aid=None, id=None, text=text, html=html, reference_uris=[],
                 scripture_hrefs=[], links=list(links))
 
 
@@ -110,3 +110,54 @@ def test_rule_5_needs_the_title_and_the_president(index):
     assert (src.talk_id, src.method) == (4250, "ensign")
     assert title_norm(" “Come unto Christ,  and Be Perfected in Him”. ") == title_norm("come unto christ, and be "
                                                                                      "perfected in him")
+
+
+HUNTER = "teachings-of-presidents-of-the-church-howard-w-hunter"
+BENSON = "teachings-of-presidents-of-the-church-ezra-taft-benson"
+
+
+def test_the_cited_start_page_finds_the_talk(index):
+    from db.teachings_sources import match_note
+    # fact (George Albert Smith chapter 6, note2): core holds talk 270 as pages 152–153; the citation runs to 154
+    src = match_note(_note("In Conference Report, Oct. 1946, 153–54."), "teachings-george-albert-smith", index)
+    assert (src.talk_id, src.method) == (270, "conference_report")
+    assert index.talks[270]["title"] == "Closing Address" and index.talks[270]["speaker"] == "George Albert Smith"
+
+
+def test_the_cited_range_chooses_between_two_talks_on_the_start_page(index):
+    from db.teachings_sources import match_note
+    # fact: Ensign or Liahona May 2016 page 86 ends Monson's priesthood session talk (8171) and starts “Choices”
+    # (8172): the start page alone names both, a range past page 86 only “Choices”
+    assert match_note(_note("Ensign or Liahona, May 2016, 86."), MONSON, index, title_match=False).reason == "ambiguous"
+    src = match_note(_note("Ensign or Liahona, May 2016, 86–87."), MONSON, index)
+    assert (src.talk_id, src.method) == (8172, "ensign")
+
+
+def test_a_talk_named_only_after_see_also_is_marked(index):
+    from db.teachings_sources import match_note
+    # facts: Hunter chapter 9 note2 (a compilation, then the talk); Monson's life and ministry note81 (a news
+    # article, then the talk by its link)
+    src = match_note(_note("The Teachings of Howard W. Hunter, ed. Clyde J. Williams (1997), 105; see also "
+                           "Conference Report, Apr. 1964, 35."), HUNTER, index)
+    assert (src.talk_id, src.method) == (1322, "conference_report+see_also")
+    html = ('<p>In “<a class="cross-ref" href="/ensign/1990/11/news-of-the-church/toronto-temple-dedicated?lang=eng'
+            '&amp;id=p9#p9">Toronto Temple Dedicated</a>,” <cite>Ensign,</cite> Nov. 1990, 104–5; see also Thomas'
+            '&#xa0;S. Monson, “<a class="cross-ref" href="/general-conference/1990/10/days-never-to-be-forgotten?lang'
+            '=eng">Days Never to Be Forgotten</a>,” <cite>Ensign,</cite> Nov. 1990, 67–70.</p>')
+    note = _note("In “Toronto Temple Dedicated,” Ensign, Nov. 1990, 104–5; see also Thomas S. Monson, “Days Never "
+                 "to Be Forgotten,” Ensign, Nov. 1990, 67–70.",
+                 links=["/ensign/1990/11/news-of-the-church/toronto-temple-dedicated?lang=eng&id=p9#p9",
+                        "/general-conference/1990/10/days-never-to-be-forgotten?lang=eng"], html=html)
+    src = match_note(note, MONSON, index)
+    assert src.talk_id == 4949 and src.method.endswith("+see_also") and "gc_link" in src.method
+
+
+def test_see_also_of_the_same_sermon_is_not_marked(index):
+    from db.teachings_sources import match_note
+    # a Conference Report before "see also" (Benson chapter 1 note5), or the talk's own title (Hinckley chapter 10
+    # note13): the same sermon in another publication
+    src = match_note(_note("In Conference Report, Apr. 1988, 3; see also Ensign, May 1988, 4."), BENSON, index)
+    assert (src.talk_id, src.method) == (4550, "ensign")
+    src = match_note(_note("“The Marriage That Endures,” Ensign, July 2003, 6–7; see also Ensign, May 1974, 24."),
+                     "teachings-of-presidents-of-the-church-gordon-b-hinckley", index)
+    assert (src.talk_id, src.method) == (2455, "ensign")
