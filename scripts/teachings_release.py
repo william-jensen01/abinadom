@@ -32,10 +32,7 @@ TAG = re.compile(r"teachings-(?P<date>\d{8})-(?P<id>[0-9a-f]{8})")
 
 
 def build_id_of(conn) -> str:
-    try:
-        from build_teachings import build_id_of
-    except ImportError:
-        raise FetchError("scripts/build_teachings.py does not exist yet: teachings.db cannot be built or checked")
+    from build_teachings import build_id_of     # imported when needed: it loads the page parser
     return build_id_of(conn)
 
 

@@ -53,10 +53,60 @@ def test_general_conference_link(index):
 
 def test_never_guesses(index):
     # “The Power of the Word,” Ensign, May 1986, 79–80: the issue's last talk, whose end page core does not hold; the
-    # talk before it ends on page 79 and is the president's too. No rule names one talk: no source.
-    page, notes, blocks = resolved(
-        "teachings-of-presidents-of-the-church-ezra-taft-benson__chapter-8-the-power-of-the-word", index)
+    # talk before it ends on page 79 and is the president's too. Rules 1–4 name no talk.
+    page = parse_page(json.loads((FIXTURES / "teachings-of-presidents-of-the-church-ezra-taft-benson__chapter-8-the-"
+                                              "power-of-the-word.json").read_text(encoding="utf-8")))
+    from db.teachings_sources import resolve_page
+    notes, blocks = resolve_page(page, index, title_match=False)
     assert all(n.talk_id is None for n in notes.values()) and blocks == {}
     # John Taylor (died 1887) has no talk in core's conference years
     page, notes, blocks = resolved("teachings-john-taylor__chapter-14", index)
     assert blocks == {} and index.president_ids("teachings-john-taylor") == set()
+
+
+def test_rule_5_title_of_the_issues_last_talk(index):
+    # the same footnote: the cited pages reach the issue's last talk (no end page in core): the president's talk of
+    # that issue titled “The Power of the Word” is talk 4274; the repeats “…,” 80–81. follow it (rule 4)
+    page, notes, blocks = resolved(
+        "teachings-of-presidents-of-the-church-ezra-taft-benson__chapter-8-the-power-of-the-word", index)
+    assert (notes["note2"].talk_id, notes["note2"].method) == (4274, "title_match")
+    assert index.talks[4274]["title"] == "The Power of the Word" and index.talks[4274]["date"] == "1986-04-04"
+    assert index.talks[4274]["speaker"] == "Ezra Taft Benson"
+    assert [notes[k].method for k in ("note3", "note4", "note5")] == ["repeat_title"] * 3
+    assert {b.talk_id for b in blocks.values()} == {4274}
+
+
+def _note(text, links=()):
+    from extractors.teachings_content import Note
+    return Note(key="note1", marker="1.", pid="x", data_aid=None, id=None, text=text, html="", reference_uris=[],
+                scripture_hrefs=[], links=list(links))
+
+
+MONSON = "teachings-of-presidents-of-the-church-thomas-s-monson"
+
+
+def test_rule_5_picks_one_of_two_talks_on_the_cited_page_by_title(index):
+    from db.teachings_sources import match_note
+    # fact (Monson chapter 5, note13): Ensign or Liahona, May 2016, page 86 holds the end of Monson's priesthood
+    # session talk (8171) and the start of “Choices” (8172): rule 3 names both, the quoted title one
+    note = _note("“Choices,” Ensign or Liahona, May 2016, 86.")
+    assert match_note(note, MONSON, index, title_match=False).found == {8171: ["ensign"], 8172: ["ensign"]}
+    src = match_note(note, MONSON, index)
+    assert (src.talk_id, src.method) == (8172, "title_match") and index.talks[8172]["title"] == "Choices"
+
+
+def test_rule_5_needs_the_title_and_the_president(index):
+    from db.teachings_sources import match_note, title_norm
+    # a title no talk of the president in that issue has: still ambiguous
+    src = match_note(_note("“Something Else,” Ensign or Liahona, May 2016, 86."), MONSON, index)
+    assert (src.talk_id, src.reason) == (None, "ambiguous")
+    # the right title in another book: the president of that book gave no such talk
+    src = match_note(_note("“Choices,” Ensign or Liahona, May 2016, 86."),
+                     "teachings-of-presidents-of-the-church-gordon-b-hinckley", index)
+    assert src.talk_id is None
+    # rule 3 names one talk: rule 5 does not apply, whatever the quoted title (page 4 is Benson's talk 4250)
+    src = match_note(_note("“The Power of the Word,” Ensign, May 1986, 4."),
+                     "teachings-of-presidents-of-the-church-ezra-taft-benson", index)
+    assert (src.talk_id, src.method) == (4250, "ensign")
+    assert title_norm(" “Come unto Christ,  and Be Perfected in Him”. ") == title_norm("come unto christ, and be "
+                                                                                     "perfected in him")

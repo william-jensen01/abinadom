@@ -11,6 +11,10 @@ Facts only, by these rules and no others (a footnote that none of them resolves 
    page: a talk runs to the next talk's start page.
 4. `repeat_title`: a short repeat citation `“Title,” PAGE.` → the talk an earlier footnote of the same page resolved,
    whose full citation names the same title.
+5. `title_match`: where rule 2 or 3 names several talks for one citation, or none while the cited pages reach the
+   start of the conference's (issue's) last talk, whose end page core does not hold: the talk of the book's
+   president in that same conference (issue) whose title equals a title the footnote quotes (curly and straight quotes,
+   capitals, whitespace and trailing punctuation ignored). Exactly one such talk, or the citation names none.
 
 A footnote whose citations resolve to two different talks gives none (never guess). A paragraph gets the talk of its
 own footnote (its last marker, the one that ends the excerpt); a Teachings paragraph without a footnote takes the
@@ -85,6 +89,9 @@ class TalkIndex:
                 self.speaker_ids.setdefault((given, last), set()).add(sid)
             # (Publication, key) → [(start, end, talk_id)] by start page; key = (year, 'A'|'S') or 'YYYY-MM'
             self.ranges: Dict[Tuple[str, object], List[Tuple[int, int, int]]] = {}
+            self.uri_of: Dict[int, str] = {}
+            for uri, tid in sorted(self.by_uri.items()):
+                self.uri_of.setdefault(tid, uri)
             rows = conn.execute(
                 "SELECT c.Publication, c.Year, c.Annual, c.IssueDate, ct.StartPageNum, ct.EndPageNum, ct.TalkID "
                 "FROM conference_talk ct JOIN conf_session s ON s.ID = ct.SessionID "
@@ -92,13 +99,22 @@ class TalkIndex:
         finally:
             conn.close()
         grouped: Dict[Tuple[str, object], List[Tuple[int, Optional[int], int]]] = {}
+        # (Publication, key) → every talk of that conference (issue), with or without page numbers (rule 5)
+        self.in_key: Dict[Tuple[str, object], Set[int]] = {}
+        # (Publication, key) → the start page of its last talk, when core holds no end page for it (rule 5)
+        self.open_from: Dict[Tuple[str, object], int] = {}
         for pub, year, annual, issue, start, end, tid in rows:
+            key = (pub, (int(year), annual)) if pub == "Conference Report" else ("issue", str(issue)[:7])
+            if tid in self.talks:
+                self.in_key.setdefault(key, set()).add(tid)
             if not str(start or "").isdigit():
                 continue
-            key = (pub, (int(year), annual)) if pub == "Conference Report" else ("issue", str(issue)[:7])
             grouped.setdefault(key, []).append((int(start), int(end) if str(end or "").isdigit() else None, tid))
         for key, talks in grouped.items():
             talks.sort()
+            last_start, last_end, _ = talks[-1]
+            if last_end is None or last_end <= last_start:
+                self.open_from[key] = last_start
             filled = []
             for i, (start, end, tid) in enumerate(talks):
                 if key[0] == "issue":   # Ensign/Liahona: a talk runs to the next talk's start page
@@ -122,12 +138,17 @@ class TalkIndex:
         return [tid for start, end, tid in self.ranges.get(key, [])
                 if start <= first and last <= end and self.talks[tid]["speaker_id"] in speakers]
 
+    def titled(self, key: Tuple[str, object], titles: Set[str], speakers: Set[int]) -> List[int]:
+        """The president's talks of that conference (issue) whose normalized title is one of `titles`."""
+        return sorted(tid for tid in self.in_key.get(key, ()) if self.talks[tid]["speaker_id"] in speakers
+                      and title_norm(self.talks[tid]["title"] or "") in titles)
+
 
 @dataclass
 class NoteSource:
     key: str
     talk_id: Optional[int]
-    method: Optional[str]          # gc_link | conference_report | ensign | repeat_title (several joined by "+")
+    method: Optional[str]          # gc_link | conference_report | ensign | repeat_title | title_match ("+": several)
     found: Dict[int, List[str]] = field(default_factory=dict)  # every talk a rule named → the rules naming it
     reason: Optional[str] = None   # why no talk: none | ambiguous
 
@@ -141,8 +162,8 @@ class BlockSource:
     via: str                       # "note" (its own) or "next_note" (inherited)
 
 
-def match_note(note: Note, book: str, index: TalkIndex) -> NoteSource:
-    """Rules 1–3 on one footnote (rule 4 needs the page: resolve_page)."""
+def match_note(note: Note, book: str, index: TalkIndex, title_match: bool = True) -> NoteSource:
+    """Rules 1–3 and 5 on one footnote (rule 4 needs the page: resolve_page). title_match=False leaves rule 5 out."""
     speakers = index.president_ids(book)
     found: Dict[int, List[str]] = {}
     hrefs = note.links + [u.get("href", "") for u in note.reference_uris]
@@ -152,14 +173,23 @@ def match_note(note: Note, book: str, index: TalkIndex) -> NoteSource:
             tid = index.by_uri.get("/general-conference/{}/{}/{}".format(*m.groups()).rstrip("/"))
             if tid is not None:
                 found.setdefault(tid, []).append("gc_link")
+    citations = []    # (rule, conference key, first page, last page)
     for m in CONFERENCE_REPORT.finditer(note.text):
         key = ("Conference Report", (int(m.group(2)), "A" if m.group(1) == "Apr" else "S"))
-        for tid in index.talks_at(key, *_pages(m.group(3), m.group(4)), speakers):
-            found.setdefault(tid, []).append("conference_report")
+        citations.append(("conference_report", key, *_pages(m.group(3), m.group(4))))
     for m in ISSUE.finditer(note.text):
         key = ("issue", f"{m.group(2)}-{MONTHS[m.group(1)]:02d}")
-        for tid in index.talks_at(key, *_pages(m.group(3), m.group(4)), speakers):
-            found.setdefault(tid, []).append("ensign")
+        citations.append(("ensign", key, *_pages(m.group(3), m.group(4))))
+    titles = {title_norm(t) for t in TITLE_IN_FULL.findall(note.text)} if title_match else set()
+    for rule, key, first, last in citations:
+        talks = index.talks_at(key, first, last, speakers)
+        open_from = index.open_from.get(key)
+        if titles and (len(talks) > 1 or (not talks and open_from is not None and last >= open_from)):
+            named = index.titled(key, titles, speakers)
+            if len(named) == 1:
+                talks, rule = named, "title_match"
+        for tid in talks:
+            found.setdefault(tid, []).append(rule)
     found = {tid: sorted(set(rules)) for tid, rules in found.items()}
     if len(found) == 1:
         tid, rules = next(iter(found.items()))
@@ -167,13 +197,14 @@ def match_note(note: Note, book: str, index: TalkIndex) -> NoteSource:
     return NoteSource(note.key, None, None, found, "ambiguous" if found else "none")
 
 
-def resolve_page(page: Page, index: TalkIndex) -> Tuple[Dict[str, NoteSource], Dict[str, BlockSource]]:
-    """Every footnote's talk (rules 1–4) and every block's talk on one page: (by note key, by block data-aid)."""
+def resolve_page(page: Page, index: TalkIndex, title_match: bool = True
+                 ) -> Tuple[Dict[str, NoteSource], Dict[str, BlockSource]]:
+    """Every footnote's talk (rules 1–5) and every block's talk on one page: (by note key, by block data-aid)."""
     notes: Dict[str, NoteSource] = {}
     titles: Dict[str, NoteSource] = {}       # a full citation's title → its resolved source, in page order
     order = sorted(page.notes, key=_note_number)
     for note in order:
-        src = match_note(note, page.book, index)
+        src = match_note(note, page.book, index, title_match)
         rep = REPEAT.fullmatch(note.text.strip())
         if src.talk_id is None and src.reason == "none" and rep:
             earlier = titles.get(_title_key(rep.group(1)))
@@ -233,3 +264,13 @@ def _note_number(note: Note) -> Tuple[int, str]:
 
 def _title_key(title: str) -> str:
     return re.sub(r"\s+", " ", title).strip(" ,").lower()
+
+
+QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
+
+
+def title_norm(title: str) -> str:
+    """A title for rule 5's comparison: quotes straightened, capitals, whitespace runs and the trailing punctuation
+    and quotes ignored."""
+    t = re.sub(r"\s+", " ", title.translate(QUOTES)).strip().lower()
+    return re.sub(r"[\s.,;:!?'\"]+$", "", t).lstrip("'\" ")

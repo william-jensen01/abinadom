@@ -21,10 +21,10 @@ hymns       fetch_hymns.py, then build_hymns.py (links are resolved against scri
             --from-release, hymns_release.py install instead: the built hymns.db from the newest hymns-* GitHub
             release (or TAG), no Church API requests; run plain `hymns` after it to add songs published since.
             --force (with --from-release only) replaces a hymns.db with another build_id.
-teachings   fetch_teachings.py, then build_teachings.py (stops after the fetch, failing, while build_teachings.py does
-            not exist yet). With --from-release, teachings_release.py install instead: the built teachings.db from the
-            newest teachings-* GitHub release (or TAG), no Church requests. --force (with --from-release only)
-            replaces a teachings.db with another build_id.
+teachings   fetch_teachings.py, then build_teachings.py (footnotes are matched to core.<N>.db's talks and scripture
+            links resolved against scripture.db, so set those up first). With --from-release, teachings_release.py
+            install instead: the built teachings.db from the newest teachings-* GitHub release (or TAG), no Church
+            requests. --force (with --from-release only) replaces a teachings.db with another build_id.
 
 Each step runs as its own script with this process's environment; a failed step stops the run with its exit code.
 """

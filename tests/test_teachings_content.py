@@ -24,7 +24,7 @@ def load(name):
     return json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("*.json")))
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("*__*.json")))
 def test_every_fixture_page_passes_the_build_checks(name):
     parsed, problems = check_page(load(name))
     assert problems == []
@@ -102,3 +102,27 @@ def test_the_checks_catch_dropped_text_and_detached_notes():
     moved["associatedContent"]["footnotes"]["note2"]["pid"] = "128273938"   # a paragraph without its marker
     assert check_notes_attached(parse_page(moved)) == [
         "teachings-john-taylor/chapter-14: note2 pid 128273938 (p) has no marker for it"]
+
+
+def test_a_repeated_data_aid_keeps_two_units_and_a_note_on_it_fails():
+    # fact: Nelson chapter 27 has two paragraphs with data-aid 173725740 (ids p_dGGcr, p_xRF2H)
+    page = load(TAYLOR)
+    page["body"] = page["body"].replace('data-aid="128273938"', 'data-aid="128273937"', 1)
+    parsed = parse_page(page)
+    twins = [b for b in parsed.blocks if b.data_aid == "128273937"]
+    assert len(twins) == 2 and [b.unit for b in twins] == [f"128273937#{b.id}" for b in twins]
+    assert sum(1 for aid, bs, t in embed_units(parsed.blocks) if aid.startswith("128273937")) == 2
+    assert check_text_complete(page, parsed) == []
+    page["associatedContent"]["footnotes"]["note2"]["pid"] = "128273937"
+    assert "note2 pid 128273937 names 2 blocks" in " ".join(check_notes_attached(parse_page(page)))
+
+
+def test_html_comments_are_not_text():
+    # fact: 25 Lorenzo Snow pages carry commented-out image captions
+    page = load(TAYLOR)
+    plain = parse_page(page)
+    page["body"] = page["body"].replace('<div class="body-block">', '<div class="body-block"><!-- <figure class='
+                                        '"image"><figcaption><p data-aid="1" id="figure1_p1">A caption</p>'
+                                        '</figcaption></figure> -->', 1)
+    parsed, problems = check_page(page)
+    assert problems == [] and [b.text for b in parsed.blocks] == [b.text for b in plain.blocks]

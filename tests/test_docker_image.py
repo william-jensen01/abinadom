@@ -27,7 +27,8 @@ RUNNABLE = ["build.py", "fetch.py", "fetch_scriptures.py", "build_scriptures.py"
             "run_scripture_pipeline.py", "verify_weaviate_pipeline.py", "verify_weaviate_scripture.py",
             "field_coverage.py", "process_topics.py", "db_schema_extractor.py", "setup_data.py",
             "fetch_talk_metadata.py", "scripture_release.py", "fetch_hymns.py", "build_hymns.py", "hymns_release.py",
-            "run_hymns_pipeline.py", "seed_embedding_cache.py", "fetch_teachings.py", "teachings_release.py"]
+            "run_hymns_pipeline.py", "seed_embedding_cache.py", "fetch_teachings.py", "build_teachings.py",
+            "teachings_release.py"]
 NEVER = re.compile(r"(\.db|\.db-shm|\.db-wal|\.sqlite)$|^\.env$|(^|/)\.env$|^data/|^db/sci/|^\.git/|^\.goal/")
 NOT_IN_SERVER = re.compile(r"^(scripts|db/one-off-migration|api|process_topic_talks|tests|docs|data|benchmark|"
                            r"\.planning|tasks|output)/|^(?!skills/).*\.json$")

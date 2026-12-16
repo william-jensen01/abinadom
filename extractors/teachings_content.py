@@ -18,6 +18,7 @@ The decision comes only from explicit tables: page kinds (PAGE_KINDS), the page'
 raises TeachingsContentError naming the book, page and element: nothing is silently included or dropped.
 """
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -219,7 +220,9 @@ class Block:
     scripture_hrefs: List[str]       # a.scripture-ref hrefs, raw
     cross_ref_hrefs: List[str]       # a.cross-ref hrefs, raw (e.g. a general conference talk)
     decision: str                    # embed | store | skip
-    unit: str                        # data-aid of the paragraph-level unit: its own, or a poem's / table row's first
+    unit: str                        # data-aid of the paragraph-level unit: its own, or a poem's / table row's first;
+                                     # "<data-aid>#<id>" for a block whose own data-aid another block of the page
+                                     # repeats (Nelson chapter 27 has two paragraphs with one data-aid)
     stanza: Optional[str]            # a poetry line's stanza, as the data-aid of the stanza's first line
     category: Tuple[str, ...]        # (page kind, region, section key, container, element): the decision's key
 
@@ -405,6 +408,10 @@ def parse_page(page: dict) -> Page:
             raise TeachingsContentError(f"{where}: {_element(el)} data-aid={el['data-aid']} holds other blocks")
         seq += 1
         out.blocks.append(_block(el, seq, out, top_header, where))
+    repeated = {a for a, n in Counter(b.data_aid for b in out.blocks).items() if n > 1}
+    for b in out.blocks:
+        if b.data_aid in repeated and b.unit == b.data_aid:
+            b.unit = f"{b.data_aid}#{b.id}"
     _check_no_loose_text(root, where)
     out.notes = [parse_note(k, v) for k, v in _footnotes(page).items()]
     return out
@@ -570,14 +577,17 @@ def check_text_complete(page: dict, parsed: Page) -> List[str]:
 
 
 def check_notes_attached(parsed: Page) -> List[str]:
-    """(b) Every footnote hangs on a stored block: its pid is the data-aid of a block that is not skipped and that
+    """(b) Every footnote hangs on a stored block: its pid is the data-aid of one block, not skipped, that
     carries the note's marker; every marker in a stored block names a footnote of the page."""
     by_aid = {b.data_aid: b for b in parsed.blocks}
+    count = Counter(b.data_aid for b in parsed.blocks)
     keys = {n.key for n in parsed.notes}
     problems = []
     for n in parsed.notes:
         b = by_aid.get(n.pid)
-        if b is None:
+        if count[n.pid] > 1:
+            problems.append(f"{parsed.where()}: {n.key} pid {n.pid} names {count[n.pid]} blocks")
+        elif b is None:
             problems.append(f"{parsed.where()}: {n.key} pid {n.pid} is no block of the page")
         elif b.decision == SKIP:
             problems.append(f"{parsed.where()}: {n.key} hangs on skipped {b.category} data-aid {n.pid}")
