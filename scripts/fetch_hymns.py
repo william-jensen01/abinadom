@@ -16,13 +16,10 @@ Exits non-zero, naming the endpoint or song and what is wrong, on any failure. A
 stops.
 """
 import argparse
-import hashlib
 import json
 import os
-import sqlite3
 import sys
 import time
-from datetime import datetime, timezone
 
 import requests
 
@@ -32,9 +29,8 @@ if ROOT not in sys.path:
 
 from config.hymn_books import BOOKS, LANG  # noqa: E402
 from db import HYMNS_DB_PATH  # noqa: E402
-from utils import church_api  # noqa: E402
+from utils import church_api, raw_store  # noqa: E402
 
-SCHEMA = os.path.join(ROOT, "db", "hymns_schema.sql")
 PAGE_SIZE = 500
 MAX_FAILURES_IN_A_ROW = 10
 SONG_KEYS = ("title", "verses", "scriptures", "tunes", "fullCreditsText", "assets")
@@ -47,7 +43,8 @@ class FetchError(Exception):
 
 class Fetcher:
     def __init__(self, conn):
-        self.conn, self.session, self.requests = conn, church_api.fresh_session(), 0
+        self.session, self.requests = church_api.fresh_session(), 0
+        self.raw = raw_store.RawStore(conn, LANG, lambda endpoint, text: _content(json.loads(text)))
 
     def get(self, typ: str, identifier: str, what: str):
         """(body text, parsed JSON) of one API response; raises FetchError naming `what` on any failure."""
@@ -129,24 +126,6 @@ class Fetcher:
                     raise FetchError(f"{what}: a data.assets entry has no {key}")
         return text, data
 
-    def store(self, endpoint: str, identifier: str, text: str, data) -> bool:
-        """Store a response unless the stored latest has the same content. Returns whether a row was added."""
-        latest = self.conn.execute("SELECT json FROM raw_latest WHERE endpoint = ? AND identifier = ? AND lang = ?",
-                                   (endpoint, identifier, LANG)).fetchone()
-        if latest and _content(json.loads(latest[0])) == _content(data):
-            return False
-        # REPLACE re-inserts an earlier row with a new rowid and fetched_at, so it wins raw_latest
-        self.conn.execute(
-            "INSERT OR REPLACE INTO raw_response (endpoint, identifier, lang, fetched_at, content_hash, json) "
-            "VALUES (?,?,?,?,?,?)",
-            (endpoint, identifier, LANG, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-             hashlib.sha256(text.encode("utf-8")).hexdigest(), text))
-        return True
-
-    def stored_songs(self) -> set:
-        return {s for s, in self.conn.execute("SELECT identifier FROM raw_latest WHERE endpoint = 'song' AND lang = ?",
-                                              (LANG,))}
-
 
 def _content(data):
     """A response without its per-request correlationToken."""
@@ -157,25 +136,25 @@ def fetch(conn, refresh: bool) -> int:
     f = Fetcher(conn)
     lists, slugs = [], []
     for book in BOOKS:
-        text, data, songs = f.book_list(book)
+        text, _, songs = f.book_list(book)
         pages, entries = f.listing(book)
         listed = {(e["slug"], e["songNumber"]) for e in entries}
         missing = [f"{slug} #{number}" for slug, number in songs if (slug, number) not in listed]
         if missing:
             raise FetchError(f"songsFilteredList {book} lacks {len(missing)} song(s) its songBookData lists: "
                              + ", ".join(missing))
-        lists.append((book, text, data, pages))
+        lists.append((book, text, pages))
         slugs += [s for s, _ in songs if s not in slugs]
         print(f"{book}: {len(songs)} songs listed")
 
-    have = set() if refresh else f.stored_songs()
+    have = set() if refresh else f.raw.stored("song")
     todo = [s for s in slugs if s not in have]
     print(f"songs to fetch: {len(todo)} of {len(slugs)}" + (" (--refresh)" if refresh else ""), flush=True)
     failed, stored, in_a_row = {}, 0, 0
     for i, slug in enumerate(todo, 1):
         try:
-            text, data = f.song(slug)
-            stored += f.store("song", slug, text, data)
+            text, _ = f.song(slug)
+            stored += f.raw.store("song", slug, text)
             conn.commit()
             in_a_row = 0
         except FetchError as e:
@@ -196,10 +175,10 @@ def fetch(conn, refresh: bool) -> int:
         return 1
 
     changed = 0
-    for book, text, data, pages in lists:
-        changed += f.store("songBookData", book, text, data)
-        for identifier, page_text, page in pages:
-            changed += f.store("songsFilteredList", identifier, page_text, page)
+    for book, text, pages in lists:
+        changed += f.raw.store("songBookData", book, text)
+        for identifier, page_text, _ in pages:
+            changed += f.raw.store("songsFilteredList", identifier, page_text)
     conn.commit()
     print(f"done: {stored} song record(s) stored, {changed} list response(s) changed; {f.requests} requests")
     return 0
@@ -211,12 +190,9 @@ def main(argv=None) -> int:
     ap.add_argument("--refresh", action="store_true", help="re-fetch every listed song")
     args = ap.parse_args(argv)
 
-    os.makedirs(os.path.dirname(os.path.abspath(args.db)), exist_ok=True)
-    conn = sqlite3.connect(args.db)
+    conn = raw_store.connect(args.db)
     started = time.monotonic()
     try:
-        with open(SCHEMA, encoding="utf-8") as fh:
-            conn.executescript(fh.read().split("-- ==== normalized layer ====")[0])  # the raw layer only
         return fetch(conn, args.refresh)
     except FetchError as e:
         print(f"ERROR: {e}", file=sys.stderr)

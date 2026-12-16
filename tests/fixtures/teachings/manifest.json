@@ -1,0 +1,22 @@
+{
+  "_note": "Pages of the test world per book, in walk order (scripts/record_teachings_fixtures.py). Every book has its title page; John Taylor and Russell M. Nelson (whose contents do not link its title page) more, ending on their real last pages.",
+  "books": {
+    "teachings-joseph-smith": ["title-page"],
+    "teachings-brigham-young": ["title-page"],
+    "teachings-john-taylor": ["title-page", "introduction", "chapter-14", "list-of-paintings"],
+    "teachings-wilford-woodruff": ["title-page"],
+    "teachings-of-presidents-of-the-church-lorenzo-snow": ["title-page"],
+    "teachings-joseph-f-smith": ["title-page"],
+    "teachings-heber-j-grant": ["title-page"],
+    "teachings-george-albert-smith": ["title-page"],
+    "teachings-david-o-mckay": ["title-page"],
+    "teachings-of-presidents-of-the-church-joseph-fielding-smith": ["title-page"],
+    "teachings-harold-b-lee": ["title-page"],
+    "teachings-spencer-w-kimball": ["title-page"],
+    "teachings-of-presidents-of-the-church-ezra-taft-benson": ["title-page"],
+    "teachings-of-presidents-of-the-church-howard-w-hunter": ["title-page"],
+    "teachings-of-presidents-of-the-church-gordon-b-hinckley": ["title-page"],
+    "teachings-of-presidents-of-the-church-thomas-s-monson": ["title-page"],
+    "teachings-of-presidents-of-the-church-russell-m-nelson": ["title-page", "28-becoming-peacemakers"]
+  }
+}

@@ -33,7 +33,7 @@ COPY extractors/ ./extractors/
 COPY loaders/ ./loaders/
 COPY models/ ./models/
 COPY utils/ ./utils/
-COPY db/scripture_schema.sql db/hymns_schema.sql ./db/
+COPY db/scripture_schema.sql db/raw_schema.sql db/hymns_schema.sql db/teachings_schema.sql ./db/
 COPY db/one-off-migration/*.py db/one-off-migration/talk_corrections.json ./db/one-off-migration/
 
 # scripts/fetch.py rewrites these in place and runs as whatever uid compose passes, so they are writable by any uid.
