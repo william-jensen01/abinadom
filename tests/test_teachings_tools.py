@@ -142,6 +142,20 @@ def test_filters(loaded):
     assert "Unknown Teachings book 'Nobody'" in bad_book
 
 
+def test_book_names_resolve_without_teachings_db(loaded, tmp_path):
+    """The collection is loaded but teachings.db is missing: book names still resolve (config/teachings_books.py)."""
+    _, _, env = loaded
+    with teachings_db_at(tmp_path / "absent" / "teachings.db"):
+        by_name, by_surname, bad_book = call_tools(env, [
+            ("search_teachings", {"query": "peace", "book": "Russell M. Nelson", "alpha": 0.0, "limit": 20}),
+            ("search_teachings", {"query": "priesthood", "book": "Taylor", "alpha": 0.0, "limit": 20}),
+            ("search_teachings", {"query": "peace", "book": "Nobody"}),
+        ])
+    assert by_name["results"] and {x["book"] for x in by_name["results"]} == {NELSON}
+    assert by_surname["results"] and {x["book"] for x in by_surname["results"]} == {TAYLOR}
+    assert "Unknown Teachings book 'Nobody'" in bad_book and "Russell M. Nelson" in bad_book
+
+
 def test_hybrid_search_runs(loaded):
     _, _, env = loaded
     [r] = call_tools(env, [("search_teachings", {"query": "how should we treat those who disagree with us"})])

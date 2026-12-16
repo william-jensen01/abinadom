@@ -20,6 +20,7 @@ from collections import Counter
 from typing import Optional
 
 import db
+from config.teachings_books import PRESIDENTS
 from db import DEFAULT_TIMEOUT, Database
 from tools.scripture_tools import format_reference
 
@@ -77,18 +78,42 @@ def talk_link(uri: Optional[str]) -> Optional[str]:
     return f"{SITE}{uri}?lang=eng" if uri else None
 
 
+def book_keys(books) -> dict:
+    """{name_key: slug} for books [(slug, president, title or None)]: each book by its slug, its slug without
+    "teachings-[of-presidents-of-the-church-]", its president, "Teachings of <president>", its title, and the
+    president's surname when no other president has it."""
+    books = list(books)
+    last = Counter(president.split()[-1] for _, president, _ in books)
+    keys = {}
+    for slug, president, title in books:
+        short = re.sub(r"^teachings-(of-presidents-of-the-church-)?", "", slug)
+        surname = president.split()[-1]
+        for name in (slug, short, president, title, f"Teachings of {president}",
+                     *([surname] if last[surname] == 1 else [])):
+            if name:
+                keys[name_key(name)] = slug
+    return keys
+
+
+# Book names from config/teachings_books.py: resolve a book where teachings.db is missing (search_teachings' filter)
+CONFIG_BOOK_KEYS = book_keys((slug, president, None) for slug, president in PRESIDENTS.items())
+
+
+def resolve_book_name(name: str) -> Optional[str]:
+    """TeachingsStore.resolve_book without teachings.db (no book titles): the slug, or None."""
+    return CONFIG_BOOK_KEYS.get(name_key(name))
+
+
+def unknown_book(name: str) -> str:
+    return (f"Unknown Teachings book '{name}'. Use a president's name or a book slug: "
+            + ", ".join(f"{president} ({slug})" for slug, president in PRESIDENTS.items()) + ".")
+
+
 class TeachingsStore:
     def __init__(self, database: Database):
         self.db = database
         self._books = self.db.select("SELECT book_id, slug, president, title, link FROM book ORDER BY book_id")
-        self._keys = {}
-        last = Counter(b["president"].split()[-1] for b in self._books)
-        for b in self._books:
-            short = re.sub(r"^teachings-(of-presidents-of-the-church-)?", "", b["slug"])
-            surname = b["president"].split()[-1]
-            for name in (b["slug"], short, b["president"], b["title"], f"Teachings of {b['president']}",
-                         *([surname] if last[surname] == 1 else [])):
-                self._keys[name_key(name)] = b["slug"]
+        self._keys = book_keys((b["slug"], b["president"], b["title"]) for b in self._books)
 
     # -- books --------------------------------------------------------------------------------------------------
     def resolve_book(self, name: str) -> Optional[str]:
@@ -98,8 +123,7 @@ class TeachingsStore:
         return self._keys.get(name_key(name))
 
     def unknown_book(self, name: str) -> str:
-        return (f"Unknown Teachings book '{name}'. Use a president's name or a book slug: "
-                + ", ".join(f"{b['president']} ({b['slug']})" for b in self._books) + ".")
+        return unknown_book(name)
 
     def books(self) -> list[dict]:
         """[{book, president, title, link, chapters, pages}] in the order of the presidents."""

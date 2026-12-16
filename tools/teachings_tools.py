@@ -12,6 +12,7 @@ from weaviate.classes.query import Filter, MetadataQuery
 
 from config.embedding import get_embedding_function, resolve_embedding_url
 from config.pipeline_config import WEAVIATE_TEACHINGS_COLLECTION
+from db.teachings import resolve_book_name, unknown_book
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +39,9 @@ def _filters(store, book: Optional[str], section: Optional[str], chapter: Option
     """A Weaviate filter (or None), or a message string."""
     conditions = []
     if book is not None:
-        slug = store.resolve_book(book) if store is not None else book.strip()
+        slug = store.resolve_book(book) if store is not None else resolve_book_name(book)
         if slug is None:
-            return store.unknown_book(book)
+            return unknown_book(book)
         conditions.append(Filter.by_property("book").equal(slug))
     if section is not None:
         key = section.strip().lower()
