@@ -1224,10 +1224,13 @@ async def get_verse(
     hymn links the whole chapter.
 
     When Teachings of Presidents of the Church passages link the verses in their text or footnotes (standard
-    numbering only), teachings lists up to 10 of them, taken from the books in turn: {book, president, page,
-    chapter?, title, para, section, text, link, refs, whole_chapter?, via_note? (only a footnote links it)};
-    teachings_total counts them all, and teachings_by_book [{president, book, count}] says where the rest are
-    (get_teachings_chapter reads them). Teachings are lesson manuals, not scripture or official doctrine.
+    numbering only), teachings lists up to 10: the president's own words first (verse in the paragraph, then in
+    its footnote), then life stories, study questions and Related Scriptures lists; one per book within each,
+    newest book first. Each: {book, president, page, chapter?, title, para, section, text, link, refs,
+    whole_chapter?, via_note? (only a footnote links it), source_talk? {talk_id, title, date, speaker} (the
+    conference talk it is excerpted from: get_talk(talk_id))}, listed in book order; teachings_total counts them
+    all, and teachings_by_book [{president, book, count}] says where the rest are (get_teachings_chapter reads
+    them). Teachings are lesson manuals, not scripture or official doctrine.
 
     Returns JSON {reference, chapter_summary, verses: [{reference, verse, text, jst?, footnotes?}],
     citing_talks_count?, citing_talks_by_verse?, untitled_talks_omitted?, hymns?, teachings?, teachings_total?,
@@ -1392,6 +1395,7 @@ async def search_teachings(
     query: str,
     book: str | None = None,
     section: str | None = None,
+    kind: str | None = None,
     chapter: int | None = None,
     limit: int = 10,
     alpha: float | None = None,
@@ -1402,20 +1406,26 @@ async def search_teachings(
     excerpts from each president's sermons and writings, chosen and edited by curriculum staff. Use them as
     teaching material, not as scripture or official doctrine.
 
-    Each result: president, book (slug), book_title, page, kind (chapter, introduction, life-and-ministry,
-    historical-summary, ...), chapter?, title (the chapter title), section (its heading), subsection?, para (¶ on
-    the page, as get_teachings_chapter numbers it), text, link, and source_talk {talk_id, title, date, speaker}
-    when the passage is excerpted from a General Conference talk: get_talk(talk_id) opens the original.
+    Each result: president, book (slug), book_title, page, kind, chapter?, title (the chapter title), section (its
+    heading)?, subsection?, para (¶ on the page, as get_teachings_chapter numbers it), text, link, source_talk
+    {talk_id, title, date, speaker} when the passage is excerpted from a General Conference talk (get_talk(talk_id)
+    opens the original), and also_in [{section, para, link}] when the same paragraph text is elsewhere too
+    (Invitations and Promises repeats Teachings paragraphs; one result is shown, preferring the one with a source).
 
     Args:
         query: Words to find or a question.
         book: A president's name ("John Taylor", "Nelson"; a surname only when no other president has it) or a
             book slug ("teachings-john-taylor").
-        section: Only paragraphs of this kind of section: "teachings" (the president's words), "life" (From the
-            Life of ...), "study" (Suggestions for Study), "introduction" (chapter introductions: McKay, Lee),
+        section: Only paragraphs under this kind of heading: "teachings" (Teachings of ...: the president's own
+            words; use it to quote him), "life" (From the Life of ...), "study" (Suggestions for Study: questions
+            written by curriculum staff, not the president's words), "chapter-introduction" (McKay, Lee),
             "invitations" (Invitations and Promises: Nelson), "testimonies" (Joseph Smith), "life-and-ministry"
-            (the book's life and ministry pages), or the book introduction's "how-to-use", "sources", "teaching",
-            "personal-study". Opening quotes and historical summaries have no section.
+            (the headed parts of the life and ministry pages), or the book introduction's "intro-how-to-use",
+            "intro-sources", "intro-teaching", "intro-personal-study". Paragraphs under no heading (opening quotes,
+            historical summaries, the appendix, parts of book introductions and of six books' life and ministry
+            pages) have no section: filter those by kind.
+        kind: Only paragraphs of this page kind: "chapter", "introduction" (the book's), "life-and-ministry" (incl.
+            "ministry"), "historical-summary", "appendix".
         chapter: Only this chapter number (with book: one chapter).
         limit: Number of results (default 10, max 20).
         alpha: Blend of vector (1.0) and keyword/BM25 (0.0). Default 0.4: people remember the wording, so keyword
@@ -1424,8 +1434,8 @@ async def search_teachings(
     app: AppContext = ctx.lifespan_context["app"]
     if not app.teachings_loaded:
         return teachings_tools.SEARCH_NOT_AVAILABLE
-    return teachings_tools.search(app.client, app.teachings, query, book=book, section=section, chapter=chapter,
-                                  limit=limit, alpha=alpha)
+    return teachings_tools.search(app.client, app.teachings, query, book=book, section=section, kind=kind,
+                                  chapter=chapter, limit=limit, alpha=alpha)
 
 
 @mcp.tool()
@@ -1453,11 +1463,14 @@ async def get_teachings_chapter(
         include_media: Also list the image captions, video titles and map labels (left out by default).
 
     Returns JSON {book, president, book_title, page, kind, chapter?, title, title_number, link, previous?, next?,
-    blocks: [{para?, role (prose | heading | citation), element, section, subsection, subsection_number?,
-    minor_heading?, container?, decision, text, link, notes? (footnote markers), source? {talk_id, via, method},
-    scriptures? [references for get_verse]}], footnotes: [{marker, text, links?, talk_id?, method?}],
-    talks: {talk_id: {title, date, speaker, link?}}}. A block's source or a footnote's talk_id is the conference
-    talk it is from: get_talk(talk_id) opens the original.
+    blocks: [{para?, role? (heading | citation; absent: prose), element? (absent: p), section?, subsection?,
+    subsection_number?, minor_heading?, container?, decision? (store | skip; absent: embed), text, link, notes?
+    (footnote markers), source? {talk_id, via, method}, scriptures? [references for get_verse]}], footnotes:
+    [{marker, text, links?, talk_id?, method?}], talks: {talk_id: {title, date, speaker, link?}}}. Headings carry
+    their section and subsection; a prose block names them only where they change (absent: as the block before).
+    A block's source or a footnote's talk_id ("talk_6801") is the conference talk it is from: get_talk(talk_id)
+    opens the original. method "...+see_also": the footnote's own source is another work, the talk is a further
+    reference.
     """
     app: AppContext = ctx.lifespan_context["app"]
     if app.teachings is None:

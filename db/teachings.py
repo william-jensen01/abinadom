@@ -74,6 +74,11 @@ def name_key(text: str) -> str:
     return " ".join(t.split())
 
 
+def talk_key(talk_id: int) -> str:
+    """A talk id as get_talk takes it: "talk_6801"."""
+    return f"talk_{talk_id}"
+
+
 def talk_link(uri: Optional[str]) -> Optional[str]:
     return f"{SITE}{uri}?lang=eng" if uri else None
 
@@ -154,11 +159,14 @@ class TeachingsStore:
         book_title, page, kind, chapter?, title, title_number, link, previous?, next?, blocks, footnotes, talks}, or a
         message string.
 
-        blocks, in page order: {para (¶ number, prose only), role (prose | heading | citation), element, section,
-        subsection, subsection_number?, minor_heading?, container?, decision (embed | store | skip), text, link,
-        notes? (footnote markers), source? {talk_id, via, method}, scriptures? [references]}. Skipped media text
-        (image captions, video titles, map labels) only with include_media. footnotes: {marker, text, links?,
-        talk_id?, method?}. talks: {talk_id: {title, date, speaker, link?}} for every talk named on the page."""
+        blocks, in page order: {para? (¶ number, prose only), role? (heading | citation; prose when absent),
+        element? (p when absent), section?, subsection?, subsection_number?, minor_heading?, container?, decision?
+        (store | skip; embed when absent), text, link, notes? (footnote markers), source? {talk_id, via, method},
+        scriptures? [references]}. section, subsection, subsection_number and minor_heading are on every heading,
+        and on a prose block where they change from the block before (absent: as before; null: none). Skipped media text (image
+        captions, video titles, map labels) only with include_media. footnotes: {marker, text, links?, talk_id?,
+        method?}. talks: {talk_id: {title, date, speaker, link?}} for every talk named on the page. Talk ids are
+        get_talk's ("talk_6801")."""
         b = self._book(book)
         if b is None:
             return self.unknown_book(book)
@@ -202,21 +210,33 @@ class TeachingsStore:
                                 "ORDER BY s.block_id, s.seq", (p["page_id"],)):
             scriptures.setdefault(r["block_id"], []).append(r["reference"])
 
-        blocks = []
+        blocks, context = [], (None, None, None, None)
         for k in self.db.select("SELECT * FROM block WHERE page_id = ? ORDER BY seq", (p["page_id"],)):
             if k["decision"] == "skip" and not include_media:
                 continue
-            item = {"para": k["para"], "role": k["role"], "element": k["element"], "section": k["section"],
-                    "subsection": k["subsection"]}
-            for col in ("subsection_number", "minor_heading", "container"):
-                if k[col]:
+            item = {}
+            if k["para"] is not None:
+                item["para"] = k["para"]
+            for col, default in (("role", "prose"), ("element", "p")):
+                if k[col] != default:
                     item[col] = k[col]
-            item.update(decision=k["decision"], text=k["text"], link=k["link"])
+            here = (k["section"], k["subsection"], k["subsection_number"], k["minor_heading"])
+            if k["role"] != "prose" or here != context:      # headings carry them, prose blocks where they change
+                for col, value, before in zip(("section", "subsection", "subsection_number", "minor_heading"), here,
+                                              context):
+                    if value or before:                          # null: the block has none where the one before had
+                        item[col] = value
+            context = here
+            if k["container"]:
+                item["container"] = k["container"]
+            if k["decision"] != "embed":
+                item["decision"] = k["decision"]
+            item.update(text=k["text"], link=k["link"])
             if k["block_id"] in block_notes:
                 item["notes"] = block_notes[k["block_id"]]
             if k["block_id"] in sources:
                 s = sources[k["block_id"]]
-                item["source"] = {"talk_id": s["talk_id"], "via": s["via"], "method": s["method"]}
+                item["source"] = {"talk_id": talk_key(s["talk_id"]), "via": s["via"], "method": s["method"]}
             if k["block_id"] in scriptures:
                 item["scriptures"] = scriptures[k["block_id"]]
             blocks.append(item)
@@ -229,7 +249,7 @@ class TeachingsStore:
             if links:
                 item["links"] = links
             if n["source_talk_id"] is not None:
-                item.update(talk_id=n["source_talk_id"], method=n["source_method"])
+                item.update(talk_id=talk_key(n["source_talk_id"]), method=n["source_method"])
             footnotes.append(item)
         out["footnotes"] = footnotes
         talk_ids = sorted({s["talk_id"] for s in sources.values()}
@@ -238,7 +258,7 @@ class TeachingsStore:
         return out
 
     def talks(self, talk_ids) -> dict:
-        """{talk_id: {title, date, speaker, link?}} of the conference talks teachings.db names."""
+        """{"talk_<id>": {title, date, speaker, link?}} of the conference talks teachings.db names."""
         ids = list(talk_ids)
         if not ids:
             return {}
@@ -246,21 +266,25 @@ class TeachingsStore:
                               ids)
         out = {}
         for t in rows:
-            out[t["talk_id"]] = {"title": t["title"], "date": t["date"], "speaker": t["speaker"]}
+            out[talk_key(t["talk_id"])] = {"title": t["title"], "date": t["date"], "speaker": t["speaker"]}
             if t["uri"]:
-                out[t["talk_id"]]["link"] = talk_link(t["uri"])
+                out[talk_key(t["talk_id"])]["link"] = talk_link(t["uri"])
         return out
 
     # -- get_verse ----------------------------------------------------------------------------------------------
     def verse_passages(self, cite: str, chapter: int, lo: int, hi: int) -> list[dict]:
         """The prose passages (searchable page kinds, media left out) whose text or footnotes link any of verses
         lo..hi of `cite` `chapter`, in book order: [{book, president, page, chapter?, title, para, section, text,
-        link, refs, whole_chapter?}]. refs: each linked range's overlap with lo..hi, or the chapter for a
-        whole-chapter link; `via_note` when only a footnote of the passage links it."""
+        link, refs, whole_chapter?, via_note?, source_talk?, book_id, section_key, element}]. refs: each linked
+        range's overlap with lo..hi, or the chapter for a whole-chapter link; `via_note` when only a footnote of the
+        passage links it; source_talk {talk_id ("talk_<id>"), title, date, speaker} when it is excerpted from a
+        conference talk."""
         rows = self.db.select(
-            "SELECT s.block_id, s.note_id, s.verse_start, s.verse_end, k.para, k.section, k.text, k.link, "
-            "p.slug AS page, p.chapter_number, p.title, b.slug AS book, b.president FROM block_scripture s "
+            "SELECT s.block_id, s.note_id, s.verse_start, s.verse_end, k.para, k.section, k.section_key, k.element, "
+            "k.text, k.link, p.slug AS page, p.chapter_number, p.title, b.book_id, b.slug AS book, b.president, "
+            "bs.talk_id, t.title AS talk_title, t.date AS talk_date, t.speaker AS talk_speaker FROM block_scripture s "
             "JOIN block k USING (block_id) JOIN page p USING (page_id) JOIN book b USING (book_id) "
+            "LEFT JOIN block_source bs ON bs.block_id = s.block_id LEFT JOIN talk t ON t.talk_id = bs.talk_id "
             f"WHERE s.book = ? AND s.chapter = ? AND k.role = 'prose' AND k.decision != 'skip' "
             f"AND p.kind IN ({','.join('?' * len(PROSE_KINDS))}) ORDER BY s.block_id, s.seq",
             (cite, chapter, *PROSE_KINDS))
@@ -284,6 +308,10 @@ class TeachingsStore:
                                 for a, b in sorted({(x["verse_start"], x["verse_end"]) for x in links})]
             if all(x["note_id"] is not None for x in links):
                 item["via_note"] = True
+            if r["talk_id"] is not None:
+                item["source_talk"] = {"talk_id": talk_key(r["talk_id"]), "title": r["talk_title"],
+                                       "date": r["talk_date"], "speaker": r["talk_speaker"]}
+            item.update(book_id=r["book_id"], section_key=r["section_key"], element=r["element"])
             out.append(item)
         return out
 

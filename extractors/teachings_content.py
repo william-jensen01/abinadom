@@ -74,13 +74,14 @@ CHAPTER_NUMBER = re.compile(r"Chapter\s+(\d+)")
 # Sections: the page's own h2 headings, per page kind; "<P>" is the book's president
 # ---------------------------------------------------------------------------
 
-# (normalized heading, section key, decision). A page kind missing here has no h2 headings at all.
+# (normalized heading, section key, decision). A page kind missing here has no h2 headings at all. The book
+# introduction's keys start with "intro-", so none reads like a chapter's ("teachings", "chapter-introduction").
 SECTIONS: Dict[str, List[Tuple[str, str, str]]] = {
     "chapter": [
         ("Teachings of <P>", "teachings", EMBED),
         ("From the Life of <P>", "life", EMBED),
         ("Experiences from the Life of <P>", "life", EMBED),
-        ("Introduction", "introduction", EMBED),                          # McKay, Lee
+        ("Introduction", "chapter-introduction", EMBED),                  # McKay, Lee
         ("Suggestions for Study and Teaching", "study", EMBED),
         ("Suggestions for Study and Discussion", "study", EMBED),
         ("Suggestions for Study", "study", EMBED),
@@ -94,12 +95,12 @@ SECTIONS: Dict[str, List[Tuple[str, str, str]]] = {
         ("Related Talks and Articles", "media", SKIP),
     ],
     "introduction": [
-        ("How to Use This Book", "how-to-use", EMBED),
-        ("Information about Source Materials", "sources", EMBED),
-        ("Information about the Sources Quoted in This Book", "sources", EMBED),
-        ("Instructions to Teachers", "teaching", EMBED),
-        ("Personal Study", "personal-study", EMBED),
-        ("Teaching from This Book", "teaching", EMBED),
+        ("How to Use This Book", "intro-how-to-use", EMBED),
+        ("Information about Source Materials", "intro-sources", EMBED),
+        ("Information about the Sources Quoted in This Book", "intro-sources", EMBED),
+        ("Instructions to Teachers", "intro-teaching", EMBED),
+        ("Personal Study", "intro-personal-study", EMBED),
+        ("Teaching from This Book", "intro-teaching", EMBED),
     ],
     "title-page": [
         ("Books in the Teachings of Presidents of the Church Series", "series", STORE),

@@ -156,6 +156,43 @@ def test_book_names_resolve_without_teachings_db(loaded, tmp_path):
     assert "Unknown Teachings book 'Nobody'" in bad_book and "Russell M. Nelson" in bad_book
 
 
+def test_kind_filter(loaded):
+    _, _, env = loaded
+    intro, chapters, bad = call_tools(env, [
+        ("search_teachings", {"query": "book", "kind": "introduction", "alpha": 0.0, "limit": 20}),
+        ("search_teachings", {"query": "peace", "kind": "Chapter", "alpha": 0.0, "limit": 20}),
+        ("search_teachings", {"query": "peace", "kind": "index"}),
+    ])
+    assert isinstance(intro, dict), intro
+    assert isinstance(chapters, dict), chapters
+    assert intro["results"] and {x["kind"] for x in intro["results"]} == {"introduction"}
+    assert intro["total"] == sum(1 for r in units(loaded[0]) if r["kind"] == "introduction")
+    assert chapters["results"] and {x["kind"] for x in chapters["results"]} == {"chapter"}
+    assert "Unknown kind 'index'" in bad and "life-and-ministry" in bad
+
+
+def test_repeated_paragraphs_are_one_result():
+    from tools.teachings_tools import merge_repeats
+
+    def obj(section_key, para, text, talk=None):
+        props = {"president": "Russell M. Nelson", "book": "b", "book_title": "t", "page": "p", "kind": "chapter",
+                 "chapter_number": 9, "title": "c", "section": section_key.title(), "section_key": section_key,
+                 "para": para, "text": text, "link": f"l#{para}"}
+        if talk:
+            props.update(source_talk_id=talk, source_talk_title="T", source_talk_date="2020-04-04",
+                         source_talk_speaker="Russell M. Nelson")
+        return props
+    rows = merge_repeats([(obj("invitations", 62, "Same words."), (0.9, "bm25")), (obj("teachings", 7, "Other."), (0.8, "bm25")),
+                          (obj("teachings", 26, "Same  words.", talk=8568), (0.7, "bm25")),
+                          (obj("study", 70, "Third."), (0.6, "bm25"))], limit=2)
+    assert [r["para"] for r in rows] == [26, 7], "the copy with a source talk, at the best rank; then the limit"
+    assert rows[0]["relevance"] == 0.9 and rows[0]["source_talk"]["talk_id"] == "talk_8568"
+    assert rows[0]["also_in"] == [{"section": "Invitations", "para": 62, "link": "l#62"}] and "also_in" not in rows[1]
+    rows = merge_repeats([(obj("invitations", 62, "Same words."), (0.9, "bm25")),
+                          (obj("teachings", 26, "Same words."), (0.7, "bm25"))], limit=10)
+    assert [r["para"] for r in rows] == [26], "no source talk: the Teachings copy"
+
+
 def test_hybrid_search_runs(loaded):
     _, _, env = loaded
     [r] = call_tools(env, [("search_teachings", {"query": "how should we treat those who disagree with us"})])
@@ -176,10 +213,20 @@ def test_get_teachings_chapter_books_contents_and_page(loaded):
     ])
     assert len(books["books"]) == 17 and books["books"][2]["president"] == "John Taylor"
     assert [p["page"] for p in contents["pages"]] == ["title-page", "introduction", "chapter-14", "list-of-paintings"]
-    paras = [b["para"] for b in chapter["blocks"] if b["para"] is not None]
+    paras = [b["para"] for b in chapter["blocks"] if "para" in b]
     embedded = [r for r in units(db, [TAYLOR]) if r["page"] == "chapter-14"]
     assert paras == list(range(1, len(paras) + 1)) and len(embedded) <= len(paras)
     assert "Give the book too" in no_book
+
+
+def test_talk_ids_are_what_get_talk_takes(loaded):
+    _, _, env = loaded
+    [chapter] = call_tools(env, [("get_teachings_chapter", {"book": "Nelson", "chapter": 28})])
+    ids = ({b["source"]["talk_id"] for b in chapter["blocks"] if "source" in b}
+           | {f["talk_id"] for f in chapter["footnotes"] if "talk_id" in f})
+    assert ids and ids <= set(chapter["talks"]) and all(i.startswith("talk_") for i in ids)
+    [opened] = call_tools(env, [("get_talk", {"talk_id": sorted(ids)[0]})])
+    assert "valid string" not in blob(opened) and "Invalid talk_id" not in blob(opened), blob(opened)[:300]
 
 
 # ---------------------------------------------------------------------------
@@ -218,15 +265,57 @@ def test_get_verse_lists_capped_passages_with_a_total(full_db, scripture_copy, w
     _, env = weaviate_env
     from db.teachings import TeachingsStore, open_teachings_db
     from tests.scripture_world import scripture_db_at
+    from tools.teachings_tools import verse_tier
     every = TeachingsStore(open_teachings_db(str(full_db))).verse_passages("D&C", 121, 45, 45)
     with teachings_db_at(full_db), scripture_db_at(scripture_copy):
         [v] = call_tools(env, [("get_verse", {"book": "D&C", "chapter": 121, "verse_start": 45})])
     assert v["teachings_total"] == len(every) > 10 and len(v["teachings"]) == 10
     assert sum(b["count"] for b in v["teachings_by_book"]) == len(every)
-    assert len({t["book"] for t in v["teachings"]}) == 10, "one passage from each of the first ten books that cite it"
-    assert all(t in every for t in v["teachings"]) and all(t["refs"] == (["D&C 121"] if t.get("whole_chapter") else ["D&C 121:45"])
-                                                     for t in v["teachings"])
+    shown = {t["link"] for t in v["teachings"]}
+    chosen = [p for p in every if p["link"] in shown]
+    assert len(chosen) == 10 and chosen == sorted(chosen, key=every.index), "listed in book order"
+    # tier by tier: nothing left out ranks above anything shown, and within the last tier reached, the newest books
+    last = max(verse_tier(p) for p in chosen)
+    left = [p for p in every if p["link"] not in shown]
+    assert all(verse_tier(p) >= last for p in left)
+    at_last = [p for p in chosen if verse_tier(p) == last]
+    others = {p["book_id"] for p in left if verse_tier(p) == last} - {p["book_id"] for p in at_last}
+    assert not others or min(p["book_id"] for p in at_last) >= max(others), "one per book, newest book first"
+    assert all(t["refs"] == (["D&C 121"] if t.get("whole_chapter") else ["D&C 121:45"]) for t in v["teachings"])
+    assert not any(k in t for t in v["teachings"] for k in ("book_id", "section_key", "element"))
+    assert all(t["source_talk"]["talk_id"].startswith("talk_") for t in v["teachings"] if "source_talk" in t)
     assert len(json.dumps(v["teachings"], ensure_ascii=False)) < 12_000
+
+
+def test_verse_tiers_follow_the_page():
+    from tools.teachings_tools import verse_tier
+    p = {"text": "words", "section_key": "teachings", "element": "p"}
+    assert verse_tier(p) == 0 and verse_tier({**p, "via_note": True}) == 1
+    assert verse_tier({**p, "section_key": None, "element": "p.intro"}) == 0       # the opening quote
+    assert verse_tier({**p, "section_key": "invitations"}) == 0
+    assert verse_tier({**p, "section_key": "life"}) == 2 and verse_tier({**p, "section_key": None}) == 2
+    assert verse_tier({**p, "section_key": "study"}) == 3
+    assert verse_tier({**p, "section_key": "study", "text": "Related Scriptures: D&C 121:41–46"}) == 4
+
+
+def test_verse_cap_takes_tiers_in_order_one_per_book_newest_first():
+    from tools import teachings_tools as tt
+
+    class Store:
+        def verse_passages(self, *_):
+            rows = []
+            for book_id, section, n in [(1, "teachings", 3), (2, "study", 2), (3, "teachings", 2), (4, "life", 9),
+                                        (5, "teachings", 1)]:
+                for i in range(n):
+                    rows.append({"book": f"b{book_id}", "president": f"P{book_id}", "book_id": book_id,
+                                 "section_key": section, "element": "p", "text": f"{book_id}-{i}",
+                                 "link": f"{book_id}#{i}"})
+            return rows
+    out = tt.verse_teachings(Store(), "D&C", 121, 45, 45)
+    # tier 0: books 5, 3, 1 newest first, round after round (6 passages); then tier 2: book 4 (4 more)
+    assert [t["link"] for t in out["teachings"]] == ["1#0", "1#1", "1#2", "3#0", "3#1", "4#0", "4#1", "4#2", "4#3",
+                                                     "5#0"]
+    assert out["teachings_total"] == 17 and [b["count"] for b in out["teachings_by_book"]] == [3, 2, 2, 9, 1]
 
 
 def test_embedded_text_rebuilds_from_the_properties(full_db):

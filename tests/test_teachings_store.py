@@ -72,15 +72,23 @@ def test_chapter_in_order_with_paragraph_numbers_headings_and_notes(small):
         TAYLOR, "chapter-14", 14, "The Responsibilities and Order of the Priesthood")
     assert c["link"] == f"https://www.churchofjesuschrist.org/study/manual/{TAYLOR}/chapter-14?lang=eng"
     assert c["previous"]["page"] == "introduction" and c["next"]["page"] == "list-of-paintings"
-    paras = [b["para"] for b in c["blocks"] if b["para"] is not None]
+    paras = [b["para"] for b in c["blocks"] if "para" in b]
     assert paras == sorted(set(paras)) == list(range(1, len(paras) + 1)), "¶ numbers run 1..n in order"
     intro = c["blocks"][4]
     assert (intro["para"], intro["element"], intro["notes"]) == (1, "p.intro", ["1"])
     assert intro["link"].endswith("#intro1")
-    h3 = [b for b in c["blocks"] if b["element"] == "h3"]
-    assert h3 and all(b["role"] == "heading" and b["para"] is None for b in h3)
-    teaching = [b for b in c["blocks"] if b["section"] == "Teachings of John Taylor" and b["role"] == "prose"]
-    assert teaching and all(b["subsection"] for b in teaching)
+    h3 = [b for b in c["blocks"] if b.get("element") == "h3"]
+    assert h3 and all(b["role"] == "heading" and "para" not in b and b["subsection"] for b in h3)
+    # defaults left out: role prose, element p, decision embed; section and subsection where they change
+    prose = [b for b in c["blocks"] if "role" not in b]
+    assert prose and all(b.get("decision", "embed") in ("embed", "store") for b in prose)
+    context, teaching = {}, []
+    for b in c["blocks"]:
+        context.update({k: b[k] for k in ("section", "subsection") if k in b})
+        if "role" not in b and context.get("section") == "Teachings of John Taylor":
+            teaching.append((b, dict(context)))
+    assert teaching and all(ctx["subsection"] for _, ctx in teaching)
+    assert sum("section" in b for b, _ in teaching) == 0, "the h2 and h3 headings carry them, not each paragraph"
     assert len(c["footnotes"]) == 15 and c["footnotes"][0] == {
         "marker": "1", "text": "The Gospel Kingdom, sel. G. Homer Durham (1943), 159."}
     assert c["talks"] == {}
@@ -98,8 +106,8 @@ def test_chapter_asks(small):
 def test_media_only_on_request(small):
     nelson = "Russell M. Nelson"
     plain, media = small.chapter(nelson, chapter=28), small.chapter(nelson, chapter=28, include_media=True)
-    assert all(b["decision"] != "skip" for b in plain["blocks"])
-    skipped = [b for b in media["blocks"] if b["decision"] == "skip"]
+    assert all(b.get("decision") != "skip" for b in plain["blocks"])
+    skipped = [b for b in media["blocks"] if b.get("decision") == "skip"]
     assert skipped and len(media["blocks"]) == len(plain["blocks"]) + len(skipped)
 
 
@@ -108,6 +116,7 @@ def test_sources_carry_the_talk(small):
     sourced = [b for b in c["blocks"] if "source" in b]
     assert sourced and {b["source"]["via"] for b in sourced} == {"note", "next_note"}
     for b in sourced:
+        assert b["source"]["talk_id"].startswith("talk_"), "get_talk's talk_id form"
         t = c["talks"][b["source"]["talk_id"]]
         assert t["speaker"] == "Russell M. Nelson" and t["link"].startswith(
             "https://www.churchofjesuschrist.org/study/general-conference/")
@@ -159,8 +168,8 @@ def test_full_every_chapter_reads_in_order(full):
 def test_full_rule_5_source(full):
     c = full.chapter("Ezra Taft Benson", page="chapter-8-the-power-of-the-word")
     sourced = {b["source"]["talk_id"]: b["source"]["method"] for b in c["blocks"] if "source" in b}
-    assert sourced.get(4274) in ("title_match", "repeat_title")
-    assert c["talks"][4274] == {"title": "The Power of the Word", "date": "1986-04-04", "speaker": "Ezra Taft Benson",
+    assert sourced.get("talk_4274") in ("title_match", "repeat_title")
+    assert c["talks"]["talk_4274"] == {"title": "The Power of the Word", "date": "1986-04-04", "speaker": "Ezra Taft Benson",
                                 "link": "https://www.churchofjesuschrist.org/study/general-conference/1986/04/"
                                         "the-power-of-the-word?lang=eng"}
 
