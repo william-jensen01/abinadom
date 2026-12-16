@@ -1,6 +1,8 @@
 """scripts/fetch_teachings.py against the fake Church study site, and extractors/rsc.py on recorded responses.
 
 No Weaviate, no other db: only the fetcher and the raw layer of teachings.db (raw_latest)."""
+import sqlite3
+
 import pytest
 
 from config.teachings_books import BOOKS, COLLECTION_URI
@@ -155,6 +157,20 @@ def test_malformed_page_is_never_stored(tmp_path, world):
     code, out, _ = fetch_into(db, world, "--refresh")
     assert code != 0 and CH14 in out, f"a malformed page must fail the fetch naming it:\n{out[-800:]}"
     assert latest(db, CH14) == good, "a malformed response must never become the stored latest"
+
+
+def test_refresh_names_a_stored_page_that_no_longer_parses(tmp_path, world):
+    db = tmp_path / "teachings.db"
+    code, out, _ = fetch_into(db, world)
+    assert code == 0, out[-1500:]
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE raw_response SET json = substr(json, 1, length(json) / 2) WHERE identifier = ?", (CH14,))
+    conn.commit()
+    conn.close()
+    code, out, _ = fetch_into(db, world, "--refresh")
+    assert code != 0 and CH14 in out and "no longer parses" in out, \
+        f"a stored response the parser rejects must fail the fetch naming the page:\n{out[-800:]}"
+    assert "Traceback" not in out, out[-1500:]
 
 
 def test_collection_must_list_the_configured_books(tmp_path, world):

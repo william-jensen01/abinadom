@@ -92,6 +92,15 @@ class Fetcher:
             raise FetchError(f"{uri}: the response is the page {page['uri']}")
         return text, page
 
+    def store(self, endpoint: str, uri: str, text: str) -> bool:
+        """raw.store, which compares `text` with the stored latest response; FetchError naming `uri` when that stored
+        response no longer parses (it was stored by an earlier parser)."""
+        try:
+            return self.raw.store(endpoint, uri, text)
+        except rsc.RscError as e:
+            raise FetchError(f"{uri}: the stored latest response no longer parses ({e}); delete its raw_response rows "
+                             f"to fetch it afresh")
+
     def books(self):
         """(text, book slugs) of the collection page; FetchError unless they are config/teachings_books.py's."""
         text = self.get(COLLECTION_URI)
@@ -129,7 +138,7 @@ class Fetcher:
             text, page = self.page(uri, stored)
             if stored is None:
                 fetched += 1
-                self.raw.store("page", uri, text)
+                self.store("page", uri, text)
                 self.conn.commit()
             chain.append(uri)
             uri = bare(page["nextUri"]) if page["nextUri"] else None
@@ -154,6 +163,8 @@ def fetch(conn, refresh: bool) -> int:
     for i, slug in enumerate(slugs):
         try:
             toc_text, chain, fetched = f.book(slug, refresh)
+            f.store("page", f"/manual/{slug}", toc_text)
+            conn.commit()
         except FetchError as e:
             failed[slug] = str(e)
             in_a_row += 1
@@ -162,8 +173,6 @@ def fetch(conn, refresh: bool) -> int:
                 break
             continue
         in_a_row = 0
-        f.raw.store("page", f"/manual/{slug}", toc_text)
-        conn.commit()
         total += len(chain)
         print(f"  {slug}: {len(chain)} pages ({fetched} fetched)", flush=True)
     not_attempted = slugs[i + 1:] if in_a_row >= MAX_FAILURES_IN_A_ROW else []
@@ -175,7 +184,7 @@ def fetch(conn, refresh: bool) -> int:
             print(f"ERROR: stopped after {MAX_FAILURES_IN_A_ROW} failures in a row; not attempted: "
                   f"{', '.join(not_attempted)}", file=sys.stderr)
         return 1
-    f.raw.store("collection", COLLECTION_URI, collection_text)
+    f.store("collection", COLLECTION_URI, collection_text)
     conn.commit()
     print(f"done: {len(slugs)} books, {total} pages; {f.requests} requests, {f.fetched_bytes} bytes")
     return 0
