@@ -275,12 +275,13 @@ class TeachingsStore:
     def verse_passages(self, cite: str, chapter: int, lo: int, hi: int) -> list[dict]:
         """The prose passages (searchable page kinds, media left out) whose text or footnotes link any of verses
         lo..hi of `cite` `chapter`, in book order: [{book, president, page, chapter?, title, para, section, text,
-        link, refs, whole_chapter?, via_note?, source_talk?, book_id, section_key, element}]. refs: each linked
+        link, refs, whole_chapter?, via_note?, source_talk?, book_id, section_key, element, subsection}]. refs: each linked
         range's overlap with lo..hi, or the chapter for a whole-chapter link; `via_note` when only a footnote of the
         passage links it; source_talk {talk_id ("talk_<id>"), title, date, speaker} when it is excerpted from a
         conference talk."""
         rows = self.db.select(
             "SELECT s.block_id, s.note_id, s.verse_start, s.verse_end, k.para, k.section, k.section_key, k.element, "
+            "k.subsection, "
             "k.text, k.link, p.slug AS page, p.chapter_number, p.title, b.book_id, b.slug AS book, b.president, "
             "bs.talk_id, t.title AS talk_title, t.date AS talk_date, t.speaker AS talk_speaker FROM block_scripture s "
             "JOIN block k USING (block_id) JOIN page p USING (page_id) JOIN book b USING (book_id) "
@@ -311,7 +312,8 @@ class TeachingsStore:
             if r["talk_id"] is not None:
                 item["source_talk"] = {"talk_id": talk_key(r["talk_id"]), "title": r["talk_title"],
                                        "date": r["talk_date"], "speaker": r["talk_speaker"]}
-            item.update(book_id=r["book_id"], section_key=r["section_key"], element=r["element"])
+            item.update(book_id=r["book_id"], section_key=r["section_key"], element=r["element"],
+                        subsection=r["subsection"])
             out.append(item)
         return out
 

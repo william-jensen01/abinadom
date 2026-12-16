@@ -178,12 +178,13 @@ def get_chapter(store, book: Optional[str], chapter: Optional[int], page: Option
 
 # get_verse's tiers, by facts on the page: the president's own words (Teachings, Invitations and Promises, Testimonies,
 # the opening quote) linking the verse in their text, then only in a footnote; then the rest (life stories,
-# introductions, ...); then study questions; then "Related Scriptures" lists
+# introductions, ...); then study questions; then "Related Scriptures" lists (a paragraph starting so, or under that
+# heading)
 OWN_WORDS = {"teachings", "invitations", "testimonies"}
 
 
 def verse_tier(p: dict) -> int:
-    if p["text"].startswith("Related Scriptures"):
+    if p["text"].startswith("Related Scriptures") or (p.get("subsection") or "").startswith("Related Scriptures"):
         return 4
     if p["section_key"] in OWN_WORDS or p["element"] == "p.intro":
         return 1 if p.get("via_note") else 0
@@ -222,4 +223,4 @@ def verse_teachings(store, cite: str, chapter: int, lo: int, hi: int) -> Optiona
 
 def _verse_item(p: dict) -> dict:
     """A passage as get_verse lists it (the fields verse_tier reads left out)."""
-    return {k: v for k, v in p.items() if k not in ("book_id", "section_key", "element")}
+    return {k: v for k, v in p.items() if k not in ("book_id", "section_key", "element", "subsection")}

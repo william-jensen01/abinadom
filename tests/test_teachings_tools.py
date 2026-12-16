@@ -282,7 +282,7 @@ def test_get_verse_lists_capped_passages_with_a_total(full_db, scripture_copy, w
     others = {p["book_id"] for p in left if verse_tier(p) == last} - {p["book_id"] for p in at_last}
     assert not others or min(p["book_id"] for p in at_last) >= max(others), "one per book, newest book first"
     assert all(t["refs"] == (["D&C 121"] if t.get("whole_chapter") else ["D&C 121:45"]) for t in v["teachings"])
-    assert not any(k in t for t in v["teachings"] for k in ("book_id", "section_key", "element"))
+    assert not any(k in t for t in v["teachings"] for k in ("book_id", "section_key", "element", "subsection"))
     assert all(t["source_talk"]["talk_id"].startswith("talk_") for t in v["teachings"] if "source_talk" in t)
     assert len(json.dumps(v["teachings"], ensure_ascii=False)) < 12_000
 
@@ -296,6 +296,7 @@ def test_verse_tiers_follow_the_page():
     assert verse_tier({**p, "section_key": "life"}) == 2 and verse_tier({**p, "section_key": None}) == 2
     assert verse_tier({**p, "section_key": "study"}) == 3
     assert verse_tier({**p, "section_key": "study", "text": "Related Scriptures: D&C 121:41–46"}) == 4
+    assert verse_tier({**p, "section_key": "study", "subsection": "Related Scriptures", "text": "D&C 121:41–46"}) == 4
 
 
 def test_verse_cap_takes_tiers_in_order_one_per_book_newest_first():
