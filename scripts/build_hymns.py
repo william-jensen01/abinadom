@@ -9,10 +9,9 @@ section, tags) and its song record (title, stanzas, notes, credits, tune, media,
 them, when a listed song has no listing entry or no song record, so a build never leaves a listed song out.
 Otherwise drops and recreates the normalized tables in ONE transaction; the raw layer is never touched.
 
-Scripture links (`/scriptures/<volume>/<book>/<chapter>[?id=p1-p3,p7]`) become references in get_verse's form: each
-verse range of the id list, a parenthesised part being context only (`p21(p14-p30)` is verse 21); no id list is the
-whole chapter, and a chapter range (`gen/6-8`) each of its chapters. A link whose book, chapter or verses are not in
-scripture.db is kept with the reason. `build_meta.build_id` is a sha256 over the normalized tables' content.
+Scripture links (`/scriptures/<volume>/<book>/<chapter>[?id=p1-p3,p7]`) become references in get_verse's form
+(utils/scripture_links.py); a link whose book, chapter or verses are not in scripture.db is kept with the reason.
+`build_meta.build_id` is a sha256 over the normalized tables' content.
 """
 import argparse
 import hashlib
@@ -30,14 +29,12 @@ if ROOT not in sys.path:
 
 from config.hymn_books import ARRANGEMENT_BOOK, ARRANGEMENT_SUFFIXES, BOOKS, LANG  # noqa: E402
 from db import HYMNS_DB_PATH, SCRIPTURE_DB_PATH  # noqa: E402
+from utils.scripture_links import Scriptures, ScripturesError  # noqa: E402
 
 SCHEMA = os.path.join(ROOT, "db", "hymns_schema.sql")
 MARKER = "-- ==== normalized layer ===="
 TABLES = ["hymn", "hymn_link"]   # hashed into build_id, in this order
 SAMPLE = 10
-LINK = re.compile(r"^/scriptures/(?P<book>[a-z0-9-]+/[a-z0-9/-]+?)/(?P<ch>\d+)(?:-(?P<ch_end>\d+))?"
-                  r"(?:\?id=(?P<ids>[^#]*))?(?:#.*)?$")
-ID_RANGE = re.compile(r"^p(\d+)(?:-p(\d+))?$")
 
 
 class BuildError(Exception):
@@ -63,90 +60,6 @@ def note_text(body: str) -> str:
     """An Instructions entry as plain text, one line per <p> and per <br> inside it."""
     paras = re.findall(r"<p\b[^>]*>(.*?)</p>", body or "", re.S)
     return "\n".join(t for p in paras for t in (plain(x) for x in re.split(r"<br\s*/?>", p)) if t)
-
-
-# ---------------------------------------------------------------------------
-# Scripture links
-# ---------------------------------------------------------------------------
-
-def format_reference(cite: str, chapter: int, first=None, last=None) -> str:
-    """get_verse's reference form: "Isa. 60", "Isa. 60:1", "Isa. 60:1–3"."""
-    if first is None:
-        return f"{cite} {chapter}"
-    return f"{cite} {chapter}:{first}" if last in (None, first) else f"{cite} {chapter}:{first}–{last}"
-
-
-class Scriptures:
-    """Book, chapter and verse lookups in a built scripture.db (read-only)."""
-
-    def __init__(self, path: str):
-        if not os.path.isfile(path):
-            raise BuildError(f"scripture.db not found at {path} (--scripture-db); hymn links are resolved against it")
-        self.conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
-            self.books = {uri: (book_id, cite) for book_id, uri, cite in
-                          self.conn.execute("SELECT book_id, uri, cite_abbr FROM book")}
-            self.build_id = (self.conn.execute("SELECT value FROM build_meta WHERE key = 'build_id'").fetchone()
-                             or (None,))[0]
-        except sqlite3.DatabaseError as e:
-            self.conn.close()
-            raise BuildError(f"{path} is not a built scripture.db: {e}")
-        self._verses = {}
-
-    def close(self) -> None:
-        self.conn.close()
-
-    def last_verse(self, book_id: int, chapter: int):
-        """The chapter's last verse number, 0 for a chapter without verses, None when there is no such chapter."""
-        key = (book_id, chapter)
-        if key not in self._verses:
-            row = self.conn.execute("SELECT c.chapter_id, MAX(v.verse) FROM chapter c LEFT JOIN verse v USING "
-                                    "(chapter_id) WHERE c.book_id = ? AND c.number = ? GROUP BY c.chapter_id",
-                                    key).fetchone()
-            self._verses[key] = None if row is None else (row[1] or 0)
-        return self._verses[key]
-
-    def resolve(self, url: str) -> list[dict]:
-        """The references a link names: [{reference, book, chapter, verse_start, verse_end}] or, for a whole
-        chapter, [{reference, book, chapter, whole_chapter: True}]; an item that cannot be resolved is
-        {unresolved: reason}."""
-        m = LINK.match(url or "")
-        if not m:
-            return [{"unresolved": "not a scripture chapter link (/scriptures/<volume>/<book>/<chapter>)"}]
-        book = self.books.get(f"/scriptures/{m.group('book')}")
-        if book is None:
-            return [{"unresolved": f"book /scriptures/{m.group('book')} is not in scripture.db"}]
-        book_id, cite = book
-        first = int(m.group("ch"))
-        last = int(m.group("ch_end")) if m.group("ch_end") else first
-        ids = m.group("ids")
-        if last < first or (last != first and ids is not None):
-            return [{"unresolved": f"cannot read the chapter range {first}-{last}"
-                                   + (" with verses" if ids is not None else "")}]
-        if ids is None:
-            return [self._chapter(book_id, cite, c) for c in range(first, last + 1)]
-        top = self.last_verse(book_id, first)
-        if top is None:
-            return [{"unresolved": f"{format_reference(cite, first)} is not in scripture.db"}]
-        out = []
-        for part in re.sub(r"\([^)]*\)", "", ids).split(","):
-            r = ID_RANGE.match(part.strip())
-            if not r:
-                out.append({"unresolved": f"cannot read the verse list {ids!r}"})
-                continue
-            a, b = int(r.group(1)), int(r.group(2) or r.group(1))
-            if not 1 <= a <= b <= top:
-                out.append({"unresolved": f"verses {a}–{b} are not all in {format_reference(cite, first)} "
-                                          f"({top} verses in scripture.db)"})
-                continue
-            out.append({"reference": format_reference(cite, first, a, b), "book": cite, "chapter": first,
-                        "verse_start": a, "verse_end": b})
-        return out
-
-    def _chapter(self, book_id: int, cite: str, chapter: int) -> dict:
-        if self.last_verse(book_id, chapter) is None:
-            return {"unresolved": f"{format_reference(cite, chapter)} is not in scripture.db"}
-        return {"reference": format_reference(cite, chapter), "book": cite, "chapter": chapter, "whole_chapter": True}
 
 
 # ---------------------------------------------------------------------------
@@ -287,7 +200,7 @@ def build(db_path: str, scripture_path: str) -> int:
         except BaseException:
             conn.execute("ROLLBACK")
             raise
-    except BuildError as e:
+    except (BuildError, ScripturesError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     finally:

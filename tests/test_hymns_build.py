@@ -7,7 +7,8 @@ import json
 
 import pytest
 
-from scripts.build_hymns import Scriptures, arrangements, format_reference, hymn_row, note_text, paragraphs, plain
+from scripts.build_hymns import arrangements, hymn_row, note_text, paragraphs, plain
+from utils.scripture_links import Scriptures, format_reference
 from tests.hymns_world import FIXTURE_DIR
 
 
