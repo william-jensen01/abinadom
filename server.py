@@ -1449,7 +1449,7 @@ async def get_teachings_chapter(
         book: A president's name ("John Taylor", "Nelson") or a book slug ("teachings-john-taylor").
         chapter: The chapter number.
         page: Instead of a chapter, a page slug or title from the contents ("introduction", "historical-summary",
-            "life-and-ministry-of-john-taylor").
+            "the-life-and-ministry-of-john-taylor").
         include_media: Also list the image captions, video titles and map labels (left out by default).
 
     Returns JSON {book, president, book_title, page, kind, chapter?, title, title_number, link, previous?, next?,
