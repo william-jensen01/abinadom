@@ -16,8 +16,9 @@ raw layer is never touched.
 
 Every block is stored with its decision (embed, store, or skip for media text such as image captions). Footnotes are
 matched to conference talks by db/teachings_sources.py's rules; the talks named are copied from core.<N>.db. Scripture
-links of a block and of its footnotes are resolved against scripture.db (utils/scripture_links.py); one that is not
-resolved is kept with the reason. `build_meta.build_id` is a sha256 over the normalized tables' content: the same
+links of a block and of its footnotes are resolved against scripture.db (utils/scripture_links.py), a Bible link that the
+text right before it calls the Joseph Smith Translation in its JST book; one that is not resolved is kept with the
+reason. `build_meta.build_id` is a sha256 over the normalized tables' content: the same
 raw layer, core.<N>.db and scripture.db give the same build_id.
 """
 import argparse
@@ -39,7 +40,7 @@ if ROOT not in sys.path:
 from config.teachings_books import BOOKS, LANG  # noqa: E402
 from db import CORE_DB_PATH, SCRIPTURE_DB_PATH, TEACHINGS_DB_PATH  # noqa: E402
 from extractors import rsc  # noqa: E402
-from utils.scripture_links import Scriptures, ScripturesError  # noqa: E402
+from utils.scripture_links import Scriptures, ScripturesError, names_jst  # noqa: E402
 
 # The page parser (extractors/teachings_content.py, db/teachings_sources.py) needs BeautifulSoup: it is imported
 # where a build uses it, so scripts/teachings_release.py, which imports build_id_of, stays standard library only.
@@ -238,12 +239,12 @@ class Writer:
         for n in sorted(page.notes, key=lambda n: _note_order(n.key)):
             notes_on.setdefault(n.pid, []).append(n)
         for b in page.blocks:
-            hrefs = [(None, h, t) for h, t in zip(b.scripture_hrefs, b.scripture_texts, strict=True)]
-            hrefs += [(note_ids[n.key], h, t) for n in notes_on.get(b.data_aid, [])
-                      for h, t in zip(n.scripture_hrefs, n.scripture_texts, strict=True)]
+            hrefs = [(None, *x) for x in zip(b.scripture_hrefs, b.scripture_texts, b.scripture_before, strict=True)]
+            hrefs += [(note_ids[n.key], *x) for n in notes_on.get(b.data_aid, [])
+                      for x in zip(n.scripture_hrefs, n.scripture_texts, n.scripture_before, strict=True)]
             seq = 0
-            for note_id, href, text in hrefs:
-                for ref in self.scriptures.resolve(href):
+            for note_id, href, text, before in hrefs:
+                for ref in self.scriptures.resolve(href, jst=names_jst(before, text)):
                     seq += 1
                     if "unresolved" in ref:
                         self.unresolved[ref["unresolved"]] += 1
