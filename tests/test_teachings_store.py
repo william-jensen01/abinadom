@@ -6,6 +6,7 @@ else the db dir's teachings.db. Teachings are optional: without SCI_TEST_TEACHIN
 real-data tests; with it, a missing or unbuilt one fails them. Facts are the site's on 2026-12-16.
 """
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -96,6 +97,18 @@ def test_chapter_in_order_with_paragraph_numbers_headings_and_notes(small):
     assert small.chapter("John Taylor", page="The Responsibilities and Order of the Priesthood") == c
 
 
+def number_first(f: dict) -> bool:
+    """The footnote's text opens with its own marker number ("1. Ezra ..." under marker "1"): it would show twice."""
+    return re.match(rf"\s*{re.escape(f['marker'])}\b", f["text"]) is not None
+
+
+def test_footnotes_have_their_number_once(small):
+    # the page's footnote {"marker": "1.", "text": "<p ...>The Gospel Kingdom, ...</p>"}: the number is the marker
+    notes = small.chapter("John Taylor", chapter=14)["footnotes"]
+    assert [f["marker"] for f in notes] == [str(i) for i in range(1, 16)]
+    assert not [f for f in notes if number_first(f)]
+
+
 def test_chapter_asks(small):
     assert "either a chapter number or a page" in small.chapter("Taylor")
     assert "No chapter 99" in small.chapter("Taylor", chapter=99)
@@ -163,6 +176,16 @@ def test_full_every_chapter_reads_in_order(full):
         assert pages[0]["kind"] == "title-page"
         chapters = [p["chapter"] for p in pages if p["kind"] == "chapter"]
         assert chapters == list(range(1, b["chapters"] + 1)), b["book"]
+
+
+def test_full_footnotes_have_their_number_once(full):
+    nelson = full.chapter("Russell M. Nelson", chapter=15)["footnotes"]
+    assert nelson[0] == {"marker": "1", "text": "Ezra Taft Benson, in Sheri Dew, Insights from a Prophet’s Life: "
+                                                "Russell M. Nelson (2019), 174."}
+    assert nelson[3]["marker"] == "4" and nelson[3]["text"].startswith("“Sweet Power of Prayer,”")
+    notes = [f for b in full.books() for p in full.contents(b["book"])["pages"]
+             for f in full.chapter(b["book"], page=p["page"])["footnotes"]]
+    assert len(notes) == 9334 and not [f for f in notes if number_first(f)]
 
 
 def test_full_rule_5_source(full):
