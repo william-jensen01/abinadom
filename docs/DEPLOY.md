@@ -276,6 +276,16 @@ After storing, it waits until keyword search finds what it stored (with nothing 
 
 Hymns are optional too, decided at startup: without `hymns.db`, `get_hymn` answers "hymns not available" and `get_verse` lists no hymns; without the `Hymns` collection, hymn search does. `get_hymn` and the hymns `get_verse` lists read `hymns.db` only.
 
+### Load the teachings
+
+```bash
+docker compose run --rm tools scripts/run_teachings_pipeline.py
+```
+
+`run_teachings_pipeline.py` loads `teachings.db` into the `PresidentsTeachings` collection, one object per searchable paragraph (about 25,000). Like the hymns load it re-embeds only what changed, deletes what the db no longer has, and waits until keyword search finds what it stored (exit 3 after `--wait-timeout`). `--books john-taylor,nelson` loads only those books and leaves the others' objects alone. `--force` re-embeds every paragraph.
+
+Teachings are optional, decided at startup: without `teachings.db`, `get_teachings_chapter` answers "not available" and `get_verse` lists no Teachings passages; without the collection, `search_teachings` does.
+
 ### Mounts
 
 The images hold code only. Both services mount the same host directory:
@@ -381,7 +391,7 @@ mv db/scripture.new.db db/scripture.db
 docker compose up -d --force-recreate mcp-server                 # picks up the new SCI_DB_VERSION
 ```
 
-Every loader (`run_pipeline.py`, `run_scripture_pipeline.py`, `run_hymns_pipeline.py`) keeps the vectors it makes in `/data/embedding_cache.db` (`db/` on the host), so a `--force` reload only embeds text that changed. On a host whose Weaviate was loaded before the cache existed, fill it once from the loaded vectors before reloading: `docker compose run --rm tools scripts/seed_embedding_cache.py`.
+Every loader (`run_pipeline.py`, `run_scripture_pipeline.py`, `run_hymns_pipeline.py`, `run_teachings_pipeline.py`) keeps the vectors it makes in `/data/embedding_cache.db` (`db/` on the host), so a `--force` reload only embeds text that changed. On a host whose Weaviate was loaded before the cache existed, fill it once from the loaded vectors before reloading: `docker compose run --rm tools scripts/seed_embedding_cache.py`.
 
 When the talk metadata for `<N>` is published later, run `setup_data.py talks --version <N> --force` and `run_pipeline.py --force` again.
 

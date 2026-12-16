@@ -53,6 +53,7 @@ study-scripture-passage skill; for helping someone prepare their own talk or les
 | What a chapter is about | `get_chapter_overview` | |
 | Verses linked to a verse by footnotes | `find_cross_references` | |
 | Talks per year or per season, corpus sizes | `corpus_stats` | |
+| What a president taught in the Teachings of Presidents of the Church manuals | `search_teachings`, then `get_teachings_chapter` for the passage in context; `get_talk` for a passage's source talk | treating the manuals (lesson material chosen and edited by curriculum staff) as scripture or official doctrine |
 
 Traps that the descriptions do not spell out:
 

@@ -28,7 +28,8 @@ from `core`'s `talk_generated` table. Taking it from search output would lock in
   verse picked from release N is picked from N+1 while it still qualifies and no new candidate outranks it.
   Don't edit the generated files; rerun it (`--db-dir <db dir>`, ~3 minutes).
 - `scenarios/handwritten.toml` (paraphrases: measure set `paraphrase`), `scenarios/from_experience.toml` (your
-  cases).
+  cases), `scenarios/hymns.toml` and `scenarios/teachings.toml` (the hymns and Teachings tools; Teachings search
+  scenarios cover the John Taylor and Russell M. Nelson books, measure set `teachings_quote`).
 - `scripts/scenarios.py`: the runner and the check types (`CHECKS`; a new one is a `@check("name")` function).
 - `scenarios/.runs/`: one JSON per full run (gitignored); drift is computed from these.
 

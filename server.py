@@ -56,6 +56,7 @@ import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
+from functools import partial
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -75,12 +76,14 @@ from config.pipeline_config import (
     WEAVIATE_SCRIPTURE_COLLECTION_NAMES,
     WEAVIATE_SCRIPTURE_META_COLLECTION,
     WEAVIATE_HYMNS_COLLECTION,
+    WEAVIATE_TEACHINGS_COLLECTION,
 )
 from config.embedding import resolve_embedding_url, get_embedding_function
 from db.hymns import open_hymns_db
 from db.scripture import open_scripture_db
+from db.teachings import TeachingsStore, open_teachings_db
 from config.pipeline_config import UNCHECKED_STORY_PARAGRAPH
-from tools import hymn_tools, scripture_tools
+from tools import hymn_tools, scripture_tools, teachings_tools
 from tools.hymn_tools import HymnStore
 from tools.scripture_tools import NOT_AVAILABLE as SCRIPTURE_NOT_AVAILABLE, ScriptureStore
 
@@ -107,6 +110,8 @@ class AppContext:
     scripture_loaded: bool = True             # the three Scripture* collections exist in Weaviate
     hymns: HymnStore | None = None            # None: hymns.db is not available
     hymns_loaded: bool = False                # the Hymns collection exists in Weaviate
+    teachings: TeachingsStore | None = None   # None: teachings.db is not available
+    teachings_loaded: bool = False            # the PresidentsTeachings collection exists in Weaviate
 
 
 # Per-collection property extractor: maps collection key -> text snippet from Weaviate properties.
@@ -201,8 +206,26 @@ def _startup() -> AppContext:
     except Exception as exc:  # noqa: BLE001 — hymns are optional
         logger.warning("Hymns collection check failed: %s", exc)
         hymns_loaded = False
+    teachings, teachings_loaded = _teachings(client)
     return AppContext(client=client, scripture=scripture, scripture_loaded=loaded, hymns=hymns,
-                      hymns_loaded=hymns_loaded)
+                      hymns_loaded=hymns_loaded, teachings=teachings, teachings_loaded=teachings_loaded)
+
+
+def _teachings(client) -> tuple[TeachingsStore | None, bool]:
+    """(store on teachings.db or None, PresidentsTeachings collection present). Never raises: teachings are
+    optional."""
+    store = None
+    try:
+        database = open_teachings_db()      # teachings.db in SCI_DB_DIR, if it is there
+        store = TeachingsStore(database) if database is not None else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("teachings.db unavailable: %s", exc)
+    try:
+        loaded = client.collections.exists(WEAVIATE_TEACHINGS_COLLECTION)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("PresidentsTeachings collection check failed: %s", exc)
+        loaded = False
+    return store, loaded
 
 
 _scripture_report: dict = {}    # {"scripture": status} after startup; /health reports it
@@ -379,27 +402,27 @@ else:
 
 MCP_INSTRUCTIONS = (
     "General Conference talks since 1942, the standard works (verses, chapter summaries, "
-    "footnotes, the JST) and the hymnbooks. Look in the database before answering from training data; if you "
-    "add something from your own knowledge, say so. Put quotation marks only around text a tool "
+    "footnotes, the JST), the hymnbooks and the Teachings of Presidents of the Church. Look in the database "
+    "before answering from training data; if you add something from your own knowledge, say so. Put quotation marks only around text a tool "
     "returned, and give the speaker, talk title, month and year with every quote from a talk. "
     "Values flagged *_generated (story labels always; titles marked \"(descriptive title)\" or a "
     "\"generated summary\" preview) were written by a model to help search: present them as summaries, "
     "never as the Church's words. "
-    "Tools: search (hybrid semantic and keyword search over talks, their paragraphs, citations "
-    "and footnotes, and scripture verses and chapters; talk text is in the paragraphs, so search "
-    "paragraphs for wording), get_talk (full text of a talk), get_talk_citations (scriptures one "
+    "Tools: search (hybrid search over talks, paragraphs, citations, footnotes, scripture "
+    "verses and chapters; talk text is in paragraphs, so search those for wording), get_talk (full text of a talk), get_talk_citations (scriptures one "
     "talk cites), find_by_scripture (conference citations of a verse, with the words around "
-    "each), get_citing_talks (every talk citing a verse, with a count; it also lists talks from "
+    "each), get_citing_talks (every talk citing a verse, with a count; also talks from "
     "outside conference, which get_talk cannot open), get_verse (verse text, footnotes, JST: "
     "quote a verse from here, not memory), get_chapter_overview (what a chapter is about), "
     "find_cross_references (verses linked by footnotes), corpus_stats (counts), get_hymn (a hymn's words, "
-    "topics and scripture references; search collection hymns finds a hymn by a line of its words or a topic). "
+    "topics and scripture references; search collection hymns finds a hymn by a line of its words or a topic), "
+    "search_teachings and get_teachings_chapter (lesson manuals: each president's words chosen and edited by "
+    "curriculum staff; teaching material, not scripture or official doctrine; get_talk opens a source talk). "
     "To check a quote, search paragraphs for its wording, then read the talk with get_talk: the "
     "speaker may be quoting someone else, so say whose words they are. If nothing matches, say "
     "the wording was not found in conference talks since 1942; never call a quote fake. "
     "Read a talk before saying what it teaches. "
-    "The server also serves three skills over MCP to clients that support them: "
-    "gospel-research, study-scripture-passage and prepare-talk-or-lesson."
+    "Skills: gospel-research, study-scripture-passage and prepare-talk-or-lesson."
 )
 
 @asynccontextmanager
@@ -1200,8 +1223,15 @@ async def get_verse(
     title, refs (the linked verses among those asked for, e.g. ["Isa. 60:1–3"]) and whole_chapter: true when the
     hymn links the whole chapter.
 
+    When Teachings of Presidents of the Church passages link the verses in their text or footnotes (standard
+    numbering only), teachings lists up to 10 of them, taken from the books in turn: {book, president, page,
+    chapter?, title, para, section, text, link, refs, whole_chapter?, via_note? (only a footnote links it)};
+    teachings_total counts them all, and teachings_by_book [{president, book, count}] says where the rest are
+    (get_teachings_chapter reads them). Teachings are lesson manuals, not scripture or official doctrine.
+
     Returns JSON {reference, chapter_summary, verses: [{reference, verse, text, jst?, footnotes?}],
-    citing_talks_count?, citing_talks_by_verse?, untitled_talks_omitted?, hymns?}.
+    citing_talks_count?, citing_talks_by_verse?, untitled_talks_omitted?, hymns?, teachings?, teachings_total?,
+    teachings_by_book?}.
     """
     app: AppContext = ctx.lifespan_context["app"]
     if app.scripture is None:
@@ -1209,7 +1239,9 @@ async def get_verse(
     result = scripture_tools.get_verse(app.scripture, book, chapter, verse_start, verse_end,
                                        include_footnotes=include_footnotes, include_jst=include_jst,
                                        numbering=numbering, include_citing_talks=include_citing_talks,
-                                       hymns=app.hymns.verse_hymns if app.hymns is not None else None)
+                                       hymns=app.hymns.verse_hymns if app.hymns is not None else None,
+                                       teachings=(partial(teachings_tools.verse_teachings, app.teachings)
+                                                  if app.teachings is not None else None))
     return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
 
 
@@ -1348,6 +1380,89 @@ async def get_hymn(
     if app.hymns is None:
         return hymn_tools.NOT_AVAILABLE
     result = app.hymns.get_hymn(book, number, title)
+    return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Teachings of Presidents of the Church — search reads PresidentsTeachings; chapters read teachings.db
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+async def search_teachings(
+    query: str,
+    book: str | None = None,
+    section: str | None = None,
+    chapter: int | None = None,
+    limit: int = 10,
+    alpha: float | None = None,
+    ctx: Context = None,
+) -> str:
+    """Search the 17 Teachings of Presidents of the Church manuals (Joseph Smith to Russell M. Nelson) by meaning
+    and wording: one result per paragraph. Teachings of Presidents of the Church are Church lesson manuals:
+    excerpts from each president's sermons and writings, chosen and edited by curriculum staff. Use them as
+    teaching material, not as scripture or official doctrine.
+
+    Each result: president, book (slug), book_title, page, kind (chapter, introduction, life-and-ministry,
+    historical-summary, ...), chapter?, title (the chapter title), section (its heading), subsection?, para (¶ on
+    the page, as get_teachings_chapter numbers it), text, link, and source_talk {talk_id, title, date, speaker}
+    when the passage is excerpted from a General Conference talk: get_talk(talk_id) opens the original.
+
+    Args:
+        query: Words to find or a question.
+        book: A president's name ("John Taylor", "Nelson"; a surname only when no other president has it) or a
+            book slug ("teachings-john-taylor").
+        section: Only paragraphs of this kind of section: "teachings" (the president's words), "life" (From the
+            Life of ...), "study" (Suggestions for Study), "introduction" (chapter introductions: McKay, Lee),
+            "invitations" (Invitations and Promises: Nelson), "testimonies" (Joseph Smith), "life-and-ministry"
+            (the book's life and ministry pages), or the book introduction's "how-to-use", "sources", "teaching",
+            "personal-study". Opening quotes and historical summaries have no section.
+        chapter: Only this chapter number (with book: one chapter).
+        limit: Number of results (default 10, max 20).
+        alpha: Blend of vector (1.0) and keyword/BM25 (0.0). Default 0.4: people remember the wording, so keyword
+            matches weigh more; 0.0 for an exact quote, 0.7 for a question in your own words.
+    """
+    app: AppContext = ctx.lifespan_context["app"]
+    if not app.teachings_loaded:
+        return teachings_tools.SEARCH_NOT_AVAILABLE
+    return teachings_tools.search(app.client, app.teachings, query, book=book, section=section, chapter=chapter,
+                                  limit=limit, alpha=alpha)
+
+
+@mcp.tool()
+async def get_teachings_chapter(
+    book: str | None = None,
+    chapter: int | None = None,
+    page: str | None = None,
+    include_media: bool = False,
+    ctx: Context = None,
+) -> str:
+    """Read a page of a Teachings of Presidents of the Church manual in order, as the Church site shows it: every
+    paragraph with its ¶ number, the section and subsection headings, footnotes, scripture links and the conference
+    talks passages are taken from. No embedding needed. Teachings of Presidents of the Church are Church lesson
+    manuals: excerpts from each president's sermons and writings, chosen and edited by curriculum staff. Use them
+    as teaching material, not as scripture or official doctrine.
+
+    With no book: the 17 books. With a book only: its contents (pages in order). With a book and a chapter or page:
+    the page.
+
+    Args:
+        book: A president's name ("John Taylor", "Nelson") or a book slug ("teachings-john-taylor").
+        chapter: The chapter number.
+        page: Instead of a chapter, a page slug or title from the contents ("introduction", "historical-summary",
+            "life-and-ministry-of-john-taylor").
+        include_media: Also list the image captions, video titles and map labels (left out by default).
+
+    Returns JSON {book, president, book_title, page, kind, chapter?, title, title_number, link, previous?, next?,
+    blocks: [{para?, role (prose | heading | citation), element, section, subsection, subsection_number?,
+    minor_heading?, container?, decision, text, link, notes? (footnote markers), source? {talk_id, via, method},
+    scriptures? [references for get_verse]}], footnotes: [{marker, text, links?, talk_id?, method?}],
+    talks: {talk_id: {title, date, speaker, link?}}}. A block's source or a footnote's talk_id is the conference
+    talk it is from: get_talk(talk_id) opens the original.
+    """
+    app: AppContext = ctx.lifespan_context["app"]
+    if app.teachings is None:
+        return teachings_tools.NOT_AVAILABLE
+    result = teachings_tools.get_chapter(app.teachings, book, chapter, page, include_media)
     return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
 
 

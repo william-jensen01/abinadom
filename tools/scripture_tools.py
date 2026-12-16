@@ -121,15 +121,18 @@ def _bounds(verse_start: Optional[int], verse_end: Optional[int]) -> tuple[int, 
 
 def get_verse(store: ScriptureStore, book: str, chapter: int, verse_start: Optional[int] = None,
               verse_end: Optional[int] = None, include_footnotes: bool = True, include_jst: bool = False,
-              numbering: str = "standard", include_citing_talks: bool = False, hymns=None):
+              numbering: str = "standard", include_citing_talks: bool = False, hymns=None, teachings=None):
     """`hymns(cite, chapter, first verse, last verse)`, when given, lists the hymns linking the verses read; they are
-    added as `hymns` when there are any (never for JST numbering)."""
+    added as `hymns` when there are any (never for JST numbering). `teachings(cite, chapter, first verse, last
+    verse)`, when given, returns the fields to add for the Teachings passages linking them (None: none)."""
     result, scope, span = _read_verses(store, book, chapter, verse_start, verse_end, include_footnotes, include_jst,
                                        numbering, include_citing_talks)
     if include_citing_talks and scope is not None:
         _attach_citing_counts(result, scope)
     if hymns is not None and span is not None and (listed := hymns(*span)):
         result["hymns"] = listed
+    if teachings is not None and span is not None and (fields := teachings(*span)):
+        result.update(fields)
     return result
 
 

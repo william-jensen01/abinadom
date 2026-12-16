@@ -2,10 +2,11 @@
 """
 Fill the embedding cache from vectors already in Weaviate, so the next load embeds only what changed.
 
-Every loader (run_pipeline.py, run_scripture_pipeline.py, run_hymns_pipeline.py) keeps the vectors it makes in
+Every loader (run_pipeline.py, run_scripture_pipeline.py, run_hymns_pipeline.py,
+run_teachings_pipeline.py) keeps the vectors it makes in
 the embedding cache (config/embedding.py CachedEmbedder), keyed by the embedding model and the exact text
 embedded. A Weaviate loaded before the cache existed, or by another machine, already holds those vectors: this
-reads the talk, scripture and hymn collections (read only; a collection that isn't there is skipped), rebuilds
+reads the talk, scripture, hymn and teachings collections (read only; a collection that isn't there is skipped), rebuilds
 each object's embedded text from its properties (shared_transforms.record_document) and files the stored vector
 under it. Afterwards a --force reload re-embeds only the texts that differ from what is loaded.
 
@@ -29,6 +30,7 @@ from config.pipeline_config import (
     WEAVIATE_COLLECTION_NAMES,
     WEAVIATE_HYMNS_COLLECTION,
     WEAVIATE_SCRIPTURE_COLLECTION_NAMES,
+    WEAVIATE_TEACHINGS_COLLECTION,
 )
 from config.weaviate_client import get_weaviate_client
 from loaders.shared_transforms import record_document
@@ -42,10 +44,12 @@ PROPERTIES = {
     "verses": ["context_window"],
     "chapters": ["reference", "title", "intro", "summary"],
     "hymns": ["title", "lyrics", "topics"],
+    "teachings": ["president", "title", "subsection", "text"],
 }
 
 # record_document key -> collection name
-COLLECTIONS = {**WEAVIATE_COLLECTION_NAMES, **WEAVIATE_SCRIPTURE_COLLECTION_NAMES, "hymns": WEAVIATE_HYMNS_COLLECTION}
+COLLECTIONS = {**WEAVIATE_COLLECTION_NAMES, **WEAVIATE_SCRIPTURE_COLLECTION_NAMES, "hymns": WEAVIATE_HYMNS_COLLECTION,
+               "teachings": WEAVIATE_TEACHINGS_COLLECTION}
 
 
 def seed(client, cache: CachedEmbedder, batch: int = 2000) -> dict[str, int]:

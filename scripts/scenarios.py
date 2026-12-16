@@ -10,7 +10,7 @@ Targets:
            (WEAVIATE_HOST/PORT/GRPC_PORT, EMBEDDING_URL, SCI_DB_DIR) set before it is imported.
 
 Scenarios are read from scenarios/generated/*.toml, scenarios/handwritten.toml, scenarios/from_experience.toml and
-scenarios/hymns.toml
+scenarios/hymns.toml and scenarios/teachings.toml
 (see docs/SCENARIOS.md). Each run is saved to scenarios/.runs/<target>-<UTC time>.json and compared with the
 previous run of the same target: DRIFT (totals, output changed, status changes) is reported but never fails the run.
 A scenario with `measure = "<set>"` is a measure, not a check: it is called once with limit 20 and its expected item's
@@ -150,7 +150,7 @@ def _need_json(r: Result):
 def _pick(items: list, fields: list[str] | None):
     if fields is None:
         return [_canon(x) for x in items]
-    return [tuple(_num(x.get(f)) if isinstance(x, dict) else None for f in fields) for x in items]
+    return [tuple(_canon(x.get(f)) if isinstance(x, dict) else None for f in fields) for x in items]
 
 
 def _short(v, n=300) -> str:
@@ -233,6 +233,16 @@ def check_len(r: Result, path: str, eq: int | None = None, le: int | None = None
         raise CheckFailed(f"len({path}) = {n}, expected <= {le}")
     if ge is not None and n < ge:
         raise CheckFailed(f"len({path}) = {n}, expected >= {ge}")
+
+
+@check("distinct")
+def check_distinct(r: Result, path: str, eq: int):
+    """The values at `path`, nulls left out, hold exactly `eq` distinct values (get_teachings_chapter's ¶ numbers:
+    a poem's lines share one)."""
+    _need_json(r)
+    got = {_canon(x) for x in (jpath(r.data, path) or []) if x is not None}
+    if len(got) != eq:
+        raise CheckFailed(f"{path}: {len(got)} distinct values, expected {eq}")
 
 
 @check("num")
@@ -519,7 +529,8 @@ def drift(prev: dict, cur: dict, tool: str = "") -> list[str]:
 
 def scenario_files(base: Path = SCENARIO_DIR) -> list[Path]:
     files = sorted((base / "generated").glob("*.toml"))
-    files += [p for p in (base / "handwritten.toml", base / "from_experience.toml", base / "hymns.toml") if p.exists()]
+    files += [p for p in (base / "handwritten.toml", base / "from_experience.toml", base / "hymns.toml",
+                          base / "teachings.toml") if p.exists()]
     return files
 
 

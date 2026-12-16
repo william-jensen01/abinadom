@@ -6,6 +6,7 @@ reads), restricted to the pages of a `StudyWorld`. Like the live site it answers
 by a 307 to `…&_rsc` and then `text/x-component`; without the header it serves HTML. Requests' HTTPAdapter.send is
 patched, so the fetcher must use `requests` (as utils.church_api does).
 """
+import contextlib
 import copy
 import json
 import re
@@ -169,3 +170,15 @@ def latest(db, identifier: str, endpoint: str = "page"):
     from tests.scripture_world import q
     rows = q(db, "SELECT json FROM raw_latest WHERE endpoint=? AND identifier=? AND lang='eng'", (endpoint, identifier))
     return rows[0][0] if rows else None
+
+
+@contextlib.contextmanager
+def teachings_db_at(path):
+    """Point the in-process server at `path` as its teachings.db (db.TEACHINGS_DB_PATH) until the block exits."""
+    import db as dbpkg
+    old = dbpkg.TEACHINGS_DB_PATH
+    dbpkg.TEACHINGS_DB_PATH = str(path)
+    try:
+        yield
+    finally:
+        dbpkg.TEACHINGS_DB_PATH = old

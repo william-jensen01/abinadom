@@ -55,11 +55,15 @@ class IncrementalLoader:
         """The keyword query unsearchable() looks an object up by, from its PROBE_PROPERTIES."""
         raise NotImplementedError
 
-    def load(self, rows: list[dict], force: bool = False) -> dict:
+    def load(self, rows: list[dict], force: bool = False, scope: tuple[str, set] | None = None) -> dict:
         """Make the collection hold exactly `rows`: embed and upsert the new or changed ones (every one with
-        `force`), delete the others. Returns counts {loaded, unchanged, deleted}."""
+        `force`), delete the others. With scope (property, values), `rows` are only the records whose property is
+        one of values (a partial load): stored objects with another value are left alone, never deleted. Returns
+        counts {loaded, unchanged, deleted}."""
+        prop = scope[0] if scope else None
         stored = {str(o.uuid): o.properties.get("content_hash")
-                  for o in self._col.iterator(return_properties=["content_hash"])}
+                  for o in self._col.iterator(return_properties=["content_hash", *([prop] if prop else [])])
+                  if prop is None or o.properties.get(prop) in scope[1]}
         wanted, pending = set(), []
         for row in rows:
             text, props = self.prepare(row)
