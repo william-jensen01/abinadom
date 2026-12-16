@@ -212,6 +212,7 @@ class Block:
     category: Tuple[str, ...]        # (page kind, region, section key, container, element): the decision's key
     plain: str = ""                  # text without the footnote markers' numbers: what is embedded
     scripture_texts: List[str] = field(default_factory=list)  # each a.scripture-ref's text, as scripture_hrefs
+    scripture_before: List[str] = field(default_factory=list)  # the block's text right before each a.scripture-ref
 
     @property
     def words(self) -> int:
@@ -231,6 +232,7 @@ class Note:
     scripture_hrefs: List[str]
     links: List[str]                 # every href in the note (cross-refs, scripture refs, plain links)
     scripture_texts: List[str] = field(default_factory=list)  # each a.scripture-ref's text, as scripture_hrefs
+    scripture_before: List[str] = field(default_factory=list)  # the note's text right before each a.scripture-ref
 
 
 @dataclass
@@ -284,6 +286,20 @@ def block_text(el: Tag, markers: bool = True) -> str:
                     walk(child)
     walk(el)
     return "\n".join(collapse(line) for line in "".join(parts).split("\n")).strip()
+
+
+def text_before(a: Tag, root: Tag, chars: int = 80) -> str:
+    """Up to `chars` of root's text right before a (whitespace collapsed): what a link's sentence says of it
+    ("[Joseph Smith Translation, " before a plain Bible link)."""
+    parts: List[str] = []
+    for node in a.previous_elements:
+        if node is root:
+            break
+        if isinstance(node, NavigableString) and not isinstance(node, Comment):
+            parts.append(str(node))
+            if sum(map(len, parts)) >= chars:
+                break
+    return collapse("".join(reversed(parts)))[-chars:]
 
 
 def _element(el: Tag) -> str:
@@ -350,7 +366,8 @@ def parse_note(key: str, fn: dict) -> Note:
                 text=block_text(s), html=fn.get("text") or "", reference_uris=list(fn.get("referenceUris") or []),
                 scripture_hrefs=[a.get("href", "") for a in s.select("a.scripture-ref")],
                 links=[a.get("href", "") for a in s.find_all("a") if a.get("href")],
-                scripture_texts=[block_text(a) for a in s.select("a.scripture-ref")])
+                scripture_texts=[block_text(a) for a in s.select("a.scripture-ref")],
+                scripture_before=[text_before(a, s) for a in s.select("a.scripture-ref")])
 
 
 def _section_headings(el: Tag) -> Dict[str, Tag]:
@@ -483,7 +500,8 @@ def _block(el: Tag, seq: int, page: Page, top_header: Optional[Tag], where: str)
                  decision=decision, unit=_unit(el, element, container), stanza=_stanza(el, element),
                  category=(page.kind, region, section_key or "-", container, element),
                  plain=block_text(el, markers=False),
-                 scripture_texts=[block_text(a) for a in el.select("a.scripture-ref")])
+                 scripture_texts=[block_text(a) for a in el.select("a.scripture-ref")],
+                 scripture_before=[text_before(a, el) for a in el.select("a.scripture-ref")])
 
 
 def _check_no_loose_text(root: BeautifulSoup, where: str) -> None:
