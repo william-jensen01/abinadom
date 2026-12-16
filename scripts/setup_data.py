@@ -96,9 +96,6 @@ def release_or_build(release: str, steps: tuple):
             print("error: --force goes with --from-release", file=sys.stderr)
             return 2
         for script in steps:
-            if not (SCRIPTS / script).exists():
-                print(f"error: scripts/{script} does not exist yet; stopped before it", file=sys.stderr)
-                return 1
             code = step(script)
             if code:
                 return code

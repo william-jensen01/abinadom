@@ -3,6 +3,7 @@
 Each stage's files are worked out from its COPY lines and the build context, written to a temp dir, and the
 scripts are run from there with --help: an import the image would miss fails here.
 """
+import ast
 import http.server
 import json
 import os
@@ -28,7 +29,7 @@ RUNNABLE = ["build.py", "fetch.py", "fetch_scriptures.py", "build_scriptures.py"
             "field_coverage.py", "process_topics.py", "db_schema_extractor.py", "setup_data.py",
             "fetch_talk_metadata.py", "scripture_release.py", "fetch_hymns.py", "build_hymns.py", "hymns_release.py",
             "run_hymns_pipeline.py", "seed_embedding_cache.py", "fetch_teachings.py", "build_teachings.py",
-            "teachings_release.py"]
+            "teachings_release.py", "run_teachings_pipeline.py"]
 NEVER = re.compile(r"(\.db|\.db-shm|\.db-wal|\.sqlite)$|^\.env$|(^|/)\.env$|^data/|^db/sci/|^\.git/|^\.goal/")
 NOT_IN_SERVER = re.compile(r"^(scripts|db/one-off-migration|api|process_topic_talks|tests|docs|data|benchmark|"
                            r"\.planning|tasks|output)/|^(?!skills/).*\.json$")
@@ -106,8 +107,10 @@ def test_tools_stage_has_scripts_and_church_json(stages):
     # verify_chromadb_pipeline.py stays out: chromadb is a dev package, so the script could not start in the image
     want = {f"scripts/{p.name}" for p in (CODE_DIR / "scripts").glob("*.py")} - {"scripts/verify_chromadb_pipeline.py"}
     want |= {f"db/one-off-migration/{p.name}" for p in (CODE_DIR / "db" / "one-off-migration").glob("*.py")}
-    want |= {f"db/one-off-migration/{j}" for j in CHURCH_JSON} | {"db/scripture_schema.sql", "db/raw_schema.sql",
-                                                      "db/hymns_schema.sql", "server.py"}
+    want |= {f"db/one-off-migration/{j}" for j in CHURCH_JSON} | {"server.py"}
+    # every schema a script reads and every db module (the server stage carries only those the server imports)
+    want |= {f"db/{p.name}" for p in (CODE_DIR / "db").glob("*_schema.sql")}
+    want |= {f"db/{p.name}" for p in (CODE_DIR / "db").glob("*.py")}
     missing = sorted(want - files)
     assert not missing, f"tools stage misses {missing[:15]}"
     assert "scripts/verify_chromadb_pipeline.py" not in files, "the tools image has no chromadb for this script"
@@ -128,6 +131,39 @@ def test_script_starts_in_tools_image(script, tools_tree):
     # As `docker compose run --rm tools scripts/<x>.py` does: cwd is the WORKDIR, the script's dir leads sys.path.
     r = run([PY, "-s", str(tools_tree / "scripts" / script), "--help"], cwd=tools_tree, env=clean_env())
     assert r.returncode == 0, f"{script} --help in the tools image tree (exit {r.returncode}):\n{(r.stdout + r.stderr)[-900:]}"
+
+
+def _lazy_imports(script: Path, seen=None) -> set:
+    """Modules a script imports inside functions (--help never reaches them), and those of the scripts/ modules it
+    imports that way."""
+    seen = set() if seen is None else seen
+    if script in seen:
+        return set()
+    seen.add(script)
+    tree = ast.parse(script.read_text())
+    top = {id(n) for n in tree.body}
+    mods = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and id(node) not in top:
+            mods |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and id(node) not in top and node.level == 0:
+            mods.add(node.module)
+    for m in list(mods):
+        sibling = CODE_DIR / "scripts" / f"{m}.py"
+        if sibling.exists():
+            mods |= _lazy_imports(sibling, seen)
+    return mods
+
+
+@pytest.mark.parametrize("script", [s for s in RUNNABLE if _lazy_imports(CODE_DIR / "scripts" / s)])
+def test_lazy_imports_resolve_in_tools_image(script, tools_tree):
+    # The modules a script imports only when it runs (build_teachings.py's page parser and footnote rules, ...)
+    mods = sorted(_lazy_imports(CODE_DIR / "scripts" / script))
+    code = ("import importlib, sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"
+            "for m in sys.argv[3:]: importlib.import_module(m)")
+    r = run([PY, "-s", "-c", code, str(tools_tree / "scripts"), str(tools_tree), *mods], cwd=tools_tree,
+            env=clean_env())
+    assert r.returncode == 0, f"{script}: importing {mods} in the tools image tree:\n{(r.stdout + r.stderr)[-900:]}"
 
 
 def test_server_imports_in_server_image(server_tree):

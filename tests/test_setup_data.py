@@ -237,19 +237,6 @@ def test_teachings(tree, ctx):
     no_loads(calls)
 
 
-def test_teachings_without_build_script_stops_after_fetch(tree, ctx):
-    vol, rec = ctx
-    build = tree / "scripts" / "build_teachings.py"
-    aside = build.with_suffix(".aside")
-    build.rename(aside)
-    try:
-        code, out, calls = setup(tree, vol, rec, ["teachings"])
-    finally:
-        aside.rename(build)
-    assert code != 0 and "build_teachings.py" in out, f"a missing build_teachings.py must fail naming it:\n{out[-800:]}"
-    assert [c["script"] for c in calls] == ["fetch_teachings.py"], calls
-
-
 @pytest.mark.parametrize("args", [[], ["talks", "scriptures"], ["everything"]])
 def test_one_category_per_run(tree, ctx, args):
     vol, rec = ctx
