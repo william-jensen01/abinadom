@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 STEPS = ["build.py", "fetch_scriptures.py", "build_scriptures.py", "scripture_release.py", "fetch_hymns.py",
-         "build_hymns.py", "hymns_release.py"]
+         "build_hymns.py", "hymns_release.py", "fetch_teachings.py", "build_teachings.py", "teachings_release.py"]
 LOADS = ["run_pipeline.py", "verify_weaviate_pipeline.py", "run_scripture_pipeline.py", "verify_weaviate_scripture.py",
          "verify_chromadb_pipeline.py", "field_coverage.py", "UPDATE.py", "upgrade.py"]
 
@@ -195,7 +195,8 @@ def test_scriptures_fetch_failure_stops(tree, ctx):
 
 
 RELEASES = {"scriptures": ("scripture_release.py", "scripture-sci55-20261108-9c1079dd"),
-            "hymns": ("hymns_release.py", "hymns-20261215-0123abcd")}
+            "hymns": ("hymns_release.py", "hymns-20261215-0123abcd"),
+            "teachings": ("teachings_release.py", "teachings-20261216-0123abcd")}
 
 
 @pytest.mark.parametrize("category", RELEASES)
@@ -226,6 +227,27 @@ def test_hymns(tree, ctx):
     assert code == 0, out[-1500:]
     assert [c["script"] for c in calls] == ["fetch_hymns.py", "build_hymns.py"], calls
     no_loads(calls)
+
+
+def test_teachings(tree, ctx):
+    vol, rec = ctx
+    code, out, calls = setup(tree, vol, rec, ["teachings"])
+    assert code == 0, out[-1500:]
+    assert [c["script"] for c in calls] == ["fetch_teachings.py", "build_teachings.py"], calls
+    no_loads(calls)
+
+
+def test_teachings_without_build_script_stops_after_fetch(tree, ctx):
+    vol, rec = ctx
+    build = tree / "scripts" / "build_teachings.py"
+    aside = build.with_suffix(".aside")
+    build.rename(aside)
+    try:
+        code, out, calls = setup(tree, vol, rec, ["teachings"])
+    finally:
+        aside.rename(build)
+    assert code != 0 and "build_teachings.py" in out, f"a missing build_teachings.py must fail naming it:\n{out[-800:]}"
+    assert [c["script"] for c in calls] == ["fetch_teachings.py"], calls
 
 
 @pytest.mark.parametrize("args", [[], ["talks", "scriptures"], ["everything"]])

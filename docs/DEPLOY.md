@@ -197,6 +197,25 @@ It takes the newest `hymns-*` release (or `--from-release <tag>`) and checks and
 
 To publish a new build: `docker compose run --rm tools scripts/hymns_release.py prepare` writes `db/releases/<tag>/` and prints the `gh release create` command to run on the host.
 
+### Teachings of Presidents: `teachings.db` (optional)
+
+The 17 Teachings of Presidents of the Church manuals, from the Church study site. One command runs both steps:
+
+```bash
+docker compose run --rm tools scripts/setup_data.py teachings
+```
+
+Or separately (only the first uses the network):
+
+```bash
+docker compose run --rm tools scripts/fetch_teachings.py     # study site -> raw layer of db/teachings.db
+docker compose run --rm tools scripts/build_teachings.py     # raw layer -> passages
+```
+
+`fetch_teachings.py` reads the book list and each book's table of contents on every run, and walks each book page by page from its title page, fetching only the pages it has not stored (`--refresh` fetches every page again), one request at a time; the first run makes about 620 requests. It fails naming the book when the site lists a book `config/teachings_books.py` does not (add it there and run again), and naming the page when a request fails, a response is not shaped as expected or the table of contents links a page the walk does not reach; re-run it.
+
+**From a release instead.** A release (tagged `teachings-<YYYYMMDD>-<build id>`) is the whole `teachings.db`, raw layer included, and makes no Church requests: `docker compose run --rm tools scripts/setup_data.py teachings --from-release`, checked and replaced as the hymns release is. To publish a new build: `docker compose run --rm tools scripts/teachings_release.py prepare`.
+
 ### About `scripts/fetch.py`
 
 `scripts/fetch.py` downloads Church conference data. It runs in the container like every other script (`docker compose run --rm tools scripts/fetch.py ...`), but its output is not kept: the Church JSON files (the ones the build reads and the topics index) are baked into the `tools` image from the repository, and what a container writes there vanishes with it. Only its talk-page cache is kept: compose points `SCI_HTTP_CACHE` at `/data/http_cache.sqlite` (the `./db` mount), so later runs, including `fetch --all`, reuse downloaded talks instead of fetching them again. To refresh that JSON, run `fetch.py` on a development machine (see [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md)), commit the result, and run `docker compose build tools` again.
