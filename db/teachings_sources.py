@@ -170,8 +170,8 @@ class BlockSource:
     via: str                       # "note" (its own) or "next_note" (inherited)
 
 
-def match_note(note: Note, book: str, index: TalkIndex, title_match: bool = True) -> NoteSource:
-    """Rules 1–3 and 5 on one footnote (rule 4 needs the page: resolve_page). title_match=False leaves rule 5 out.
+def match_note(note: Note, book: str, index: TalkIndex) -> NoteSource:
+    """Rules 1–3 and 5 on one footnote (rule 4 needs the page: resolve_page).
 
     A talk named only after the footnote's first "see also" gets "+see_also" after its rules in the method, unless
     the part before it quotes the talk's title or cites a Conference Report (the same sermon in another
@@ -201,7 +201,7 @@ def match_note(note: Note, book: str, index: TalkIndex, title_match: bool = True
     for m in ISSUE.finditer(note.text):
         key = ("issue", f"{m.group(2)}-{MONTHS[m.group(1)]:02d}")
         citations.append(("ensign", key, *_pages(m.group(3), m.group(4)), m.start() >= cut))
-    titles = {title_norm(t) for t in TITLE_IN_FULL.findall(note.text)} if title_match else set()
+    titles = {title_norm(t) for t in TITLE_IN_FULL.findall(note.text)}
     titles_before = {title_norm(t) for t in TITLE_IN_FULL.findall(note.text[:cut])}
     for rule, key, first, last, after in citations:
         talks = index.talks_at(key, first, first, speakers)          # the talk holding the cited start page
@@ -243,14 +243,13 @@ def _links_after_see_also(note: Note) -> Set[str]:
     return after
 
 
-def resolve_page(page: Page, index: TalkIndex, title_match: bool = True
-                 ) -> Tuple[Dict[str, NoteSource], Dict[str, BlockSource]]:
+def resolve_page(page: Page, index: TalkIndex) -> Tuple[Dict[str, NoteSource], Dict[str, BlockSource]]:
     """Every footnote's talk (rules 1–5) and every block's talk on one page: (by note key, by block data-aid)."""
     notes: Dict[str, NoteSource] = {}
     titles: Dict[str, NoteSource] = {}       # a full citation's title → its resolved source, in page order
     order = sorted(page.notes, key=_note_number)
     for note in order:
-        src = match_note(note, page.book, index, title_match)
+        src = match_note(note, page.book, index)
         rep = REPEAT.fullmatch(note.text.strip())
         if src.talk_id is None and src.reason == "none" and rep:
             earlier = titles.get(_title_key(rep.group(1)))

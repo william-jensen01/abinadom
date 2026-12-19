@@ -36,7 +36,6 @@ PROPERTIES = [
     _field("content_hash"), _field("doc_id_str"),
     Property(name="chapter_number", data_type=DataType.INT), Property(name="para", data_type=DataType.INT),
     Property(name="source_talk_id", data_type=DataType.INT),
-    Property(name="sort", data_type=DataType.INT),     # embed_unit.unit_id: book order, then page order
     _words("text"), _words("subsection"), _words("title"),
     _shown("book_title"), _shown("section"), _shown("link"),
     _shown("source_talk_title"), _shown("source_talk_date"), _shown("source_talk_speaker"),
@@ -77,7 +76,8 @@ def prepare_unit(row: dict) -> tuple[str, dict]:
                                        "subsection", "title", "text", "link", "source_talk_title",
                                        "source_talk_date", "source_talk_speaker")}
     props.update({k: row[k] for k in ("chapter_number", "source_talk_id") if row[k] is not None})
-    props.update(para=row["para"], sort=row["unit_id"], doc_id_str=row["unit_key"])
+    # nothing that moves when a paragraph is added elsewhere (unit_id): every later one would count as changed
+    props.update(para=row["para"], doc_id_str=row["unit_key"])
     text = row["embed_text"]
     props["content_hash"] = content_hash(text, props)
     return text, props

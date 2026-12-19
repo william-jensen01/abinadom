@@ -106,12 +106,6 @@ def query_parts(query) -> dict:
     return out
 
 
-def verse_list(query):
-    """The `id` value of a link's query, percent-decoded (`p2%2Cp6` is `p2,p6`), None when it has none; raises
-    ValueError when the query cannot be read (see query_parts)."""
-    return query_parts(query).get("id")
-
-
 def verse_ranges(ids: str) -> list:
     """The verse ranges of an `id` verse list: (first, last) per part, or a LinkError for a part that cannot be
     read; [] for the chapter's heading (the whole chapter)."""
