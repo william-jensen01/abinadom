@@ -2,7 +2,6 @@
 and only that. Looked at through search_teachings, as a user would. (The loading itself, loaders/incremental.py, is
 shared with the hymns: a changed, added or removed record is tested here for both.)
 """
-import re
 import sqlite3
 
 import pytest
@@ -151,18 +150,15 @@ def test_every_paragraph_that_is_gone_is_deleted(weaviate_env, teachings_built, 
         client.close()
 
 
-def test_a_load_weaviate_refuses_fails_and_names_what_is_wrong(collection, earlier, teachings_built, tmp_path):
-    """Here it is read-only, as it makes itself when the disk is full: a request then fails as a whole."""
+def test_a_paragraph_that_stays_though_it_is_gone_fails_the_load(collection, earlier, tmp_path):
+    """Here Weaviate is read-only, as it makes itself when the disk is full. The next load deletes it."""
     client, env = collection
     loaded_ok(env, earlier)
+    fewer = without_units(copy_db(earlier, tmp_path / "teachings.db"), f"text = '{RETRACTED}'")
     shards = client.collections.use(COLLECTION).config
     shards.update_shards("READONLY")
     try:
-        code, out = load(env, teachings_built, "--books", "John Taylor", "--wait-timeout", "5")
-        assert code == 1 and re.search(rf"\(first: {TAYLOR}/\S+: .*read-only", out), out[-1500:]
-        # nothing to store, one paragraph to delete
-        fewer = without_units(copy_db(earlier, tmp_path / "teachings.db"), f"text = '{RETRACTED}'")
-        code, out = load(env, fewer, "--wait-timeout", "5")
+        code, out = load(env, fewer)
         assert code == 1 and f"(first: {TAYLOR}/chapter-14/1: " in out and "not deleted" in out, out[-1500:]
         assert "'deleted': 0" in out and count(client) == unit_count(earlier)
     finally:
@@ -171,16 +167,21 @@ def test_a_load_weaviate_refuses_fails_and_names_what_is_wrong(collection, earli
     assert count(client) == unit_count(fewer)
 
 
-def test_a_load_that_stores_only_some_fails(collection, teachings_built):
-    """Weaviate refuses objects one by one, without an exception: with chapter_number as text here, the paragraphs of
-    chapters are refused and the others stored."""
+@pytest.mark.parametrize("as_text,refused,first", [
+    ("chapter_number", "some", "chapter-5"),     # the paragraphs of chapters; the others are stored
+    ("para", "all", "introduction"),             # all of every request: the client then raises
+])
+def test_a_load_whose_paragraphs_are_refused_fails_and_names_them(collection, teachings_built, as_text, refused, first):
+    """With an integer property as text, Weaviate refuses each paragraph that has one."""
     client, env = collection
     client.collections.create(COLLECTION, vector_config=Configure.Vectors.self_provided(),
                               properties=[Property(name=n, data_type=DataType.TEXT) for n in
-                                          ("book", "text", "content_hash", "doc_id_str", "chapter_number")])
-    code, out = load(env, teachings_built, "--books", "John Taylor", "--wait-timeout", "20")
-    assert code != 0 and "objects not stored" in out and f"{TAYLOR}/chapter-5/" in out, out[-1500:]
-    assert client.collections.use(COLLECTION).aggregate.over_all(total_count=True).total_count > 0
+                                          ("book", "text", "content_hash", "doc_id_str", as_text)])
+    code, out = load(env, teachings_built, "--books", "John Taylor", "--wait-timeout", "5")
+    of_taylor = q1(teachings_built, f"SELECT COUNT(*) FROM embed_unit WHERE unit_key LIKE '{TAYLOR}/%'")
+    stored = count(client)
+    assert code == 1 and f"(first: {TAYLOR}/{first}/" in out, out[-1500:]
+    assert f"{of_taylor - stored} objects not stored" in out and (stored == 0) == (refused == "all")
 
 
 def test_a_load_that_names_no_book_or_no_build_fails(weaviate_env, teachings_built, teachings_fetched, tmp_path):
