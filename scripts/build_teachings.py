@@ -20,6 +20,11 @@ links of a block and of its footnotes are resolved against scripture.db (utils/s
 text right before it calls the Joseph Smith Translation in its JST book; one that is not resolved is kept with the
 reason. `build_meta.build_id` is a sha256 over the normalized tables' content: the same
 raw layer, core.<N>.db and scripture.db give the same build_id.
+
+Before the tables are committed, every scripture link of every stored page is checked against the reference the page
+prints for it (check_links): a link that is missing from them, or stored with another book, chapter, verse or
+numbering than the reader sees, fails the build. A link the Church itself points elsewhere than it prints goes into
+LINKS_UNLIKE_PRINT (config/teachings_books.py), with the reason.
 """
 import argparse
 import hashlib
@@ -32,14 +37,17 @@ import sys
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from itertools import groupby
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from config.teachings_books import BOOKS, LANG  # noqa: E402
+from config.book_resolver import BookResolver  # noqa: E402
+from config.teachings_books import BOOKS, LANG, LINKS_UNLIKE_PRINT  # noqa: E402
 from db import CORE_DB_PATH, SCRIPTURE_DB_PATH, TEACHINGS_DB_PATH  # noqa: E402
 from extractors import rsc  # noqa: E402
+from utils import printed_references  # noqa: E402
 from utils.scripture_links import Scriptures, ScripturesError, names_jst  # noqa: E402
 
 # The page parser (extractors/teachings_content.py, db/teachings_sources.py) needs BeautifulSoup: it is imported
@@ -280,6 +288,99 @@ class Writer:
                                      uri=self.index.uri_of.get(tid)))
 
 
+# ---------------------------------------------------------------------------
+# Checking the stored links against the printed references
+# ---------------------------------------------------------------------------
+
+MAX_UNREADABLE = 0.01     # of all links: above it the check no longer checks
+
+# abbreviations the pages print that config/book_resolver.py does not read
+PRINTED_BOOKS = {"Exod.": "Exodus", "Doc. & Cov.": "D&C", "Article of Faith": "Articles of Faith"}
+
+
+def printed_books(scripture_conn) -> BookResolver:
+    """The books by every name a page prints them under, from scripture.db's book table."""
+    cols = ["book_id", "uri", "name", "cite_abbr", "core_book_id", "num_chapters"]
+    return BookResolver(dict(zip(cols, r)) for r in
+                        scripture_conn.execute(f"SELECT {', '.join(cols)} FROM book ORDER BY sort"))
+
+
+def check_links(conn, parsed: dict, pages: dict, resolver: BookResolver) -> list:
+    """Raise BuildError listing every scripture link of the pages that is not stored, or is stored with other
+    references than its page prints; else the report's lines. From the page's HTML straight to block_scripture's rows:
+    what the page parser or the link resolver makes of a link in between is not consulted."""
+    count, problems, notes, excepted = Counter(), [], [], set()
+    for page in (p for book in parsed.values() for p in book):
+        raw = pages[page.uri]
+        stored = {}
+        for key, *row in conn.execute(
+                "SELECT n.key, s.href, s.link_text, s.book, s.chapter, s.verse_start, s.verse_end, s.unresolved "
+                "FROM block_scripture s JOIN block k USING (block_id) JOIN page p USING (page_id) "
+                "LEFT JOIN note n USING (note_id) WHERE p.uri = ? ORDER BY s.block_id, s.seq", (page.uri,)):
+            stored.setdefault(key, []).append(row)
+        places = {None: raw["body"]} | {k: n["text"] for k, n in raw["associatedContent"]["footnotes"].items()}
+        for key, html_text in places.items():
+            where = page.uri + (f" {key}" if key else "")
+            # the same link twice in a row is stored as twice the same rows
+            shown = [list(g) for _, g in groupby(printed_references.links(html_text), lambda x: (x.href, x.words))]
+            rows = [list(g) for _, g in groupby(stored.get(key, []), lambda r: r[:2])]
+            count["total"] += sum(map(len, shown))
+            on_page, in_db = [(g[0].href, g[0].words) for g in shown], [tuple(g[0][:2]) for g in rows]
+            if on_page != in_db:
+                i = next((i for i, (a, b) in enumerate(zip(on_page, in_db)) if a != b), min(len(on_page), len(in_db)))
+                problems.append(f"{where}: its links are not the stored ones: the page has {on_page[i:i + 1]}, "
+                                f"stored is {in_db[i:i + 1]}")
+                continue
+            for same, all_rows in zip(shown, rows):
+                each, rest = divmod(len(all_rows), len(same))
+                for i, x in enumerate(same):
+                    kind, refs = _compare(x, all_rows[i * each:(i + 1) * each], resolver) if not rest else ("wrong", [])
+                    exception = (page.uri, x.words, x.href)
+                    if kind == "wrong" and exception in LINKS_UNLIKE_PRINT:
+                        kind = "exception"
+                        excepted.add(exception)
+                        notes.append(f"exception: {where} {x.words!r}: {LINKS_UNLIKE_PRINT[exception]}")
+                    count[kind] += 1
+                    said = f"{where}: prints {x.words!r}{' (JST)' if x.jst else ''}, links {x.href}, stored {refs}"
+                    if kind == "wrong":
+                        problems.append(said)
+                    elif kind == "unreadable":
+                        notes.append(f"unreadable: {said}")
+    if problems:
+        raise BuildError(f"{len(problems)} scripture link(s) are not stored as their page prints them; nothing was "
+                         "built. Where the Church's own link differs from its print, add it to LINKS_UNLIKE_PRINT "
+                         "(config/teachings_books.py) with the reason:\n  " + "\n  ".join(problems))
+    if count["unreadable"] > max(1, MAX_UNREADABLE * count["total"]):
+        raise BuildError(f"{count['unreadable']} of {count['total']} scripture links print a reference "
+                         "utils/printed_references.py cannot read, so they are not checked; nothing was built:\n  "
+                         + "\n  ".join(n for n in notes if n.startswith("unreadable")))
+    notes += [f"exception no longer needed: {' '.join(e)}" for e in LINKS_UNLIKE_PRINT
+              if e[0] in pages and e not in excepted]
+    return [f"links as printed: {count['total']} links, {count['match']} match, {count['first chapter']} print several "
+            f"chapters and open the first, {count['no verses']} name no verses, {count['exception']} exceptions, "
+            f"{count['unreadable']} unreadable", *(f"  {n}" for n in notes)]
+
+
+def _compare(x, rows: list, resolver: BookResolver) -> tuple:
+    """(kind, the stored references) of one printed link: match | first chapter | no verses | unreadable | wrong."""
+    unresolved = [r[6] for r in rows if r[6]]
+    refs = unresolved or [f"{r[2]} {r[3]}" + (f":{r[4]}–{r[5]}" if r[4] else "") for r in rows]
+    if x.spans is None:
+        return ("no verses" if unresolved else "unreadable"), refs
+    if unresolved:
+        return "wrong", refs
+    books = {r[2] for r in rows}
+    if x.book is None:                                                      # "verse 18": only the numbering shows
+        same_book = {b.startswith("JST ") for b in books} == {x.jst}
+    else:
+        found = resolver.resolve(PRINTED_BOOKS.get(x.book, x.book))
+        same_book = bool(found) and books == {("JST " if x.jst else "") + found[0]["cite_abbr"]}
+    spans = [tuple(r[3:6]) for r in rows]
+    if same_book and printed_references.agrees(x, spans):
+        return "match", refs
+    return ("first chapter" if same_book and printed_references.opens_first_chapter(x, spans) else "wrong"), refs
+
+
 def build_id_of(conn) -> str:
     h = hashlib.sha256()
     for table in TABLES:
@@ -331,7 +432,8 @@ def build(db_path: str, core_path: str, scripture_path: str) -> int:
             raise BuildError(f"{db_path} has no raw layer; run scripts/fetch_teachings.py first")
         if not os.path.isfile(core_path):
             raise BuildError(f"core db not found at {core_path} (--core-db); footnotes are matched to its talks")
-        parsed = parse_books(read_books(conn))
+        books = read_books(conn)
+        parsed = parse_books(books)
         from db.teachings_sources import TalkIndex
         index = TalkIndex(core_path)
         scriptures = Scriptures(scripture_path)
@@ -345,6 +447,8 @@ def build(db_path: str, core_path: str, scripture_path: str) -> int:
             for book_id, slug in enumerate(BOOKS, 1):
                 w.book(book_id, slug, parsed[slug])
             w.copy_talks()
+            link_lines = check_links(conn, parsed, {p["uri"]: p for pages in books.values() for p in pages},
+                                     printed_books(scriptures.conn))
             build_id = build_id_of(conn)
             meta = {"build_id": build_id, "core_db": os.path.basename(core_path),
                     "scripture_build_id": scriptures.build_id,
@@ -370,6 +474,7 @@ def build(db_path: str, core_path: str, scripture_path: str) -> int:
         print(f"  unresolved {n}: {reason}")
     for line in w.unresolved_sample:
         print(f"  e.g. {line}")
+    print("\n".join(link_lines))
     print(f"source talks: {len(w.talks)}")
     print(f"build_id: {build_id} ({time.monotonic() - started:.0f}s)")
     return 0

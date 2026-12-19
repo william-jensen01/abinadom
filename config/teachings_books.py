@@ -27,3 +27,21 @@ PRESIDENTS = {
     "teachings-of-presidents-of-the-church-russell-m-nelson": "Russell M. Nelson",
 }
 BOOKS = tuple(PRESIDENTS)
+
+# Links whose address the Church points elsewhere than the words it shows: (page URI, the link's words, its href) → what
+# differs. Each was read by hand on the page. scripts/build_teachings.py stores them as linked and lists them; any
+# other such link fails the build.
+LINKS_UNLIKE_PRINT = {
+    ("/manual/teachings-george-albert-smith/chapter-15", "Joel 2:27–28",
+     "/scriptures/ot/joel/2?lang=eng&id=p27#p27"): "the link marks verse 27 only",
+    ("/manual/teachings-george-albert-smith/chapter-21", "Alma 20:1–27",
+     "/scriptures/nt/john/8?lang=eng&id=p2-p11#p2"): "the link opens John 8:2–11, another example of kindness",
+    ("/manual/teachings-of-presidents-of-the-church-joseph-fielding-smith/"
+     "chapter-26-preparing-for-the-coming-of-our-lord", "Joseph Smith—Matthew 1",
+     "/scriptures/pgp/js-m/1?lang=eng&id=p1#p1"): "the chapter is printed, the link marks its verse 1",
+    ("/manual/teachings-of-presidents-of-the-church-gordon-b-hinckley/"
+     "chapter-24-the-atonement-of-jesus-christ-vast-in-its-reach-intimate-in-its-effect", "Isaiah 53",
+     "/scriptures/ot/isa/53?lang=eng&id=p11#p11"): "the chapter is printed, the link marks its verse 11",
+    ("/manual/teachings-of-presidents-of-the-church-russell-m-nelson/22-priesthood-authority", "27:7–8, 12",
+     "/scriptures/dc-testament/dc/27?lang=eng&id=p7-p8#p7"): "the link marks verses 7–8 and leaves out 12",
+}
