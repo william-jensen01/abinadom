@@ -7,7 +7,7 @@ ranges and wording that would be hidden behind a whole build. All against the re
 import pytest
 
 from tests.scripture_world import q
-from tests.teachings_world import FIELDING_SMITH, NELSON, TAYLOR
+from tests.teachings_world import FIELDING_SMITH, NELSON, TAYLOR, build, fetch_into, load_world
 
 MONSON = "teachings-of-presidents-of-the-church-thomas-s-monson"
 BENSON = "teachings-of-presidents-of-the-church-ezra-taft-benson"
@@ -53,6 +53,28 @@ def test_a_footnote_is_the_source_of_the_paragraphs_before_it_too(teachings_buil
                               "talk t USING (talk_id) WHERE k.data_aid IN ('128261421', '128261422') ORDER BY 1")
     title = "The Times Call for Courageous Youth and True Manhood"
     assert rows == [("128261421", title, "next_note"), ("128261422", title, "note")]
+
+
+def test_a_footnote_is_the_source_of_its_own_excerpt_only(tmp_path, sources):
+    """Russell M. Nelson chapter 28 §1 with its two footnotes on one paragraph (3: “Preaching the Gospel of Peace,” 4:
+    “Blessed Are the Peacemakers”): the excerpt that ends with the paragraph is the last one's, the paragraphs before it
+    are the first one's. And a paragraph put after them, without a footnote: §2's first, “The Canker of Contention,” is
+    beyond a heading, so it has no source."""
+    def marker(n):
+        return (f'<a class="note-ref" href="#note{n}"><sup class="marker" data-value="{n}" aria-label="{n}"></sup></a>')
+    world = load_world().edit(
+        f"/manual/{NELSON}/28-becoming-peacemakers", (marker(3), ""), (marker(4), marker(3) + marker(4)),
+        ('"pid":"173726666"', '"pid":"173726688"'),
+        (marker(4) + "</p>", marker(4) + '</p><p data-aid="1" id="p_more">And love one another.</p>'))
+    db = tmp_path / "teachings.db"
+    assert fetch_into(db, world)[0] == 0
+    code, out = build(db, sources)
+    assert code == 0, out[-2000:]
+    rows = q(db, "SELECT k.para, trim(t.title, '“”'), s.via FROM block k JOIN page p USING (page_id) LEFT JOIN block_source s USING "
+                 "(block_id) LEFT JOIN talk t USING (talk_id) WHERE p.slug = '28-becoming-peacemakers' AND k.para IN "
+                 "(10, 16, 17, 18) ORDER BY k.para")
+    assert rows == [(10, "Preaching the Gospel of Peace", "next_note"), (16, "Preaching the Gospel of Peace", "next_note"),
+                    (17, "Blessed Are the Peacemakers", "note"), (18, None, None)]
 
 
 TORONTO = "/ensign/1990/11/news-of-the-church/toronto-temple-dedicated?lang=eng&id=p9#p9"

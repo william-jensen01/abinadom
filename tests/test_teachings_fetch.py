@@ -83,6 +83,10 @@ def test_refresh_refetches_every_page_and_stores_only_changes(tmp_path, world):
     assert _rows(db) == rows + 1, "--refresh must add a row for the one changed page only"
     assert latest(db, title) == world.respond(title)[1]
 
+    del world.mangle[title]                       # the Church takes its change back: the first version is the latest again
+    code, out, _ = fetch_into(db, world, "--refresh")
+    assert code == 0 and "corrected" not in latest(db, title), out[-1500:]
+
 
 # ---------------------------------------------------------------------------
 # Loud failures, nothing malformed or partial stored

@@ -7,6 +7,7 @@ SCI_TEST_DB_DIR=<main checkout>/db pipenv run python -m pytest     # in a git wo
 SCI_TEST_SKIP_REAL_DB=1 pipenv run python -m pytest                # skip the real-db tests on purpose (otherwise a missing db fails them)
 SCI_TEST_TEACHINGS_DB=<path>/teachings.db pipenv run python -m pytest tests/test_teachings_full.py   # build all 17 books
 SCI_TEST_HYMNS_DB=<path>/hymns.db pipenv run python -m pytest      # real-data hymns tests on that hymns.db (default: the db dir's)
+SCI_TEST_DEPLOY=1 pipenv run python -m pytest                      # also the ~2 min of Docker-image, compose and setup-script tests: after changing the Dockerfile, requirements, setup_data.py or a script's paths
 pipenv run python server.py                                        # needs Weaviate + EMBEDDING_URL
 ```
 

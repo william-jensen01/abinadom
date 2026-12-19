@@ -1,5 +1,7 @@
 """scripts/teachings_release.py, as far as it differs from the other releases: what install and prepare share
 (checksums, --force, a build_id that is not the tables' own) is tested in test_scripture_release.py."""
+import gzip
+import sqlite3
 import subprocess
 import sys
 
@@ -31,6 +33,23 @@ def test_a_build_is_released_and_installed_with_its_raw_layer(teachings_built, t
         assert s.downloads() == [f"/download/{folder.name}/teachings.db.gz"], "the newest of the teachings releases"
     for table in ("raw_response", "build_meta", "embed_unit", "block_scripture"):
         assert q(dest, f"SELECT * FROM {table}") == q(teachings_built, f"SELECT * FROM {table}"), table
+
+
+def test_a_db_changed_after_its_build_is_refused(teachings_built, tmp_path, capsys):
+    """build_id promises the content, whoever made the file: neither published nor installed."""
+    db = copy_db(teachings_built, tmp_path / "teachings.db")
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE embed_unit SET text = text || ' Amen.' WHERE unit_id = 1")
+    conn.close()
+    meta = dict(q(db, "SELECT key, value FROM build_meta"))
+    tag = f"teachings-{meta['built_at'][:10].replace('-', '')}-{meta['build_id'][:8]}"
+    with ReleaseServer(tr.ASSET, []) as s:
+        assert tr.main(["prepare", "--db", str(db), "--out", str(tmp_path / "out"), "--api-url", s.urls[-1]]) == 1
+    assert "its tables hash to" in capsys.readouterr().err and not (tmp_path / "out").exists()
+    dest = tmp_path / "data" / "teachings.db"
+    with ReleaseServer(tr.ASSET, [(tag, gzip.compress(db.read_bytes(), 1))]) as s:
+        assert tr.main(["install", "--db", str(dest), *s.urls]) == 1
+    assert "its tables hash to" in capsys.readouterr().err and not dest.exists()
 
 
 def test_no_teachings_release_says_so(tmp_path, capsys):
