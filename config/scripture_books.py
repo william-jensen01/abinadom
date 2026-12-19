@@ -54,6 +54,20 @@ def book_abbr(book_path: str) -> str:
 # core.db BookID -> (volume segment, book path, cite_abbr). Names a JST row's book even when the store has no row for it.
 CORE_BOOKS = {core_id: (vol, path, cite) for (vol, path), (cite, core_id) in BOOK_CROSSWALK.items()}
 
+BIBLE_VOLUMES = ("ot", "nt")
+# The Joseph Smith Translation's books, by the book segment of the JST appendix's URIs (`/scriptures/jst/jst-matt/3`):
+# each is its Bible book (volume, book path) read in JST numbering. scripture.db has no book row for them: it files the
+# JST's verses (jst_verse) under the Bible book's book_id and core_book_id.
+JST_BOOKS = {f"jst-{path}": (vol, path) for (vol, path) in BOOK_CROSSWALK if vol in BIBLE_VOLUMES}
+
+
+def jst_bible_book(uri: str):
+    """(volume, book path) of the Bible book a JST appendix URI names, or None: `/scriptures/jst/jst-matt/3` and
+    `/scriptures/jst/jst-matt` -> ("nt", "matt"); a JST page that is no Bible book's (`/scriptures/jst/introduction`,
+    `/scriptures/jst/jst-foo/1`) or any other URI -> None."""
+    segs = (uri or "").strip("/").split("/")
+    return JST_BOOKS.get(segs[2]) if len(segs) >= 3 and segs[:2] == ["scriptures", "jst"] else None
+
 
 def display_book_name(uri: str, name: str) -> str:
     """The Church names the D&C's book "Sections"; people (and embeddings) want "Doctrine and Covenants"."""

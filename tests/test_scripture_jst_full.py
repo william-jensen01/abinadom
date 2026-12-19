@@ -35,6 +35,14 @@ def test_full_jst_import_and_links(full):
     assert (7, 3, "F") in t, f"KJV Ex 7:3 must link to JST Ex 7:3 (F), got {t}"
 
 
+def test_jst_verse_chapters_are_numbered_without_gaps(full):
+    """utils/scripture_links.py checks a JST link's verses against its chapter's last verse: right only while every
+    JST chapter is numbered 1..last, once each."""
+    db, _ = full
+    assert q(db, "SELECT book_id, chapter FROM jst_verse GROUP BY book_id, chapter "
+                 "HAVING MIN(verse) != 1 OR MAX(verse) != COUNT(*) OR COUNT(DISTINCT verse) != COUNT(*)") == []
+
+
 def test_f_coverage_is_reported(full):
     assert AUDIT.exists(), "docs/scriptures/AUDIT.md missing"
     text = AUDIT.read_text()

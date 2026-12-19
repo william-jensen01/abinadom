@@ -7,7 +7,8 @@ import json
 
 import pytest
 
-from scripts.build_hymns import Scriptures, arrangements, format_reference, hymn_row, note_text, paragraphs, plain
+from scripts.build_hymns import arrangements, hymn_row, note_text, paragraphs, plain
+from utils.scripture_links import Scriptures, format_reference
 from tests.hymns_world import FIXTURE_DIR
 
 
@@ -146,9 +147,12 @@ def test_link_resolves(scriptures, url, refs):
     assert scriptures.resolve(url) == refs
 
 
-def test_unreadable_link_is_reported(scriptures):
-    # jesus-is-my-shepherd's credits link Psalm 23 as "../../../scriptures/ot/ps/23": not a study path
-    assert scriptures.resolve("../../../scriptures/ot/ps/23") == [
+def test_relative_link_resolves(scriptures):
+    # jesus-is-my-shepherd's credits link Psalm 23 as "../../../scriptures/ot/ps/23": the older relative form, read
+    # as /scriptures/ot/ps/23 (the build resolves the song record's scripture links only, not the credits' hrefs)
+    assert scriptures.resolve("../../../scriptures/ot/ps/23") == [C("Ps. 23", "Ps.", 23)]
+    # leading ../ steps before anything but a scriptures path are no scripture link
+    assert scriptures.resolve("../../../music/ot/ps/23") == [
         {"unresolved": "not a scripture chapter link (/scriptures/<volume>/<book>/<chapter>)"}]
 
 

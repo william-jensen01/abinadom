@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY server.py ./
 COPY config/*.py ./config/
 COPY tools/*.py ./tools/
-COPY db/__init__.py db/scripture.py db/hymns.py ./db/
+COPY db/__init__.py db/scripture.py db/hymns.py db/teachings.py ./db/
 # The Agent Skills the server hands to clients, read from skills/ next to server.py.
 COPY skills/ ./skills/
 
@@ -33,7 +33,7 @@ COPY extractors/ ./extractors/
 COPY loaders/ ./loaders/
 COPY models/ ./models/
 COPY utils/ ./utils/
-COPY db/scripture_schema.sql db/hymns_schema.sql ./db/
+COPY db/scripture_schema.sql db/raw_schema.sql db/hymns_schema.sql db/teachings_schema.sql db/teachings_sources.py ./db/
 COPY db/one-off-migration/*.py db/one-off-migration/talk_corrections.json ./db/one-off-migration/
 
 # scripts/fetch.py rewrites these in place and runs as whatever uid compose passes, so they are writable by any uid.

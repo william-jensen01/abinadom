@@ -62,7 +62,7 @@ def fresh_session() -> requests.Session:
     return session
 
 
-def _get(session: requests.Session, url: str) -> requests.Response:
+def _get(session: requests.Session, url: str, headers: Dict[str, str] | None = None) -> requests.Response:
     """session.get, so network requests start at least MIN_INTERVAL apart."""
     global _last_network_request
     with _throttle_lock:
@@ -70,7 +70,7 @@ def _get(session: requests.Session, url: str) -> requests.Response:
         if wait > 0:
             time.sleep(wait)
         started = time.monotonic()
-        response = session.get(url, timeout=REQUEST_TIMEOUT)
+        response = session.get(url, timeout=REQUEST_TIMEOUT, **({"headers": headers} if headers else {}))
         if not getattr(response, "from_cache", False):
             _last_network_request = started
         return response
@@ -125,6 +125,29 @@ def get_music(session: requests.Session, typ: str, identifier: str, lang: str = 
     for attempt in range(retries + 1):
         try:
             response = _get(session, url)
+            if response.status_code < 500 or attempt == retries:
+                return response
+        except requests.exceptions.RequestException:
+            if attempt == retries:
+                raise
+        time.sleep(RETRY_DELAY)
+
+
+STUDY_URL = "https://www.churchofjesuschrist.org/study"
+
+
+def get_page_data(session: requests.Session, uri: str, lang: str = "eng", retries: int = 1) -> requests.Response:
+    """GET a study page's data, as the site's own browser code does: `/study<uri>?lang=<lang>` with the header
+    `RSC: 1`, which answers 307 to `…&_rsc=…` and then 200 `text/x-component` (a React Server Components flight
+    stream; extractors/rsc.py reads it). Throttled like get_json.
+
+    Returns the Response, so callers can store the body unmodified. Network errors and 5xx answers are retried;
+    after the last try a network error is raised and a 5xx response is returned.
+    """
+    url = f"{STUDY_URL}{uri}?{urlencode({'lang': lang})}"
+    for attempt in range(retries + 1):
+        try:
+            response = _get(session, url, headers={"RSC": "1"})
             if response.status_code < 500 or attempt == retries:
                 return response
         except requests.exceptions.RequestException:

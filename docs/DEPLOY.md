@@ -197,6 +197,27 @@ It takes the newest `hymns-*` release (or `--from-release <tag>`) and checks and
 
 To publish a new build: `docker compose run --rm tools scripts/hymns_release.py prepare` writes `db/releases/<tag>/` and prints the `gh release create` command to run on the host.
 
+### Teachings of Presidents: `teachings.db` (optional)
+
+The 17 Teachings of Presidents of the Church manuals, from the Church study site. One command runs both steps:
+
+```bash
+docker compose run --rm tools scripts/setup_data.py teachings
+```
+
+Or separately (only the first uses the network):
+
+```bash
+docker compose run --rm tools scripts/fetch_teachings.py     # study site -> raw layer of db/teachings.db
+docker compose run --rm tools scripts/build_teachings.py     # raw layer -> passages
+```
+
+`fetch_teachings.py` reads the book list and each book's table of contents on every run, and walks each book page by page from its title page, fetching only the pages it has not stored (`--refresh` fetches every page again), one request at a time; the first run makes about 620 requests. It fails naming the book when the site lists a book `config/teachings_books.py` does not (add it there and run again), and naming the page when a request fails, a response is not shaped as expected or the table of contents links a page the walk does not reach; re-run it.
+
+`build_teachings.py` (about a minute) needs `core.<N>.db` (footnotes are matched to its conference talks) and `scripture.db` (scripture links) beside `teachings.db`. It checks every page first and, on any problem, lists them all and leaves `teachings.db` as it was: re-run the fetch, or, when the site added a new kind of page, heading or element, name it in `extractors/teachings_content.py`. It also refuses a scripture link that does not give the verses the Church printed beside it; when the Church's own link is the mistake, list it in `LINKS_UNLIKE_PRINT` (`config/teachings_books.py`) with the reason and the references its address gives. When the Church writes its links another way (another class, another address), it refuses them all: the parser, or `utils/scripture_links.py`, must learn the new form.
+
+**From a release instead.** A release (tagged `teachings-<YYYYMMDD>-<build id>`) is the whole `teachings.db`, raw layer included, and makes no Church requests: `docker compose run --rm tools scripts/setup_data.py teachings --from-release`, checked and replaced as the hymns release is. To publish a new build: `docker compose run --rm tools scripts/teachings_release.py prepare`.
+
 ### About `scripts/fetch.py`
 
 `scripts/fetch.py` downloads Church conference data. It runs in the container like every other script (`docker compose run --rm tools scripts/fetch.py ...`), but its output is not kept: the Church JSON files (the ones the build reads and the topics index) are baked into the `tools` image from the repository, and what a container writes there vanishes with it. Only its talk-page cache is kept: compose points `SCI_HTTP_CACHE` at `/data/http_cache.sqlite` (the `./db` mount), so later runs, including `fetch --all`, reuse downloaded talks instead of fetching them again. To refresh that JSON, run `fetch.py` on a development machine (see [update/HOW_UPDATES_WORK.md](update/HOW_UPDATES_WORK.md)), commit the result, and run `docker compose build tools` again.
@@ -254,6 +275,16 @@ docker compose run --rm tools scripts/run_hymns_pipeline.py
 After storing, it waits until keyword search finds what it stored (with nothing to store, it checks the collection), then prints `Hymns searchable after Ns`. Expect about a minute after a fresh load or any change: Weaviate's keyword (BM25) search misses newly written objects until the shard writes them out of memory, which happens about a minute after the last write. Shard status and the vector queue already look ready during that minute, so they don't tell you when search works. If keyword search still misses objects after `--wait-timeout` seconds (default 600), it prints `FAILED: keyword search still misses stored hymns …` and exits 3. The objects are stored at that point, but searches may rank hymns wrongly. Re-run it to check again. Nothing is re-embedded, and with nothing to store it only checks. `--force` re-embeds every hymn, e.g. after a change of embedding model.
 
 Hymns are optional too, decided at startup: without `hymns.db`, `get_hymn` answers "hymns not available" and `get_verse` lists no hymns; without the `Hymns` collection, hymn search does. `get_hymn` and the hymns `get_verse` lists read `hymns.db` only.
+
+### Load the teachings
+
+```bash
+docker compose run --rm tools scripts/run_teachings_pipeline.py
+```
+
+`run_teachings_pipeline.py` loads `teachings.db` into the `PresidentsTeachings` collection, one object per searchable paragraph (about 25,000). Like the hymns load it re-embeds only what changed, deletes what the db no longer has, and waits until keyword search finds what it stored (exit 3 after `--wait-timeout`). `--books john-taylor,nelson` loads only those books and leaves the others' objects alone. `--force` re-embeds every paragraph.
+
+Teachings are optional, decided at startup: without `teachings.db`, `get_teachings_chapter` answers "not available" and `get_verse` lists no Teachings passages; without the collection, `search_teachings` does.
 
 ### Mounts
 
@@ -360,7 +391,7 @@ mv db/scripture.new.db db/scripture.db
 docker compose up -d --force-recreate mcp-server                 # picks up the new SCI_DB_VERSION
 ```
 
-Every loader (`run_pipeline.py`, `run_scripture_pipeline.py`, `run_hymns_pipeline.py`) keeps the vectors it makes in `/data/embedding_cache.db` (`db/` on the host), so a `--force` reload only embeds text that changed. On a host whose Weaviate was loaded before the cache existed, fill it once from the loaded vectors before reloading: `docker compose run --rm tools scripts/seed_embedding_cache.py`.
+Every loader (`run_pipeline.py`, `run_scripture_pipeline.py`, `run_hymns_pipeline.py`, `run_teachings_pipeline.py`) keeps the vectors it makes in `/data/embedding_cache.db` (`db/` on the host), so a `--force` reload only embeds text that changed. On a host whose Weaviate was loaded before the cache existed, fill it once from the loaded vectors before reloading: `docker compose run --rm tools scripts/seed_embedding_cache.py`.
 
 When the talk metadata for `<N>` is published later, run `setup_data.py talks --version <N> --force` and `run_pipeline.py --force` again.
 

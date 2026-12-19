@@ -1,0 +1,576 @@
+# Teachings of Presidents of the Church scenarios. Expected values come from teachings.db (the Church site's page data,
+# fetched 2026-12-16) and were checked against the rendered pages saved during research (an independent count of the
+# body's paragraphs and footnote markers, the element ids and their links) and core.55.db, never from tool output.
+# The search scenarios ask about John Taylor and Russell M. Nelson; they pass with those two books or all 17 loaded.
+# They are known_fail on prod until teachings are deployed there; remove known_fail and known_fail_targets then.
+#   pipenv run python scripts/scenarios.py --target replica --env-file <env with SCI_DB_DIR holding teachings.db> --only 'teachings.*'
+
+[[scenario]]
+id = "teachings.chapter.books"
+tool = "get_teachings_chapter"
+source = "the Teachings of Presidents collection page lists 17 books (config/teachings_books.py); John Taylor is the third president"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = {}
+checks = [
+  { type = "len", path = "books", eq = 17 },
+  { type = "eq", path = "books[2].president", value = "John Taylor" },
+  { type = "eq", path = "books[16].book", value = "teachings-of-presidents-of-the-church-russell-m-nelson" },
+]
+
+[[scenario]]
+id = "teachings.chapter.contents_taylor"
+tool = "get_teachings_chapter"
+source = "the John Taylor book's nextUri chain: title page, 24 chapters numbered 1-24, other pages; chapter 14's h1"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "John Taylor" }
+checks = [
+  { type = "eq", path = "book", value = "teachings-john-taylor" },
+  { type = "distinct", path = "pages[].chapter", eq = 24 },
+  { type = "eq", path = "pages[0].kind", value = "title-page" },
+  { type = "subset", path = "pages", fields = ["page", "chapter", "title"], values = [["chapter-14", 14, "The Responsibilities and Order of the Priesthood"]] },
+]
+
+[[scenario]]
+id = "teachings.chapter.taylor_14"
+tool = "get_teachings_chapter"
+source = "rendered page teachings-john-taylor/chapter-14: 33 paragraphs (data-aid prose outside media, headings, citation lines), 15 note markers"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "teachings-john-taylor", chapter = 14 }
+checks = [
+  { type = "eq", path = "title", value = "The Responsibilities and Order of the Priesthood" },
+  { type = "eq", path = "chapter", value = 14 },
+  { type = "distinct", path = "blocks[].para", eq = 33 },
+  { type = "len", path = "footnotes", eq = 15 },
+]
+
+[[scenario]]
+id = "teachings.chapter.nelson_28"
+tool = "get_teachings_chapter"
+source = "rendered page russell-m-nelson/28-becoming-peacemakers: 95 paragraphs, 27 note markers"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "Russell M. Nelson", chapter = 28 }
+checks = [
+  { type = "eq", path = "title", value = "Becoming Peacemakers" },
+  { type = "distinct", path = "blocks[].para", eq = 95 },
+  { type = "len", path = "footnotes", eq = 27 },
+]
+
+[[scenario]]
+id = "teachings.chapter.nelson_15_source"
+tool = "get_teachings_chapter"
+source = "rendered page russell-m-nelson/15-prayer: 69 paragraphs, 28 note markers; #p9 ('Prophets have long told us to pray humbly and frequently.') marks note 4, which links /general-conference/2003/04/sweet-power-of-prayer = core.55.db talk_metadata talk 6801 'Sweet Power of Prayer' (2003-04-05); talk ids in get_talk's form talk_<id>"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "Nelson", page = "15-prayer" }
+checks = [
+  { type = "distinct", path = "blocks[].para", eq = 69 },
+  { type = "len", path = "footnotes", eq = 28 },
+  { type = "subset", path = "footnotes", fields = ["marker", "talk_id"], values = [["4", "talk_6801"]] },
+  { type = "eq", path = "talks.talk_6801.title", value = "Sweet Power of Prayer" },
+  { type = "eq", path = "talks.talk_6801.date", value = "2003-04-05" },
+]
+
+[[scenario]]
+id = "teachings.get_talk.source_6801"
+tool = "get_talk"
+source = "core.55.db talk 6801: 'Sweet Power of Prayer', Russell M. Nelson, April 2003 (the source of Nelson chapter 15 #p9): get_talk opens a Teachings passage's source talk"
+args = { talk_id = "6801" }
+checks = [
+  { type = "text_contains", value = ["Title: Sweet Power of Prayer", "Russell M. Nelson"] },
+]
+
+[[scenario]]
+id = "teachings.search.phrase_keyword.taylor_5"
+tool = "search_teachings"
+source = "rendered page teachings-john-taylor/chapter-5 #p21 (data-aid 128275369, ¶22): this sentence occurs in no other teachings.db paragraph"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Again, He is the brightness of His Father’s glory and the express image of His person.", alpha = 0.0, limit = 5 }
+checks = [
+  { type = "in_top_where", path = "results", where = { book = "teachings-john-taylor", chapter = 5, para = 22 }, k = 3, contains = { text = "the brightness of His Father’s glory and the express image of His person" } },
+]
+
+[[scenario]]
+id = "teachings.search.phrase_keyword.nelson_15"
+tool = "search_teachings"
+source = "rendered page russell-m-nelson/15-prayer #p36 (data-aid 159449701, ¶41): this sentence occurs in no other teachings.db paragraph"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "We should pray in accord with the will of our Heavenly Father.", alpha = 0.0, limit = 5 }
+checks = [
+  { type = "in_top_where", path = "results", where = { book = "teachings-of-presidents-of-the-church-russell-m-nelson", chapter = 15, para = 41 }, k = 3 },
+]
+
+[[scenario]]
+id = "teachings.search.source_talk.nelson_15_p9"
+tool = "search_teachings"
+source = "Nelson chapter 15 #p9 (¶10) is excerpted from talk 6801 (its own note 4; see teachings.chapter.nelson_15_source)"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Prophets have long told us to pray humbly and frequently.", book = "Nelson", chapter = 15, alpha = 0.0, limit = 1 }
+checks = [
+  { type = "eq", path = "results[0].para", value = 10 },
+  { type = "eq", path = "results[0].source_talk.talk_id", value = "talk_6801" },
+  { type = "eq", path = "results[0].source_talk.title", value = "Sweet Power of Prayer" },
+  { type = "text_contains", value = "get_talk" },
+]
+
+[[scenario]]
+id = "teachings.search.self_retrieval.taylor_5_22"
+tool = "search_teachings"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-5/128275369 embed_text (what was embedded), at alpha 1: vectors present and made from the right text"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "John Taylor: The Infinite Atonement of Jesus Christ\nJesus Christ was the only one who could carry out the Atonement.\nAgain, He is the brightness of His Father’s glory and the express image of His person. Also, He doeth what He seeth the Father do, while we only do that which we are permitted and empowered to do by Him.", alpha = 1.0, limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-5?lang=eng#p21", k = 3 },
+]
+
+[[scenario]]
+id = "teachings.search.filter_section_invitations"
+tool = "search_teachings"
+source = "Nelson chapters have 'Invitations and Promises' sections (284 paragraphs in teachings.db); the filter keeps only them"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "prayer", book = "Russell M. Nelson", section = "invitations", limit = 10 }
+checks = [
+  { type = "all", path = "results[].section", op = "eq", value = "Invitations and Promises", min_items = 5 },
+  { type = "all", path = "results[].book", op = "eq", value = "teachings-of-presidents-of-the-church-russell-m-nelson" },
+  { type = "eq", path = "total", value = 284 },
+]
+
+[[scenario]]
+id = "teachings.search.filter_kind_life_taylor"
+tool = "search_teachings"
+source = "the John Taylor life and ministry page has no h2 headings (section_key NULL in teachings.db); 41 of its paragraphs are embedded; kind finds them all"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Taylor", book = "John Taylor", kind = "life-and-ministry", alpha = 0.0, limit = 10 }
+checks = [
+  { type = "all", path = "results[].kind", op = "eq", value = "life-and-ministry", min_items = 5 },
+  { type = "eq", path = "total", value = 41 },
+]
+
+[[scenario]]
+id = "teachings.search.repeat_merged.nelson_1_33"
+tool = "search_teachings"
+source = "teachings.db: Nelson chapter 1 ¶33 (Teachings, #p_vJMhu, footnote to talk 8702) and ¶65 (Invitations and Promises, #p_v6QJD) hold the same text, found in no other paragraph"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Here is the great news of God’s plan: the very things that will make your mortal life the best it can be", book = "Nelson", alpha = 0.0, limit = 5 }
+checks = [
+  { type = "eq", path = "results[0].para", value = 33 },
+  { type = "eq", path = "results[0].source_talk.talk_id", value = "talk_8702" },
+  { type = "subset", path = "results[0].also_in", fields = ["section", "para"], values = [["Invitations and Promises", 65]] },
+]
+
+[[scenario]]
+id = "teachings.search.unknown_section"
+tool = "search_teachings"
+source = "section values are teachings.db section_key values; 'Videos' sections are media, never searchable"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "prayer", section = "Videos" }
+checks = [
+  { type = "error_message", contains = ["Unknown section 'Videos'", "invitations"] },
+]
+
+[[scenario]]
+id = "teachings.get_verse.philip_2_15"
+tool = "get_verse"
+source = "rendered pages: teachings-john-taylor/chapter-7 #p7 (¶8) links /scriptures/nt/philip/2?id=p15; teachings.db: Joseph Fielding Smith chapter 19 ¶58 is the only other passage linking Philip. 2:15"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "Philippians", chapter = 2, verse_start = 15 }
+checks = [
+  { type = "eq", path = "teachings_total", value = 2 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para"], values = [["teachings-john-taylor", 7, 8], ["teachings-of-presidents-of-the-church-joseph-fielding-smith", 19, 58]] },
+]
+
+[[scenario]]
+id = "teachings.get_verse.mosiah_3_7"
+tool = "get_verse"
+source = "rendered page teachings-john-taylor/chapter-5 #p12 (¶13) links /scriptures/bofm/mosiah/3?id=p7; teachings.db: 5 passages link Mosiah 3:7"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "Mosiah", chapter = 3, verse_start = 7 }
+checks = [
+  { type = "eq", path = "teachings_total", value = 5 },
+  { type = "subset", path = "teachings", fields = ["book", "chapter", "para", "refs"], values = [["teachings-john-taylor", 5, 13, ["Mosiah 3:7"]]] },
+]
+
+[[scenario]]
+id = "teachings.get_verse.capped_dc_121_45"
+tool = "get_verse"
+source = "teachings.db block_scripture: 32 passages in 15 books link D&C 121:45 (text or footnotes, whole-chapter links included). 12 are the president's own words linking it in their text (Teachings sections): Joseph Smith ch10 ¶20, Woodruff ch4 ¶17, Grant ch11 ¶36, Lee ch10 ¶31 and ch20 ¶8, Benson ch17 ¶29 and ch24 ¶33, Hinckley ch18 ¶11, ¶13, ¶39, Nelson ch25 ¶52, ¶54. One per book newest first, round after round: the first round takes 7, the second Nelson ¶54, Hinckley ¶13, Benson ch24 ¶33"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "D&C", chapter = 121, verse_start = 45 }
+checks = [
+  { type = "eq", path = "teachings_total", value = 32 },
+  { type = "len", path = "teachings", eq = 10 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para"], values = [["teachings-joseph-smith", 10, 20], ["teachings-wilford-woodruff", 4, 17], ["teachings-heber-j-grant", 11, 36], ["teachings-harold-b-lee", 10, 31], ["teachings-of-presidents-of-the-church-ezra-taft-benson", 17, 29], ["teachings-of-presidents-of-the-church-ezra-taft-benson", 24, 33], ["teachings-of-presidents-of-the-church-gordon-b-hinckley", 18, 11], ["teachings-of-presidents-of-the-church-gordon-b-hinckley", 18, 13], ["teachings-of-presidents-of-the-church-russell-m-nelson", 25, 52], ["teachings-of-presidents-of-the-church-russell-m-nelson", 25, 54]] },
+  { type = "len", path = "teachings_by_book", eq = 15 },
+]
+
+[[scenario]]
+id = "teachings.get_verse.jst_matt_3_24"
+tool = "get_verse"
+source = "rendered page teachings-of-presidents-of-the-church-joseph-fielding-smith/chapter-25-the-birth-of-jesus-christ-good-tidings-of-great-joy ¶27: '[Joseph Smith Translation, <a href=/scriptures/nt/matt/3?id=p24-p26>Matthew 3:24–26</a>]' (KJV Matt. 3 has 17 verses; scripture.db jst_verse has JST Matt. 3:24–26, flag F); teachings.db block_scripture: the only passage linking JST Matt. 3:24"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "JST Matthew", chapter = 3, verse_start = 24 }
+checks = [
+  { type = "eq", path = "reference", value = "JST Matt. 3:24" },
+  { type = "eq", path = "teachings_total", value = 1 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para", "refs"], values = [["teachings-of-presidents-of-the-church-joseph-fielding-smith", 25, 27, ["JST Matt. 3:24"]]] },
+]
+
+[[scenario]]
+id = "teachings.get_verse.jst_heb_7_3"
+tool = "get_verse"
+source = "rendered pages: teachings-joseph-smith/chapter-8 ¶10 links /scriptures/jst/jst-heb/7?id=p3 ('Joseph Smith Translation, Hebrews 7:3'); teachings-of-presidents-of-the-church-joseph-fielding-smith/chapter-12-the-oath-and-covenant-of-the-priesthood ¶38 links /scriptures/nt/heb/7?id=p3 after '[Joseph Smith Translation,'; teachings.db block_scripture: the two passages linking JST Heb. 7:3"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "JST Hebrews", chapter = 7, verse_start = 3 }
+checks = [
+  { type = "eq", path = "teachings_total", value = 2 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para", "refs"], values = [["teachings-joseph-smith", 8, 10, ["JST Heb. 7:3"]], ["teachings-of-presidents-of-the-church-joseph-fielding-smith", 12, 38, ["JST Heb. 7:3"]]] },
+]
+
+[[scenario]]
+id = "teachings.get_verse.heb_7_3_not_jst"
+tool = "get_verse"
+source = "teachings.db block_scripture: teachings-joseph-smith/chapter-8 ¶29 links /scriptures/nt/heb/7?id=p3 (no JST named before it), the only passage linking KJV Heb. 7:3; the JST links of Heb. 7:3 (jst_heb_7_3) are listed on JST Heb. 7:3 only"
+known_fail = "teachings not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "Hebrews", chapter = 7, verse_start = 3 }
+checks = [
+  { type = "eq", path = "teachings_total", value = 1 },
+  { type = "set_eq", path = "teachings", fields = ["book", "chapter", "para", "refs"], values = [["teachings-joseph-smith", 8, 29, ["Heb. 7:3"]]] },
+]
+
+[[scenario]]
+id = "teachings.search.quote.01"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry/174999044: 12 words from its middle, in no other paragraph"
+args = { query = "own, as she was invited to travel with him frequently. Just three" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry?lang=eng#p_o5aVG" }
+
+[[scenario]]
+id = "teachings.search.quote.02"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/21-prophets/163085537: 12 words from its middle, in no other paragraph"
+args = { query = "so that the gospel of Jesus Christ could be brought to all" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/21-prophets?lang=eng#p_uHDo7" }
+
+[[scenario]]
+id = "teachings.search.quote.03"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-7/128274395: 12 words from its middle, in no other paragraph"
+args = { query = "Cannon and Joseph F. Smith, wrote a letter to the Deseret News" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-7?lang=eng#p1" }
+
+[[scenario]]
+id = "teachings.search.quote.04"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/25-love-for-god-and-his-children/173726660: 12 words from its middle, in no other paragraph"
+args = { query = "that gratitude to Him. Ammon taught, “Let us give thanks to [God]," }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/25-love-for-god-and-his-children?lang=eng#p_h9DbG" }
+
+[[scenario]]
+id = "teachings.search.quote.05"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/27-strengthening-marriage-and-family/173725738: 12 words from its middle, in no other paragraph"
+args = { query = "Nelson’s children remember happy times with him. Marsha Workman, President Nelson’s oldest" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/27-strengthening-marriage-and-family?lang=eng#p_m5o6D" }
+
+[[scenario]]
+id = "teachings.search.quote.06"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry/174999106: 12 words from its middle, in no other paragraph"
+args = { query = "he should hurry to the LDS Hospital to visit Elder Robert D." }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry?lang=eng#p_cl1L3" }
+
+[[scenario]]
+id = "teachings.search.quote.07"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-22/128274146: 12 words from its middle, in no other paragraph"
+args = { query = "moved in a mysterious way to accomplish his purposes on the earth" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-22?lang=eng#p17" }
+
+[[scenario]]
+id = "teachings.search.quote.08"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/11-divine-law-and-absolute-truth/166028035: 12 words from its middle, in no other paragraph"
+args = { query = "perfect love and because They know we cannot see everything They see," }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/11-divine-law-and-absolute-truth?lang=eng#p_u21sA" }
+
+[[scenario]]
+id = "teachings.search.quote.09"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry/174999011: 12 words from its middle, in no other paragraph"
+args = { query = "1994 when the Quorum of the Twelve Apostles spent the better part" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry?lang=eng#p_lz5eR" }
+
+[[scenario]]
+id = "teachings.search.quote.10"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/23-the-book-of-mormon/168417512: 12 words from its middle, in no other paragraph"
+args = { query = "He lived an exemplary life, that He atoned for all mankind, that" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/23-the-book-of-mormon?lang=eng#p_toLaM" }
+
+[[scenario]]
+id = "teachings.search.quote.11"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry/174998923: 12 words from its middle, in no other paragraph"
+args = { query = "he and other cardiothoracic surgery pioneers had gone through to learn how" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry?lang=eng#p_ktPaF" }
+
+[[scenario]]
+id = "teachings.search.quote.12"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/12-sharing-the-gospel/163085717: 12 words from its middle, in no other paragraph"
+args = { query = "“epistle of Christ, … written not with ink, but with the Spirit" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/12-sharing-the-gospel?lang=eng#p_s4Qw8" }
+
+[[scenario]]
+id = "teachings.search.quote.13"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-14/128273963: 12 words from its middle, in no other paragraph"
+args = { query = "“Come, follow me, as I follow Christ.” Would not that be the" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-14?lang=eng#p20" }
+
+[[scenario]]
+id = "teachings.search.quote.14"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-7/128274396: 12 words from its middle, in no other paragraph"
+args = { query = "were menaced with public peril, he never [flinched]—his knees never trembled, his" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-7?lang=eng#p2" }
+
+[[scenario]]
+id = "teachings.search.quote.15"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-6/128274353: 12 words from its middle, in no other paragraph"
+args = { query = "of man, through the atonement of Jesus Christ, it next becomes our" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-6?lang=eng#p18" }
+
+[[scenario]]
+id = "teachings.search.quote.16"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/the-life-and-ministry-of-john-taylor/128274588: 12 words from its middle, in no other paragraph"
+args = { query = "Early in 1887, his health began to fail. For several months he" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/the-life-and-ministry-of-john-taylor?lang=eng#p38" }
+
+[[scenario]]
+id = "teachings.search.quote.17"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/17-the-sabbath-day/167537903: 12 words from its middle, in no other paragraph"
+args = { query = "Moses, God commanded that we “remember the sabbath day, to keep it" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/17-the-sabbath-day?lang=eng#p_eDXcw" }
+
+[[scenario]]
+id = "teachings.search.quote.18"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-21/128275184: 12 words from its middle, in no other paragraph"
+args = { query = "of purity if they desire the blessing and protection of the Most" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-21?lang=eng#p20" }
+
+[[scenario]]
+id = "teachings.search.quote.19"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-john-taylor/the-life-and-ministry-of-john-taylor/128274548: 12 words from its middle, in no other paragraph"
+args = { query = "to leave Toronto and stopped at the Taylor home to say farewell." }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/the-life-and-ministry-of-john-taylor?lang=eng#p9" }
+
+[[scenario]]
+id = "teachings.search.quote.20"
+tool = "search_teachings"
+measure = "teachings_quote"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/08-the-abrahamic-covenant/158640470: 12 words from its middle, in no other paragraph"
+args = { query = "about the gathering of Israel. I would like you to read the" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/08-the-abrahamic-covenant?lang=eng#p40" }
+
+[[scenario]]
+id = "teachings.search.quote.21"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/11-divine-law-and-absolute-truth/166028048: 12 words from its middle, in no other paragraph"
+args = { query = "law that “the pressure in a stream of fluid is reduced as" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/11-divine-law-and-absolute-truth?lang=eng#p_gsrSK" }
+
+[[scenario]]
+id = "teachings.search.quote.22"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry/174998965: 12 words from its middle, in no other paragraph"
+args = { query = "reflected President Nelson. “So to be called an Old Friend of China" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry?lang=eng#p_y3VC0" }
+
+[[scenario]]
+id = "teachings.search.quote.23"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/01-heavenly-fathers-plan-of-happiness/164838423: 12 words from its middle, in no other paragraph"
+args = { query = "Premortally, you demonstrated unusual strength, conviction, and faith in Jesus Christ. When" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/01-heavenly-fathers-plan-of-happiness?lang=eng#p_tScgq" }
+
+[[scenario]]
+id = "teachings.search.quote.24"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/12-sharing-the-gospel/163085574: 12 words from its middle, in no other paragraph"
+args = { query = "you, they want a simple reply, not a long discourse. I suggest" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/12-sharing-the-gospel?lang=eng#p_w944H" }
+
+[[scenario]]
+id = "teachings.search.quote.25"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-7/128274407: 12 words from its middle, in no other paragraph"
+args = { query = "good as our bond; avoid all ostentation of pride and vanity; and" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-7?lang=eng#p9" }
+
+[[scenario]]
+id = "teachings.search.quote.26"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-7/128274399: 12 words from its middle, in no other paragraph"
+args = { query = "… We are trying to raise up a people that shall be" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-7?lang=eng#p3" }
+
+[[scenario]]
+id = "teachings.search.quote.27"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-13/128274824: 12 words from its middle, in no other paragraph"
+args = { query = "has not heretofore been done—that God’s works may be perfected—that the times" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-13?lang=eng#p16" }
+
+[[scenario]]
+id = "teachings.search.quote.28"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/26-let-god-prevail/173726621: 12 words from its middle, in no other paragraph"
+args = { query = "Lord over thirty-eight years ago, to consecrate our lives to the service" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/26-let-god-prevail?lang=eng#p_p7VEH" }
+
+[[scenario]]
+id = "teachings.search.quote.29"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/20-the-restoration-of-the-gospel-of-jesus-christ/159450304: 12 words from its middle, in no other paragraph"
+args = { query = "charge is to help to gather Israel and prepare the people of" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/20-the-restoration-of-the-gospel-of-jesus-christ?lang=eng#p27" }
+
+[[scenario]]
+id = "teachings.search.quote.30"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-20/128274088: 12 words from its middle, in no other paragraph"
+args = { query = "intelligence, and we are after the salvation and exaltation of our families" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-20?lang=eng#p16" }
+
+[[scenario]]
+id = "teachings.search.quote.31"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry/174999135: 12 words from its middle, in no other paragraph"
+args = { query = "Elder Jeffrey R. Holland. “That isn’t a talent some of us have" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/the-life-and-ministry?lang=eng#p_rjXYr" }
+
+[[scenario]]
+id = "teachings.search.quote.32"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/15-prayer/159449767: 12 words from its middle, in no other paragraph"
+args = { query = "own personal experience that when I ask God in prayer for direction" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/15-prayer?lang=eng#p50" }
+
+[[scenario]]
+id = "teachings.search.quote.33"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/08-the-abrahamic-covenant/158640472: 12 words from its middle, in no other paragraph"
+args = { query = "to the covenant which should be fulfilled in the latter days; which" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/08-the-abrahamic-covenant?lang=eng#p41" }
+
+[[scenario]]
+id = "teachings.search.quote.34"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/08-the-abrahamic-covenant/158640356: 12 words from its middle, in no other paragraph"
+args = { query = "receive the blessings of the restored gospel. However, some of their descendants" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/08-the-abrahamic-covenant?lang=eng#p1" }
+
+[[scenario]]
+id = "teachings.search.quote.35"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-3/128274276: 12 words from its middle, in no other paragraph"
+args = { query = "upon Him; if we are in possession of the principles which were" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-3?lang=eng#p28" }
+
+[[scenario]]
+id = "teachings.search.quote.36"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/05-repentance/164838443: 12 words from its middle, in no other paragraph"
+args = { query = "access to the powers of heaven. … Prayerfully seek to understand what" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/05-repentance?lang=eng#p_tWjIY" }
+
+[[scenario]]
+id = "teachings.search.quote.37"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-19/128275024: 12 words from its middle, in no other paragraph"
+args = { query = "events that must transpire in these last days. He is desirous to" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-19?lang=eng#p17" }
+
+[[scenario]]
+id = "teachings.search.quote.38"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-1/128272656: 12 words from its middle, in no other paragraph"
+args = { query = "inspired by the principle of revelation; that they should comprehend something of" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-1?lang=eng#p24" }
+
+[[scenario]]
+id = "teachings.search.quote.39"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-john-taylor/chapter-4/128275289: 12 words from its middle, in no other paragraph"
+args = { query = "the mysteries of the revelations of God, magnifying our callings, and honoring" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-john-taylor/chapter-4?lang=eng#p5" }
+
+[[scenario]]
+id = "teachings.search.quote.40"
+tool = "search_teachings"
+measure = "teachings_quote.holdout"
+source = "teachings.db embed_unit teachings-of-presidents-of-the-church-russell-m-nelson/14-revelation-for-our-lives/157210772: 12 words from its middle, in no other paragraph"
+args = { query = "to start doing. Pray to know what to add to your environment" }
+expect = { path = "results", key = "link", value = "https://www.churchofjesuschrist.org/study/manual/teachings-of-presidents-of-the-church-russell-m-nelson/14-revelation-for-our-lives?lang=eng#p30" }
+

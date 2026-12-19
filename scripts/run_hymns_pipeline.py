@@ -11,7 +11,7 @@
 
 Re-running updates in place: a record's object is re-embedded only when its content changed, and the objects of
 records hymns.db no longer has (a song a list dropped) are deleted. Needs the embedder (EMBEDDING_URL) and Weaviate
-(WEAVIATE_HOST/PORT/GRPC_PORT). Exits non-zero when any object could not be stored.
+(WEAVIATE_HOST/PORT/GRPC_PORT). Exits 1 when any object could not be stored or deleted.
 
 After storing, it waits until keyword search finds what it stored (with nothing stored, it checks the collection): Weaviate's unfiltered keyword (BM25) search can
 miss newly written objects until the shard writes them out from memory, about a minute after the last write. It
@@ -66,7 +66,8 @@ def main(argv=None) -> int:
         if cache_summary(embed_fn):
             print(f"embedding cache: {cache_summary(embed_fn)}")
         if loader.failures:
-            print(f"{len(loader.failures)} insert failures (first: {loader.failures[0]})", file=sys.stderr)
+            print(f"{len(loader.failures)} objects not stored or not deleted (first: {loader.failures[0]})",
+                  file=sys.stderr)
             return 1
         if loader.written:
             print("waiting until keyword search finds the stored hymns (about a minute) ...", flush=True)

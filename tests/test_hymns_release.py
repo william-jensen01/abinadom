@@ -21,7 +21,7 @@ RAW = ("song", "the-morning-breaks", "eng", "2026-12-15T01:00:00Z", "0" * 64, '{
 
 def make_db(path: Path, title="The Morning Breaks", built_at="2026-12-15T01:37:00Z", build_id=None) -> str:
     conn = sqlite3.connect(path)
-    conn.executescript((ROOT / "db" / "hymns_schema.sql").read_text())
+    conn.executescript((ROOT / "db" / "raw_schema.sql").read_text() + (ROOT / "db" / "hymns_schema.sql").read_text())
     conn.execute("INSERT INTO raw_response VALUES (?, ?, ?, ?, ?, ?)", RAW)
     cols = [r[1] for r in conn.execute("PRAGMA table_info(hymn)")]
     conn.execute(f"INSERT INTO hymn ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",

@@ -179,6 +179,8 @@ def run_script(script: str, *args, env: dict | None = None, fast: bool = True) -
                 runpy.run_path(str(path), run_name="__main__")
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+                if isinstance(e.code, str):     # SystemExit("message"): Python prints it
+                    print(e.code, file=sys.stderr)
             except Exception:  # noqa: BLE001 - a crash is a failure with output
                 import traceback
                 traceback.print_exc()
@@ -316,9 +318,11 @@ def fake_vector(text: str, dim: int = DIM) -> list[float]:
 
 
 class EmbedHandler(BaseHTTPRequestHandler):
-    """llama-server /v1/embeddings shape. calls counts embedded texts; fail_after interrupts a load with a 500."""
+    """llama-server /v1/embeddings shape. calls counts embedded texts; fail_after interrupts a load with a 500; texts,
+    when a test sets it to a list, collects what is embedded."""
     calls = 0
     fail_after = None
+    texts = None
 
     def log_message(self, *a):
         pass
@@ -337,6 +341,8 @@ class EmbedHandler(BaseHTTPRequestHandler):
             out, status = b"", 500
         else:
             EmbedHandler.calls += len(inputs)
+            if EmbedHandler.texts is not None:
+                EmbedHandler.texts += inputs
             out = json.dumps({"data": [{"index": i, "embedding": fake_vector(t), "object": "embedding"}
                                        for i, t in enumerate(inputs)]}).encode()
             status = 200
@@ -354,8 +360,8 @@ def free_port() -> int:
 
 @pytest.fixture(scope="session")
 def weaviate_env(tmp_path_factory):
-    """(client, env) for an embedded Weaviate and a fake embedder, shared by the whole session (two embedded
-    instances cannot run side by side). Seeded with the talk collections so server.py can start against it."""
+    """(client, env) for an embedded Weaviate and a fake embedder, shared by the whole session. Seeded with the talk
+    collections so server.py can start against it."""
     import weaviate
     from weaviate.classes.config import Configure, DataType, Property
     from config.pipeline_config import WEAVIATE_COLLECTION_NAMES
@@ -365,7 +371,10 @@ def weaviate_env(tmp_path_factory):
     port, grpc = free_port(), free_port()
     client = weaviate.connect_to_embedded(
         port=port, grpc_port=grpc, persistence_data_path=str(tmp_path_factory.mktemp("weaviate")),
-        environment_variables={"DISABLE_TELEMETRY": "true", "LOG_LEVEL": "error"})
+        # keyword search ranks an object rightly once its shard is written out from memory, which the loaders wait for:
+        # 2 s after the last write here, not Weaviate's default minute
+        environment_variables={"DISABLE_TELEMETRY": "true", "LOG_LEVEL": "error",
+                               "PERSISTENCE_FLUSH_IDLE_MEMTABLES_AFTER": "2"})
     for name in WEAVIATE_COLLECTION_NAMES.values():
         if not client.collections.exists(name):
             client.collections.create(name, vector_config=Configure.Vectors.self_provided(),

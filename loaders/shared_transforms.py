@@ -432,7 +432,7 @@ def record_document(key: str, props: dict[str, Any]) -> str | None:
     The text a stored object was embedded from, rebuilt from its properties.
 
     key: a WEAVIATE_COLLECTION_NAMES key (talks, paragraphs, citations, footnotes), or verses, chapters
-    (WEAVIATE_SCRIPTURE_COLLECTION_NAMES) or hymns. The inverse of how each loader picks the text it embeds,
+    (WEAVIATE_SCRIPTURE_COLLECTION_NAMES), hymns or teachings. The inverse of how each loader picks the text it embeds,
     so scripts/seed_embedding_cache.py can file an object's stored vector under that text. None for any other key.
     """
     if key == "talks":
@@ -450,6 +450,8 @@ def record_document(key: str, props: dict[str, Any]) -> str | None:
         return chapter_text(props.get("reference"), props.get("title"), props.get("intro"), props.get("summary"))
     if key == "hymns":
         return hymn_text(props.get("title"), props.get("lyrics"), props.get("topics"))
+    if key == "teachings":
+        return teachings_text(props.get("president"), props.get("title"), props.get("subsection"), props.get("text"))
     return None
 
 
@@ -564,6 +566,12 @@ def chapter_text(reference: str, title: str | None, intro: str | None, summary: 
 def hymn_text(title: str, lyrics: str, topics: list[str] | None) -> str:
     """Text embedded for a Hymns object: title, blank line, lyrics, then "Topics: ..." when it has any."""
     return f"{title}\n\n{lyrics}" + (f"\n\nTopics: {', '.join(topics)}" if topics else "")
+
+
+def teachings_text(president: str, title: str, subsection: str | None, text: str) -> str:
+    """Text embedded for a PresidentsTeachings object (teachings.db embed_unit.embed_text): "<president>: <page
+    title>", the subsection heading when there is one, and the paragraph, one per line."""
+    return "\n".join(x for x in (f"{president}: {title}", subsection, text) if x)
 
 
 def prepare_chapter_records(
