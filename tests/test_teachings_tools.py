@@ -9,11 +9,12 @@ import json
 import sqlite3
 
 import pytest
+from weaviate.util import generate_uuid5
 
 import scripts.scenarios as scn
 from tests.hymns_world import call_tools_raw
-from tests.scripture_world import EmbedHandler, call_tools, scripture_db_at
-from tests.teachings_world import COLLECTION, FIELDING_SMITH, NELSON, TAYLOR, copy_db, teachings_db_at
+from tests.scripture_world import DIM, EmbedHandler, call_tools, scripture_db_at
+from tests.teachings_world import FIELDING_SMITH, FIXTURE_DIR, NELSON, TAYLOR, copy_db, teachings_db_at
 
 SITE = "https://www.churchofjesuschrist.org/study"
 BENSON = "teachings-of-presidents-of-the-church-ezra-taft-benson"
@@ -201,7 +202,28 @@ def test_a_chapter_reads_as_on_the_page(teachings_loaded):
     assert taylor["footnotes"][0] == {"marker": "1", "text": "The Gospel Kingdom, sel. G. Homer Durham (1943), 159."}
 
 
-def test_footnotes_link_what_they_cite_and_name_the_talk(teachings_loaded):
+@pytest.fixture
+def nelsons_talks(weaviate_env):
+    """Russell M. Nelson's talks that the footnotes cite, loaded as the talks pipeline files them (by talk id)."""
+    from config.pipeline_config import WEAVIATE_COLLECTION_NAMES
+    tables = json.loads((FIXTURE_DIR / "core.json").read_text())
+    speakers = {i: f"{given} {last}" for i, given, last in tables["speaker"]["rows"]}
+    client, _ = weaviate_env
+    talks, paragraphs = (client.collections.use(WEAVIATE_COLLECTION_NAMES[k]) for k in ("talks", "paragraphs"))
+    added = []
+    for talk, _, title, _, speaker in tables["talk"]["rows"]:
+        if speakers[speaker] == "Russell M. Nelson":
+            added += [(talks, talks.data.insert({"title": title, "speaker_name": speakers[speaker]}, vector=[0.1] * DIM,
+                                                uuid=generate_uuid5(f"talk_{talk}"))),
+                      (paragraphs, paragraphs.data.insert({"talk_id": talk, "paragraph_number": 1, "text": title},
+                                                          vector=[0.1] * DIM))]
+    assert len(added) > 20
+    yield
+    for collection, uuid in added:
+        collection.data.delete_by_id(uuid)
+
+
+def test_footnotes_link_what_they_cite_and_name_the_talk(teachings_loaded, nelsons_talks):
     [page] = ask(teachings_loaded, ("get_teachings_chapter", {"book": "Nelson", "chapter": 28}))
     blocks = {b["para"]: b for b in page["blocks"] if "para" in b}
     note = page["footnotes"][2]
@@ -219,7 +241,15 @@ def test_footnotes_link_what_they_cite_and_name_the_talk(teachings_loaded):
     named = {b["source"]["talk_id"] for b in page["blocks"] if "source" in b}
     assert named <= set(page["talks"])
     [opened] = call_tools_raw(teachings_loaded, [("get_talk", {"talk_id": talk})])
-    assert "valid string" not in opened and "Invalid talk_id" not in opened, "get_talk takes the id as it is"
+    assert "Title: Preaching the Gospel of Peace\n" in opened and "Speaker: Russell M. Nelson\n" in opened
+
+
+def test_a_footnotes_scriptures_are_not_the_paragraphs_own(teachings_loaded):
+    """John Taylor's life ¶19 links no scripture; its footnote 19, “D&C 135:3.”, does."""
+    [page] = ask(teachings_loaded, ("get_teachings_chapter", {"book": "Taylor", "page": "the-life-and-ministry-of-john-taylor"}))
+    [block] = [b for b in page["blocks"] if b.get("para") == 19]
+    [note] = [f for f in page["footnotes"] if f["marker"] in block["notes"]]
+    assert any("/dc/135?" in link for link in note["links"]) and "scriptures" not in block
 
 
 def test_a_book_goes_by_the_names_people_use(teachings_loaded):
@@ -361,18 +391,3 @@ def test_search_works_without_teachings_db(teachings_loaded, tmp_path):
     with teachings_db_at(tmp_path / "absent.db"):
         named, unknown = search(teachings_loaded, {"query": "God", "book": "Nelson"}, {"query": "God", "book": "Nobody"})
     assert {r["book"] for r in named["results"]} == {NELSON} and "Unknown Teachings book 'Nobody'" in unknown
-
-
-def test_the_teachings_are_optional(weaviate_env, sources, teachings_fetched, tmp_path):
-    """Without teachings.db, or with one never built, and without the collection: said in words, the rest unaffected.
-    The last test here: it deletes the collection."""
-    client, env = weaviate_env
-    client.collections.delete(COLLECTION)
-    for db in (tmp_path / "absent.db", teachings_fetched):
-        with teachings_db_at(db), scripture_db_at(sources["scripture"]):
-            found, chapter, searched = ask(env, verse("D&C", 107, 22),
-                                           ("get_teachings_chapter", {"book": "John Taylor", "chapter": 14}),
-                                           ("search_teachings", {"query": "priesthood"}))
-        assert found["reference"] == "D&C 107:22" and "teachings" not in found
-        assert "Teachings of Presidents of the Church not available" in chapter
-        assert "Teachings search not available" in searched

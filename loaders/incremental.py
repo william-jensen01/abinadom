@@ -3,7 +3,8 @@ Incremental loading of a Weaviate collection that holds one object per record of
 
 Vectors are computed here (embed_fn, the document-task embedder) and passed explicitly. UUIDs are deterministic, so a
 reload replaces an object instead of adding one. Each object carries a content_hash of what it holds: a reload embeds
-only records whose hash changed, and deletes the objects of records the database no longer has. After a load,
+only records whose hash changed, and deletes the objects of records the database no longer has. What could not be
+stored or deleted is listed in `failures`: the pipeline scripts fail the run on any. After a load,
 wait_until_searchable waits until keyword search ranks the stored objects where their own score puts them.
 
 A collection subclasses IncrementalLoader and sets NAME, PROPERTIES, LABEL and PROBE_PROPERTIES, and defines uuid(row),
@@ -35,7 +36,7 @@ class IncrementalLoader:
     def __init__(self, client: weaviate.WeaviateClient, embed_fn: Callable[[list[str]], list[list[float]]],
                  batch_size: int = 100) -> None:
         self._client, self.embed_fn, self.batch_size = client, embed_fn, batch_size
-        self.failures: list[str] = []
+        self.failures: list[str] = []     # "<doc_id_str>: <why>" per object not stored, or stale and not deleted
         self.written: list[str] = []      # uuids the last load() stored
         self.kept: list[str] = []         # uuids the collection holds after the last load()
         if not client.collections.exists(self.NAME):
@@ -59,7 +60,7 @@ class IncrementalLoader:
         """Make the collection hold exactly `rows`: embed and upsert the new or changed ones (every one with
         `force`), delete the others. With scope (property, values), `rows` are only the records whose property is
         one of values (a partial load): stored objects with another value are left alone, never deleted. Returns
-        counts {loaded, unchanged, deleted}."""
+        counts {loaded, unchanged, deleted}; see `failures` for what went wrong."""
         prop = scope[0] if scope else None
         stored = {str(o.uuid): o.properties.get("content_hash")
                   for o in self._col.iterator(return_properties=["content_hash", *([prop] if prop else [])])
@@ -86,9 +87,26 @@ class IncrementalLoader:
         self.written = [uuid for uuid, _, props in pending if props["doc_id_str"] not in failed]
         self.kept = sorted(wanted)
         stale = sorted(set(stored) - wanted)
-        if stale:
-            self._col.data.delete_many(where=Filter.by_id().contains_any(stale))
-        return {"loaded": len(pending), "unchanged": len(rows) - len(pending), "deleted": len(stale)}
+        left = self._delete(stale)
+        self.failures += left
+        return {"loaded": len(pending), "unchanged": len(rows) - len(pending), "deleted": len(stale) - len(left)}
+
+    def _delete(self, uuids: list[str]) -> list[str]:
+        """Delete these objects; returns those still there afterwards, as failures. A delete_many request deletes at
+        most QUERY_MAXIMUM_RESULTS objects (10,000 by default) and does not say that more matched: small requests, and
+        a look at what is left."""
+        left = []
+        for start in range(0, len(uuids), self.batch_size):
+            chunk = Filter.by_id().contains_any(uuids[start:start + self.batch_size])
+            why = "still stored"
+            try:
+                self._col.data.delete_many(where=chunk)
+            except Exception as e:  # noqa: BLE001 - recorded, if it left anything; the pipeline fails the run
+                why = str(e)
+            left += [f"{o.properties['doc_id_str']}: not in the database any more, but not deleted: {why}" for o in
+                     self._col.query.fetch_objects(filters=chunk, limit=self.batch_size,
+                                                   return_properties=["doc_id_str"]).objects]
+        return left
 
     def unsearchable(self, uuids: list[str], limit: int = 10, stop_after: int = 3) -> list[str]:
         """doc_id_str of objects among `uuids` (up to stop_after of them) that keyword search does not yet rank where

@@ -360,8 +360,8 @@ def free_port() -> int:
 
 @pytest.fixture(scope="session")
 def weaviate_env(tmp_path_factory):
-    """(client, env) for an embedded Weaviate and a fake embedder, shared by the whole session (two embedded
-    instances cannot run side by side). Seeded with the talk collections so server.py can start against it."""
+    """(client, env) for an embedded Weaviate and a fake embedder, shared by the whole session. Seeded with the talk
+    collections so server.py can start against it."""
     import weaviate
     from weaviate.classes.config import Configure, DataType, Property
     from config.pipeline_config import WEAVIATE_COLLECTION_NAMES

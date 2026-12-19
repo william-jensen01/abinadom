@@ -66,7 +66,7 @@ def main(argv=None) -> int:
         if cache_summary(embed_fn):
             print(f"embedding cache: {cache_summary(embed_fn)}")
         if loader.failures:
-            print(f"{len(loader.failures)} insert failures (first: {loader.failures[0]})", file=sys.stderr)
+            print(f"{len(loader.failures)} objects not stored or not deleted (first: {loader.failures[0]})", file=sys.stderr)
             return 1
         if loader.written:
             print("waiting until keyword search finds the stored hymns (about a minute) ...", flush=True)

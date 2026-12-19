@@ -14,8 +14,8 @@
 
 Re-running updates in place: a paragraph's object is re-embedded only when its content changed, and the objects of
 paragraphs teachings.db no longer has are deleted (within --books when given). Needs the embedder (EMBEDDING_URL;
-EMBEDDING_CONCURRENCY requests at a time) and Weaviate (WEAVIATE_HOST/PORT/GRPC_PORT). Exits non-zero when any object
-could not be stored. After storing, it waits until keyword search finds what it stored (see run_hymns_pipeline.py);
+EMBEDDING_CONCURRENCY requests at a time) and Weaviate (WEAVIATE_HOST/PORT/GRPC_PORT). Exits 1 when any object
+could not be stored or deleted. After storing, it waits until keyword search finds what it stored (see run_hymns_pipeline.py);
 it exits 3 if that has not happened within --wait-timeout.
 """
 import argparse
@@ -82,7 +82,7 @@ def main(argv=None) -> int:
         if cache_summary(embed_fn):
             print(f"embedding cache: {cache_summary(embed_fn)}")
         if loader.failures:
-            print(f"{len(loader.failures)} insert failures (first: {loader.failures[0]})", file=sys.stderr)
+            print(f"{len(loader.failures)} objects not stored or not deleted (first: {loader.failures[0]})", file=sys.stderr)
             return 1
         if loader.written:
             print("waiting until keyword search finds the stored paragraphs (about a minute) ...", flush=True)

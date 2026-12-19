@@ -2,11 +2,15 @@
 and only that. Looked at through search_teachings, as a user would. (The loading itself, loaders/incremental.py, is
 shared with the hymns: a changed, added or removed record is tested here for both.)
 """
+import sqlite3
+
 import pytest
+import weaviate
 from weaviate.classes.config import Configure, DataType, Property
 
-from tests.scripture_world import EmbedHandler, call_tools, q, q1, scripture_db_at
-from tests.teachings_world import COLLECTION, NELSON, TAYLOR, build, fetch_into, load, load_world, teachings_db_at
+from tests.scripture_world import EmbedHandler, call_tools, free_port, q, q1, scripture_db_at
+from tests.teachings_world import (COLLECTION, NELSON, TAYLOR, build, copy_db, fetch_into, load, load_world,
+                                   teachings_db_at)
 
 CH5, CH14 = f"/manual/{TAYLOR}/chapter-5", f"/manual/{TAYLOR}/chapter-14"
 CH28 = f"/manual/{NELSON}/28-becoming-peacemakers"
@@ -114,6 +118,58 @@ def test_a_cached_vector_is_filed_under_the_text_that_was_embedded(teachings_bui
                      if record_document("teachings", prepare_unit(r)[1]) != r["embed_text"]] == []
 
 
+def unit_count(db) -> int:
+    return q1(db, "SELECT COUNT(*) FROM embed_unit")
+
+
+def without_units(db, where: str):
+    """`db` without some of its searchable paragraphs."""
+    conn = sqlite3.connect(db)
+    conn.executescript(f"DELETE FROM unit_block WHERE unit_id IN (SELECT unit_id FROM embed_unit WHERE {where});"
+                       f"DELETE FROM embed_unit WHERE {where};")
+    conn.close()
+    return db
+
+
+def test_every_paragraph_that_is_gone_is_deleted(weaviate_env, teachings_built, tmp_path):
+    """However many: Weaviate deletes at most so many objects per request (10,000, unless set lower, as here) and does
+    not say that there were more."""
+    port, grpc_port = free_port(), free_port()
+    client = weaviate.connect_to_embedded(
+        port=port, grpc_port=grpc_port, persistence_data_path=str(tmp_path / "weaviate"),
+        environment_variables={"DISABLE_TELEMETRY": "true", "LOG_LEVEL": "error", "QUERY_MAXIMUM_RESULTS": "200",
+                               "PERSISTENCE_FLUSH_IDLE_MEMTABLES_AFTER": "2"})
+    try:
+        env = {**weaviate_env[1], "WEAVIATE_PORT": str(port), "WEAVIATE_GRPC_PORT": str(grpc_port)}
+        loaded_ok(env, teachings_built)
+        fewer = without_units(copy_db(teachings_built, tmp_path / "teachings.db"), f"unit_key NOT LIKE '{TAYLOR}/%'")
+        assert unit_count(teachings_built) - unit_count(fewer) > 600
+        loaded_ok(env, fewer)
+        assert count(client) == unit_count(fewer)
+    finally:
+        client.close()
+
+
+def test_a_load_weaviate_refuses_fails_and_names_what_is_wrong(collection, earlier, teachings_built, tmp_path):
+    """Here it is read-only, as it makes itself when the disk is full: a request then fails as a whole."""
+    client, env = collection
+    loaded_ok(env, earlier)
+    shards = client.collections.use(COLLECTION).config
+    shards.update_shards("READONLY")
+    try:
+        code, out = load(env, teachings_built, "--books", "John Taylor", "--wait-timeout", "5")
+        assert code == 1 and "read-only" in out and f"(first: {TAYLOR}/" in out, out[-1500:]
+        # nothing to store, one paragraph to delete
+        fewer = without_units(copy_db(earlier, tmp_path / "teachings.db"), f"text = '{RETRACTED}'")
+        code, out = load(env, fewer, "--wait-timeout", "5")
+        assert code == 1 and f"(first: {TAYLOR}/chapter-14/1: " in out and "not deleted" in out, out[-1500:]
+        assert "'deleted': 0" in out and count(client) == unit_count(earlier)
+    finally:
+        shards.update_shards("READY")
+    loaded_ok(env, fewer)
+    assert count(client) == unit_count(fewer)
+
+
 def test_a_load_that_stores_only_some_fails(collection, teachings_built):
     """Weaviate refuses objects one by one, without an exception: with chapter_number as text here, the paragraphs of
     chapters are refused and the others stored."""
@@ -122,7 +178,7 @@ def test_a_load_that_stores_only_some_fails(collection, teachings_built):
                               properties=[Property(name=n, data_type=DataType.TEXT) for n in
                                           ("book", "text", "content_hash", "doc_id_str", "chapter_number")])
     code, out = load(env, teachings_built, "--books", "John Taylor", "--wait-timeout", "20")
-    assert code != 0 and "insert failures" in out and f"{TAYLOR}/chapter-5/" in out, out[-1500:]
+    assert code != 0 and "objects not stored" in out and f"{TAYLOR}/chapter-5/" in out, out[-1500:]
     assert client.collections.use(COLLECTION).aggregate.over_all(total_count=True).total_count > 0
 
 
@@ -134,3 +190,17 @@ def test_a_load_that_names_no_book_or_no_build_fails(weaviate_env, teachings_bui
                            (tmp_path / "none.db", [], "does not exist")]:
         code, out = load(env, db, *args)
         assert code != 0 and says in out, out[-800:]
+
+
+def test_the_teachings_are_optional(collection, sources, teachings_fetched, tmp_path):
+    """Without teachings.db, or with one never built, and without the collection: said in words, the rest unaffected."""
+    _, env = collection
+    for db in (tmp_path / "absent.db", teachings_fetched):
+        with teachings_db_at(db), scripture_db_at(sources["scripture"]):
+            found, chapter, searched = call_tools(env, [
+                ("get_verse", {"book": "D&C", "chapter": 107, "verse_start": 22}),
+                ("get_teachings_chapter", {"book": "John Taylor", "chapter": 14}),
+                ("search_teachings", {"query": "priesthood"})])
+        assert found["reference"] == "D&C 107:22" and "teachings" not in found
+        assert "Teachings of Presidents of the Church not available" in chapter
+        assert "Teachings search not available" in searched
