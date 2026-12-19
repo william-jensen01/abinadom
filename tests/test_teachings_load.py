@@ -2,6 +2,7 @@
 and only that. Looked at through search_teachings, as a user would. (The loading itself, loaders/incremental.py, is
 shared with the hymns: a changed, added or removed record is tested here for both.)
 """
+import re
 import sqlite3
 
 import pytest
@@ -158,7 +159,7 @@ def test_a_load_weaviate_refuses_fails_and_names_what_is_wrong(collection, earli
     shards.update_shards("READONLY")
     try:
         code, out = load(env, teachings_built, "--books", "John Taylor", "--wait-timeout", "5")
-        assert code == 1 and "read-only" in out and f"(first: {TAYLOR}/" in out, out[-1500:]
+        assert code == 1 and re.search(rf"\(first: {TAYLOR}/\S+: .*read-only", out), out[-1500:]
         # nothing to store, one paragraph to delete
         fewer = without_units(copy_db(earlier, tmp_path / "teachings.db"), f"text = '{RETRACTED}'")
         code, out = load(env, fewer, "--wait-timeout", "5")
