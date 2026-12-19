@@ -19,6 +19,8 @@ from utils.printed_references import links, read
     ("verses 14–17 and 28–33", None, [(None, 14, 17), (None, 28, 33)]),
     ("V. 38", None, [(None, 38, 38)]),
     ("chapter 10, verse 4", None, [(10, 4, 4)]),
+    ("chapters 5–7", None, [(5, None, None), (6, None, None), (7, None, None)]),
+    ("sections 121–23", "Doctrine and Covenants", [(121, None, None), (122, None, None), (123, None, None)]),
     ("section 89", "Doctrine and Covenants", [(89, None, None)]),
     ("section 21 verses 4–6", "Doctrine and Covenants", [(21, 4, 6)]),
     ("see Prov. 23:7", "Prov.", [(23, 7, 7)]),

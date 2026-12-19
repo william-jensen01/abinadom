@@ -553,27 +553,25 @@ def embed_units(blocks: Iterable[Block]) -> List[Tuple[str, List[Block], str]]:
 # Checks a build runs on every page (each returns a list of problems; [] = pass)
 # ---------------------------------------------------------------------------
 
+# The check below must notice what the parser wrongly leaves out, so it uses none of the parser's tables or functions.
+# The media it leaves out is written down here a second time: new media must be named in both places.
+MEDIA_FIGURES = {"image", "video", "map"}                                         # parser: CONTAINERS
+MEDIA_HEADING = re.compile(r"\s*(Videos?|Related Talks( and Articles?)?)\s*")      # parser: SECTIONS
 # Elements that break words in rendered text (a browser never joins text across them).
 BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "tr", "div", "section", "header", "figure",
               "figcaption", "table", "tbody", "ul", "ol", "nav", "footer"}
 
 
 def body_words_without_media(page: dict) -> List[str]:
-    """The words of the whole body as a browser renders it, after removing the skipped media: image, video and map
-    figures, and the sections whose h2 is a media heading. Computed from the HTML alone, not from the blocks."""
-    parsed_uri = re.fullmatch(r"/manual/([a-z0-9-]+)/([a-z0-9-]+)", _uri(page.get("uri")) or "")
-    book, slug = parsed_uri.groups()
+    """The words of the whole body, read from its HTML alone: every text in it, whatever element holds it, except
+    comments, the media figures and the sections under a media heading."""
     root = BeautifulSoup(page.get("body") or "", "html.parser")
-    top_header = root.find("header", recursive=False)
-    tn = top_header.find("p", class_="title-number", recursive=False) if top_header else None
-    kind, _ = page_kind(book, slug, block_text(tn) if tn else None)
     for fig in root.find_all("figure"):
-        if any(CONTAINERS.get(("figure", c), (None, None))[1] == SKIP for c in fig.get("class") or []):
+        if MEDIA_FIGURES & set(fig.get("class") or []):
             fig.decompose()
     for sec in root.find_all("section"):
-        head = sec.find("header", recursive=False)
-        h2 = head.find("h2", recursive=False) if head else None
-        if h2 is not None and section_of(kind, block_text(h2), BOOKS[book], f"{book}/{slug}")[1] == SKIP:
+        h2 = sec.select_one(":scope > header > h2")
+        if h2 is not None and MEDIA_HEADING.fullmatch(h2.get_text()):
             sec.decompose()
     text, last = [], None
     for node in root.descendants:
@@ -581,7 +579,7 @@ def body_words_without_media(page: dict) -> List[str]:
             if node.name == "br":
                 text.append(" ")
             continue
-        if isinstance(node, Comment) or node.find_parent(NO_TEXT) is not None:
+        if isinstance(node, Comment):
             continue
         owner = next((a for a in node.parents if a.name in BLOCK_TAGS), None)
         if owner is not last:
@@ -626,11 +624,20 @@ def check_notes_attached(parsed: Page) -> List[str]:
     return problems
 
 
+def check_ids(parsed: Page) -> List[str]:
+    """Every block has an id of its own: its link on the site (#p12) and its row in teachings.db are named by it."""
+    by_id: Dict[str, List[str]] = {}
+    for b in parsed.blocks:
+        by_id.setdefault(b.id, []).append(b.data_aid)
+    return [f"{parsed.where()}: {len(aids)} elements have the id {i!r} (data-aid {', '.join(aids)})"
+            for i, aids in by_id.items() if len(aids) > 1]
+
+
 def check_page(page: dict) -> Tuple[Optional[Page], List[str]]:
     """All checks on one page: (c) no unknown page kind / heading / container / element (parse_page raises), (a)
-    nothing dropped, (b) every footnote attached. Returns (parsed page or None, problems)."""
+    nothing dropped, (b) every footnote attached, (d) no id given twice. Returns (parsed page or None, problems)."""
     try:
         parsed = parse_page(page)
     except TeachingsContentError as e:
         return None, [str(e)]
-    return parsed, check_text_complete(page, parsed) + check_notes_attached(parsed)
+    return parsed, check_text_complete(page, parsed) + check_notes_attached(parsed) + check_ids(parsed)

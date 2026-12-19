@@ -74,6 +74,17 @@ class StudyWorld:
         self.mangle[uri] = mangle
         return self
 
+    def rewrite(self, uri: str, change) -> "StudyWorld":
+        """Serve page `uri` with change(body) as its body."""
+        def mangle(text):
+            table = rsc.rows(text)
+            _, page = rsc.locate(table, rsc.PAGE_KEYS)
+            row = page["body"][1:]
+            table[row] = ("T", change(table[row][1]))
+            return rsc.stream(table)
+        self.mangle[uri] = mangle
+        return self
+
     def all_pages(self) -> list:
         return [u for slug in BOOKS for u in self.pages[slug]]
 
@@ -153,6 +164,7 @@ class FakeStudySite:
     def __enter__(self):
         from requests.adapters import HTTPAdapter
         from requests.models import Response
+        from requests.utils import get_encoding_from_headers
 
         site = self
         self._orig = HTTPAdapter.send
@@ -182,6 +194,7 @@ class FakeStudySite:
                 ctype = "text/x-component" if status == 200 else "text/plain"
             resp.status_code = status
             resp.headers["Content-Type"] = ctype
+            resp.encoding = get_encoding_from_headers(resp.headers)    # as requests does: Latin-1 for text/x-component
             resp._content = body.encode("utf-8")
             return resp
 

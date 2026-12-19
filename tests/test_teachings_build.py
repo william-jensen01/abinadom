@@ -7,8 +7,9 @@ test_teachings_tools.py; that all 17 books build, in test_teachings_full.py.
 import re
 import sqlite3
 
+import pytest
+
 import config.teachings_books
-from extractors import rsc
 from tests.scripture_world import q, q1
 from tests.teachings_world import FIELDING_SMITH, NELSON, TAYLOR, build, copy_db, fetch_into, load_world
 
@@ -79,7 +80,7 @@ def test_a_poem_and_a_table_row_are_one_paragraph(teachings_built):
 
 
 def test_oddities_of_the_pages(tmp_path, sources, teachings_built):
-    """Four things pages of other books do, done to John Taylor chapter 14."""
+    """Five things pages of other books do, done to John Taylor chapter 14."""
     comment = '<!-- <figure class="image"><figcaption><p data-aid="1" id="x1">A caption</p></figcaption></figure> -->'
     subsection = 'id="title4">There are two priesthoods, namely the Melchizedek and Aaronic.</h3>\n</header>\n'
     db = fetched(tmp_path, load_world().edit(
@@ -91,6 +92,8 @@ def test_oddities_of_the_pages(tmp_path, sources, teachings_built):
         ('<div class="body-block">', f'<div class="body-block">{comment}'),
         # Thomas S. Monson chapter 6: a subsection's heading alone in one section, its paragraphs in the next
         (subsection, subsection + "</section>\n<section>\n"),
+        # Joseph Smith chapters 11, 38: small capitals
+        ("It is thus evident", "It is <small>thus</small> evident"),
         # Russell M. Nelson chapter 27: two paragraphs with one data-aid
         ('data-aid="128273948"', 'data-aid="128273947"')))
     code, out = build(db, sources)
@@ -133,13 +136,15 @@ def test_pages_it_does_not_understand_are_refused_all_named_at_once(tmp_path, so
     world.edit(MCKAY10, ('<p data-aid="128261421"', '<p class="epigraph" data-aid="128261421"'))
     world.edit(CH28, ('<p data-aid="173726666"', 'Loose words.<p data-aid="173726666"'))      # in no paragraph
     world.edit(OATH, ('"pid":"', '"pid":"9'))                                                 # a footnote on nothing
+    world.edit(BIRTH, ('data-aid="128298874" id="p2"', 'data-aid="128298874" id="p1"'))       # one id for two
     db = fetched(tmp_path, world)
     code, out = build(db, sources)
     assert code == 1
     for problem in ["chapter-14: unknown h2 heading 'From the Years of John Taylor'",
                     "chapter-5: unknown container div.sidebar", "chapter-10: unknown element p.epigraph",
                     "28-becoming-peacemakers: text outside any data-aid element: 'Loose words.'",
-                    "chapter-12-the-oath-and-covenant-of-the-priesthood: note1 pid 9"]:
+                    "chapter-12-the-oath-and-covenant-of-the-priesthood: note1 pid 9",
+                    "of-great-joy: 2 elements have the id 'p1' (data-aid 128298873, 128298874)"]:
         assert problem in out, out[-3000:]
 
 
@@ -156,6 +161,16 @@ def test_a_page_parsed_with_words_missing_is_refused(tmp_path, sources, teaching
     monkeypatch.setattr(teachings_content, "parse_page", lossy)
     code, out = build(copy_db(teachings_fetched, tmp_path / "teachings.db"), sources)
     assert code == 1 and "chapter-14: stored text differs from the body" in out, out[-1500:]
+
+
+def test_words_in_an_element_the_parser_passes_over_are_refused(tmp_path, sources):
+    """The parser takes no text from some elements. Were the Church to put words in one, they must not go missing
+    unnoticed: the count of the page's words leaves out only pictures, videos and maps."""
+    world = load_world().edit(CH14, ("It is thus evident", "It is <noscript>thus</noscript> evident"))
+    world.edit(CH28, ("This concept of treating", "<video>This concept</video> of treating"))
+    code, out = build(fetched(tmp_path, world), sources)
+    assert code == 1 and "2 problem(s)" in out and "body ['thus', 'evident'" in out, out[-1500:]
+    assert "28-becoming-peacemakers: stored text differs from the body" in out and "body ['This', 'concept'" in out
 
 
 def test_a_footnote_on_one_of_two_equally_named_paragraphs_is_refused(tmp_path, sources):
@@ -221,37 +236,87 @@ def test_a_link_stored_unlike_its_print_is_refused(tmp_path, sources):
     world.edit(CH14, (LINK, LINK.replace("p22-p24", "p22-p23")))                                # fewer verses
     world.edit(MCKAY10, ("/scriptures/bofm/2-ne/3?", "/scriptures/bofm/1-ne/3?"))               # another book
     world.edit(BIRTH, ("[Joseph Smith Translation, ", "[See also "))                            # KJV Matt. 3 ends at 17
+    world.edit(OATH, (">1&#xa0;Corinthians 11:11</a>", ">Jude 11</a>"), ("/scriptures/nt/1-cor/11?lang=eng&amp;id=p11#p11",
+                                                                        "/scriptures/nt/jude/1?lang=eng&amp;id=p12"))
     code, out = build(fetched(tmp_path, world), sources)
-    assert code == 1 and "3 scripture link(s) are not stored as their page prints them" in out, out[-2500:]
+    assert code == 1 and "4 scripture link(s) are not stored as their page prints them" in out, out[-2500:]
     assert (f"{CH14}: prints 'D&C 107:22–24', links /scriptures/dc-testament/dc/107?lang=eng&id=p22-p23#p22, stored "
             "['D&C 107:22–23']") in out
     assert f"{MCKAY10}: prints '2 Nephi 3:6–15'" in out and f"{BIRTH}: prints 'Matthew 3:24–26'" in out
+    assert f"{OATH}: prints 'Jude 11'" in out and "stored ['Jude 1:12']" in out
     assert "LINKS_UNLIKE_PRINT" in out, "the message says where a Church error goes"
+
+
+def test_a_number_after_a_book_of_one_chapter_is_a_verse(tmp_path, sources):
+    """The Church prints "Jude 3" for Jude 1:3; and a chapter range after the word "chapters"."""
+    world = load_world().edit(CH14, (LINK, '/scriptures/nt/jude/1?lang=eng&amp;id=p3#p3">Jude 3</a>'))
+    world.edit(MCKAY10, ("/scriptures/nt/rom/1?lang=eng&amp;id=p16#p16\">Romans 1:16<",
+                         "/scriptures/nt/matt/5-7?lang=eng\">Matthew, chapters 5–7<"))
+    db = fetched(tmp_path, world)
+    code, out = build(db, sources)
+    assert code == 0 and "322 links, 322 match" in out, out[-2500:]
+    assert q(db, "SELECT reference FROM block_scripture WHERE link_text IN ('Jude 3', 'Matthew, chapters 5–7') "
+                 "ORDER BY block_id, seq") == [("Jude 1:3",), ("Matt. 5",), ("Matt. 6",), ("Matt. 7",)]
+
+
+@pytest.mark.parametrize("words", ["verses 22–24", "the last verses"])
+def test_what_the_words_leave_out_is_checked_against_the_address(tmp_path, sources, monkeypatch, words):
+    """"Verse 18" names no chapter and no book: stored in another, it shows as little in the print."""
+    from utils.scripture_links import Scriptures
+    resolve = Scriptures.resolve
+
+    def elsewhere(self, url, jst=False):
+        found = resolve(self, url, jst)
+        return [{**r, "chapter": 108} for r in found] if "/dc/107?lang=eng&id=p22-p24" in url else found
+    monkeypatch.setattr(Scriptures, "resolve", elsewhere)
+    world = load_world().edit(CH14, (LINK, LINK.replace("D&amp;C 107:22–24", words)))
+    code, out = build(fetched(tmp_path, world), sources)
+    assert code == 1 and f"{CH14}: prints {words!r}" in out, out[-2500:]
+    assert "stored ['D&C 108:22–24']: not where its address starts" in out
 
 
 def test_known_and_unreadable_links_are_built_and_reported(tmp_path, sources, monkeypatch):
     other = LINK.replace("p22-p24", "p22-p23")
     href = "/scriptures/dc-testament/dc/107?lang=eng&id=p22-p23#p22"
-    monkeypatch.setitem(config.teachings_books.LINKS_UNLIKE_PRINT, (CH14, "D&C 107:22–24", href), "a verse short")
+    monkeypatch.setitem(config.teachings_books.LINKS_UNLIKE_PRINT, (CH14, "D&C 107:22–24", href),
+                        ("a verse short", ["D&C 107:22–23"]))
     world = load_world().edit(CH14, (LINK, other), (">107</a>", ">107, and 108</a>"))
     world.edit(MCKAY10, (">2&#xa0;Nephi 3:6–15</a>", ">a word from Lehi</a>"))
-    code, out = build(fetched(tmp_path, world), sources)
+    db = fetched(tmp_path, world)
+    code, out = build(db, sources)
     assert code == 0, out[-2500:]
     assert "322 links, 319 match, 1 print several chapters and open the first, 0 name no verses, 1 exceptions, " \
            "1 unreadable" in out, out[-2500:]
     assert f"exception: {CH14} 'D&C 107:22–24': a verse short" in out
     assert f"unreadable: {MCKAY10}: prints 'a word from Lehi'" in out
+    # a known mistake of the Church's excuses no other one, nor one of ours, in the same link
+    monkeypatch.setitem(config.teachings_books.LINKS_UNLIKE_PRINT, (CH14, "D&C 107:22–24", href),
+                        ("a verse short", ["D&C 107:22"]))
+    code, out = build(db, sources)
+    assert code == 1 and "stored ['D&C 107:22–23']: LINKS_UNLIKE_PRINT expects ['D&C 107:22']" in out, out[-2500:]
 
 
 def test_a_check_that_can_no_longer_read_the_pages_fails(tmp_path, sources):
     """Were the Church to print references another way, the check must not go silent."""
-    def wordless(text):
-        table = rsc.rows(text)
-        _, page = rsc.locate(table, rsc.PAGE_KEYS)
-        row = page["body"][1:]
-        table[row] = ("T", re.sub(r'(class="scripture-ref"[^>]*>)[^<]*<', r"\1here<", table[row][1]))
-        return rsc.stream(table)
-    world = load_world()
-    world.mangle[CH5] = wordless
+    world = load_world().rewrite(CH5, lambda body: re.sub(r'(class="scripture-ref"[^>]*>)[^<]*<', r"\1here<", body))
     code, out = build(fetched(tmp_path, world), sources)
     assert code == 1 and "print a reference utils/printed_references.py cannot read" in out, out[-1500:]
+
+
+def test_links_the_church_writes_another_way_are_refused(tmp_path, sources):
+    """The parser finds a scripture link by its class and the resolver reads its address. Were the Church to change
+    either, no verse would list the passage any more: the build must stop and say so, not count fewer links."""
+    world = load_world()
+    world.rewrite(CH14, lambda body: body.replace('class="scripture-ref"', 'class="verse-link"'))
+    world.rewrite(CH5, lambda body: re.sub(r'href="/scriptures/([^"]*)">[^<]*<', r'href="/library/\1">here<', body))
+    world.rewrite(MCKAY10, lambda body: body.replace('class="scripture-ref" href="/scriptures/', 'href="/library/'))
+    world.rewrite(OATH, lambda body: re.sub(r'<a class="scripture-ref" href=("[^"]*")>([^<]*)</a>',
+                                            r'<button data-to=\1>\2</button>', body))
+    code, out = build(fetched(tmp_path, world), sources)
+    assert code == 1, out[-2500:]
+    lines = {uri: [x for x in out.splitlines() if x.strip().startswith(uri + ":")] for uri in (CH14, CH5, MCKAY10, OATH)}
+    assert "has not the class scripture-ref" in lines[CH14][0], "another class"
+    assert len(lines[CH5]) == 23 and all("its address is no scripture chapter" in x for x in lines[CH5]), \
+        "another address, under words that print no reference"
+    assert "has not the class scripture-ref" in lines[MCKAY10][0], "both: the words still print references"
+    assert "13 scripture address(es) are in no link" in lines[OATH][0], "no <a> element any more"
