@@ -70,8 +70,8 @@ def test_a_footnote_is_the_source_of_its_own_excerpt_only(tmp_path, sources):
     assert fetch_into(db, world)[0] == 0
     code, out = build(db, sources)
     assert code == 0, out[-2000:]
-    rows = q(db, "SELECT k.para, trim(t.title, '“”'), s.via FROM block k JOIN page p USING (page_id) LEFT JOIN block_source s USING "
-                 "(block_id) LEFT JOIN talk t USING (talk_id) WHERE p.slug = '28-becoming-peacemakers' AND k.para IN "
+    rows = q(db, "SELECT k.para, trim(t.title, '“”'), s.via FROM block k JOIN page p USING (page_id) "
+                 "LEFT JOIN block_source s USING (block_id) LEFT JOIN talk t USING (talk_id) WHERE p.slug = '28-becoming-peacemakers' AND k.para IN "
                  "(10, 16, 17, 18) ORDER BY k.para")
     assert rows == [(10, "Preaching the Gospel of Peace", "next_note"), (16, "Preaching the Gospel of Peace", "next_note"),
                     (17, "Blessed Are the Peacemakers", "note"), (18, None, None)]

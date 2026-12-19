@@ -9,10 +9,10 @@ units) from its raw layer. Offline: no Church requests, no embedding.
 Each book of config/teachings_books.py is read from its stored title page along nextUri to its end; every page its
 stored table of contents links must be on that walk, and chapter numbers must increase along it. Every page is parsed
 (extractors/teachings_content.py) and checked: no unknown page kind, heading, container or element; the stored blocks
-hold every word of the page but its media; every footnote hangs on a stored block; no id is given twice. Any problem fails the build,
-listing them all, and leaves teachings.db as it was (run scripts/fetch_teachings.py again, or name the new category in
-extractors/teachings_content.py). Otherwise the normalized tables are dropped and recreated in ONE transaction; the
-raw layer is never touched.
+hold every word of the page but its media; every footnote hangs on a stored block; no id is given twice. Any problem
+fails the build, listing them all, and leaves teachings.db as it was (run scripts/fetch_teachings.py again, or name the
+new category in extractors/teachings_content.py). Otherwise the normalized tables are dropped and recreated in ONE
+transaction; the raw layer is never touched.
 
 Every block is stored with its decision (embed, store, or skip for media text such as image captions). Footnotes are
 matched to conference talks by db/teachings_sources.py's rules; the talks named are copied from core.<N>.db. Scripture

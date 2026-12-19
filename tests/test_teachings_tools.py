@@ -246,7 +246,8 @@ def test_footnotes_link_what_they_cite_and_name_the_talk(teachings_loaded, nelso
 
 def test_a_footnotes_scriptures_are_not_the_paragraphs_own(teachings_loaded):
     """John Taylor's life ¶19 links no scripture; its footnote 19, “D&C 135:3.”, does."""
-    [page] = ask(teachings_loaded, ("get_teachings_chapter", {"book": "Taylor", "page": "the-life-and-ministry-of-john-taylor"}))
+    [page] = ask(teachings_loaded, ("get_teachings_chapter", {"book": "Taylor",
+                                                              "page": "the-life-and-ministry-of-john-taylor"}))
     [block] = [b for b in page["blocks"] if b.get("para") == 19]
     [note] = [f for f in page["footnotes"] if f["marker"] in block["notes"]]
     assert any("/dc/135?" in link for link in note["links"]) and "scriptures" not in block
