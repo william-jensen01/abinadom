@@ -1,7 +1,7 @@
 # Teachings of Presidents of the Church scenarios. Expected values come from teachings.db (the Church site's page data,
 # fetched 2026-12-16) and were checked against the rendered pages saved during research (an independent count of the
 # body's paragraphs and footnote markers, the element ids and their links) and core.55.db, never from tool output.
-# Search scenarios cover John Taylor and Russell M. Nelson only: the books loaded into the agent replica.
+# The search scenarios ask about John Taylor and Russell M. Nelson; they pass with those two books or all 17 loaded.
 # They are known_fail on prod until teachings are deployed there; remove known_fail and known_fail_targets then.
 #   pipenv run python scripts/scenarios.py --target replica --env-file <env with SCI_DB_DIR holding teachings.db> --only 'teachings.*'
 
