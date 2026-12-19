@@ -1,22 +1,117 @@
 {
-  "_note": "Pages of the test world per book, in walk order (scripts/record_teachings_fixtures.py). Every book has its title page; John Taylor and Russell M. Nelson (whose contents do not link its title page) more, ending on their real last pages.",
+  "_note": "Pages of the test world per book, in walk order (scripts/record_teachings_fixtures.py). Every book has its title page; John Taylor and Russell M. Nelson (whose contents do not link its title page) end on their real last pages.",
   "books": {
-    "teachings-joseph-smith": ["title-page"],
-    "teachings-brigham-young": ["title-page"],
-    "teachings-john-taylor": ["title-page", "introduction", "chapter-14", "list-of-paintings"],
-    "teachings-wilford-woodruff": ["title-page"],
-    "teachings-of-presidents-of-the-church-lorenzo-snow": ["title-page"],
-    "teachings-joseph-f-smith": ["title-page"],
-    "teachings-heber-j-grant": ["title-page"],
-    "teachings-george-albert-smith": ["title-page"],
-    "teachings-david-o-mckay": ["title-page"],
-    "teachings-of-presidents-of-the-church-joseph-fielding-smith": ["title-page"],
-    "teachings-harold-b-lee": ["title-page"],
-    "teachings-spencer-w-kimball": ["title-page"],
-    "teachings-of-presidents-of-the-church-ezra-taft-benson": ["title-page"],
-    "teachings-of-presidents-of-the-church-howard-w-hunter": ["title-page"],
-    "teachings-of-presidents-of-the-church-gordon-b-hinckley": ["title-page"],
-    "teachings-of-presidents-of-the-church-thomas-s-monson": ["title-page"],
-    "teachings-of-presidents-of-the-church-russell-m-nelson": ["title-page", "28-becoming-peacemakers"]
-  }
+    "teachings-joseph-smith": [
+      "title-page",
+      "chapter-8"
+    ],
+    "teachings-brigham-young": [
+      "title-page",
+      "chapter-14"
+    ],
+    "teachings-john-taylor": [
+      "title-page",
+      "introduction",
+      "the-life-and-ministry-of-john-taylor",
+      "chapter-5",
+      "chapter-14",
+      "list-of-paintings"
+    ],
+    "teachings-wilford-woodruff": [
+      "title-page"
+    ],
+    "teachings-of-presidents-of-the-church-lorenzo-snow": [
+      "title-page"
+    ],
+    "teachings-joseph-f-smith": [
+      "title-page"
+    ],
+    "teachings-heber-j-grant": [
+      "title-page"
+    ],
+    "teachings-george-albert-smith": [
+      "title-page"
+    ],
+    "teachings-david-o-mckay": [
+      "title-page",
+      "chapter-10"
+    ],
+    "teachings-of-presidents-of-the-church-joseph-fielding-smith": [
+      "title-page",
+      "chapter-12-the-oath-and-covenant-of-the-priesthood",
+      "chapter-25-the-birth-of-jesus-christ-good-tidings-of-great-joy"
+    ],
+    "teachings-harold-b-lee": [
+      "title-page",
+      "the-ministry-of-harold-b-lee"
+    ],
+    "teachings-spencer-w-kimball": [
+      "title-page"
+    ],
+    "teachings-of-presidents-of-the-church-ezra-taft-benson": [
+      "title-page",
+      "chapter-8-the-power-of-the-word"
+    ],
+    "teachings-of-presidents-of-the-church-howard-w-hunter": [
+      "title-page"
+    ],
+    "teachings-of-presidents-of-the-church-gordon-b-hinckley": [
+      "title-page",
+      "chapter-7-the-whispering-of-the-spirit"
+    ],
+    "teachings-of-presidents-of-the-church-thomas-s-monson": [
+      "title-page",
+      "historical-summary"
+    ],
+    "teachings-of-presidents-of-the-church-russell-m-nelson": [
+      "title-page",
+      "01-heavenly-fathers-plan-of-happiness",
+      "15-prayer",
+      "28-becoming-peacemakers"
+    ]
+  },
+  "_conferences": "The conferences and Ensign/Liahona issues the footnotes of these pages and tests/test_teachings_sources.py cite: core.json holds the presidents' talks in them and the talks beside those.",
+  "conferences": [
+    "Conference Report 1946 S",
+    "Conference Report 1951 A",
+    "Conference Report 1964 A",
+    "Conference Report 1966 A",
+    "Conference Report 1969 A",
+    "Conference Report 1970 A",
+    "Conference Report 1970 S",
+    "issue 1971-06",
+    "issue 1971-12",
+    "issue 1974-05",
+    "issue 1986-05",
+    "issue 1986-11",
+    "issue 1988-05",
+    "issue 1989-05",
+    "issue 1990-11",
+    "issue 1991-05",
+    "issue 1992-05",
+    "issue 1993-11",
+    "issue 1994-05",
+    "issue 1994-11",
+    "issue 1996-05",
+    "issue 1996-11",
+    "issue 1998-11",
+    "issue 1999-05",
+    "issue 2000-05",
+    "issue 2002-11",
+    "issue 2003-05",
+    "issue 2005-05",
+    "issue 2005-11",
+    "issue 2007-05",
+    "issue 2007-11",
+    "issue 2008-11",
+    "issue 2009-05",
+    "issue 2011-05",
+    "issue 2012-05",
+    "issue 2013-11",
+    "issue 2016-05",
+    "issue 2018-05",
+    "issue 2022-05",
+    "issue 2023-05",
+    "issue 2023-11"
+  ]
 }

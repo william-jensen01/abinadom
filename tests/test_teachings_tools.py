@@ -1,328 +1,378 @@
-"""The PresidentsTeachings collection (run_teachings_pipeline.py) and the teachings tools of server.py:
-search_teachings, get_teachings_chapter and get_verse's teachings.
+"""What someone asking the server about the Teachings gets: search_teachings, get_teachings_chapter and get_verse's
+teachings, called as MCP tools of server.py on the loaded test world (tests/teachings_world.py).
 
-The loader and search run on a teachings.db fetched from the fake Church study site and built (tests/teachings_world.py:
-John Taylor chapter 14 and introduction, Russell M. Nelson chapter 28), loaded into the embedded Weaviate with the fake
-embedder; keyword queries (alpha 0) make ranks deterministic. get_verse's cap and the embedded text run on the real
-teachings.db (SCI_TEST_TEACHINGS_DB, else the db dir's; skipped when there is none, as in test_teachings_store.py).
+The deterministic scenarios (scenarios/teachings.toml) run here too: what a scenario expects of a page is not written
+again below. Keyword queries (alpha 0) rank by the words alone; the fake embedder only knows shared words, so how well
+real vectors rank is for the scenarios against a real load.
 """
 import json
-import os
-import shutil
+import sqlite3
 
 import pytest
 
-from tests.scripture_world import DIM, blob, call_tools, need_core_db, need_full_db, need_real_db, run_script
-from tests.teachings_world import NELSON, TAYLOR, fetch_into, load_world, teachings_db_at
-from tests.test_teachings_store import FULL_TEACHINGS_DB
+import scripts.scenarios as scn
+from tests.hymns_world import call_tools_raw
+from tests.scripture_world import EmbedHandler, call_tools, scripture_db_at
+from tests.teachings_world import COLLECTION, FIELDING_SMITH, NELSON, TAYLOR, copy_db, teachings_db_at
 
-COLLECTION = "PresidentsTeachings"
+SITE = "https://www.churchofjesuschrist.org/study"
+BENSON = "teachings-of-presidents-of-the-church-ezra-taft-benson"
 
-
-@pytest.fixture(scope="module")
-def built(tmp_path_factory):
-    db = tmp_path_factory.mktemp("teachings-built") / "teachings.db"
-    code, out, _ = fetch_into(db, load_world())
-    assert code == 0, out[-1500:]
-    code, out = run_script("build_teachings.py", "--db", db, "--core-db", need_core_db(), "--scripture-db",
-                           need_full_db())
-    assert code == 0, out[-3000:]
-    return db
+# scenarios about pages, totals or conference talks the test world does not have; they run on a full load
+NOT_IN_TEST_WORLD = {"teachings.chapter.contents_taylor", "teachings.get_talk.source_6801",
+                     "teachings.search.filter_section_invitations", "teachings.get_verse.philip_2_15",
+                     "teachings.get_verse.mosiah_3_7", "teachings.get_verse.capped_dc_121_45"}
 
 
-def units(db, books=None):
-    from loaders.teachings_loader import read_units
-    return read_units(str(db), books)
+def ask(env, *calls) -> list:
+    """The results of (tool, args) calls."""
+    return call_tools(env, list(calls))
 
 
-def load(env, db, *args):
-    code, out = run_script("run_teachings_pipeline.py", "--db", db, *args, env=env)
-    assert code == 0, f"run_teachings_pipeline.py failed ({code}):\n{out[-2000:]}"
-    return out
+def search(env, *queries) -> list:
+    """search_teachings results, by keyword unless a query says otherwise."""
+    return ask(env, *(("search_teachings", {"alpha": 0.0, **q}) for q in queries))
 
 
-def stored(client) -> dict:
-    """uuid -> book of every stored object."""
-    return {str(o.uuid): o.properties["book"]
-            for o in client.collections.use(COLLECTION).iterator(return_properties=["book"])}
+def verse(book, chapter, start, end=None) -> tuple:
+    return "get_verse", {"book": book, "chapter": chapter, "verse_start": start, **({"verse_end": end} if end else {})}
 
 
-@pytest.fixture(scope="module")
-def loaded(built, weaviate_env):
-    client, env = weaviate_env
-    if client.collections.exists(COLLECTION):
-        client.collections.delete(COLLECTION)
-    load(env, built)
-    with teachings_db_at(built):
-        yield built, client, env
-    if client.collections.exists(COLLECTION):
-        client.collections.delete(COLLECTION)
-
-
-# ---------------------------------------------------------------------------
-# Loading
-# ---------------------------------------------------------------------------
-
-def test_one_object_per_unit_and_a_rerun_changes_nothing(loaded):
-    db, client, env = loaded
-    from loaders.teachings_loader import teachings_uuid
-    rows = units(db)
-    assert sorted(stored(client)) == sorted(teachings_uuid(r["unit_key"]) for r in rows)
-    assert f"{{'loaded': 0, 'unchanged': {len(rows)}, 'deleted': 0}}" in load(env, db)
-
-
-def test_partial_load_never_touches_other_books(loaded):
-    db, client, env = loaded
-    from weaviate.util import generate_uuid5
-    col = client.collections.use(COLLECTION)
-    stale = {book: str(generate_uuid5(f"stale-{book}")) for book in (TAYLOR, NELSON)}
-    for book, uuid in stale.items():
-        col.data.insert({"book": book, "text": "a paragraph the db no longer has", "doc_id_str": f"stale {book}"},
-                        uuid=uuid, vector=[0.1] * DIM)
-    out = load(env, db, "--books", "John Taylor")
-    assert f"{{'loaded': 0, 'unchanged': {len(units(db, [TAYLOR]))}, 'deleted': 1}}" in out
-    now = stored(client)
-    assert stale[TAYLOR] not in now and stale[NELSON] in now, "only the named book's stale object is deleted"
-    assert sum(b == NELSON for b in now.values()) == len(units(db, [NELSON])) + 1
-    load(env, db)
-    assert stale[NELSON] not in stored(client), "a full load deletes every stale object"
-
-
-def test_unknown_book_fails_the_load(loaded):
-    db, _, env = loaded
-    code, out = run_script("run_teachings_pipeline.py", "--db", db, "--books", "Nobody", env=env)
-    assert code != 0 and "Unknown Teachings book 'Nobody'" in out
+def test_scenarios_hold_on_the_test_world(teachings_loaded):
+    scenarios = [s for s in scn.load_scenarios([scn.SCENARIO_DIR / "teachings.toml"])
+                 if "measure" not in s and s["id"] not in NOT_IN_TEST_WORLD]
+    assert len(scenarios) >= 14
+    outs = call_tools_raw(teachings_loaded, [(s["tool"], s["args"]) for s in scenarios])
+    failed = {s["id"]: f for s, o in zip(scenarios, outs) if (f := scn.run_checks(s, scn.Result.from_text(o)))}
+    assert not failed, json.dumps(failed, indent=1, ensure_ascii=False)[:3000]
 
 
 # ---------------------------------------------------------------------------
 # search_teachings
 # ---------------------------------------------------------------------------
 
-def test_exact_wording_finds_its_paragraph(loaded):
-    _, _, env = loaded
-    # fact: John Taylor chapter 14 ¶10 (data-aid 128273948, id p9: the opening quote is ¶1), subsection "There are
-    # two priesthoods, ..."
-    [r] = call_tools(env, [("search_teachings", {"query": "this priesthood presides over all presidents, all bishops",
-                                                 "alpha": 0.0, "limit": 3})])
-    top = r["results"][0]
-    assert (top["president"], top["book"], top["chapter"], top["para"], top["section"]) == (
-        "John Taylor", TAYLOR, 14, 10, "Teachings of John Taylor")
-    assert top["title"] == "The Responsibilities and Order of the Priesthood"
-    assert top["subsection"] == "There are two priesthoods, namely the Melchizedek and Aaronic."
-    assert top["link"] == f"https://www.churchofjesuschrist.org/study/manual/{TAYLOR}/chapter-14?lang=eng#p9"
-    assert "source_talk" not in top and "source_talk_note" not in r
+def test_a_result_says_where_it_is_from(teachings_loaded):
+    [r] = search(teachings_loaded, {"query": "this priesthood presides over all presidents, all bishops", "limit": 1})
+    [found] = r["results"]
+    assert found.pop("relevance") > 0 and found.pop("score_type") == "bm25"
+    assert found.pop("text").startswith("It is thus evident that this priesthood presides over all presidents")
+    assert found == {
+        "president": "John Taylor", "book": TAYLOR, "book_title": "Teachings of Presidents of the Church: John Taylor",
+        "page": "chapter-14", "kind": "chapter", "chapter": 14,
+        "title": "The Responsibilities and Order of the Priesthood", "section": "Teachings of John Taylor",
+        "subsection": "There are two priesthoods, namely the Melchizedek and Aaronic.", "para": 10,
+        "link": f"{SITE}/manual/{TAYLOR}/chapter-14?lang=eng#p9"}
 
 
-def test_a_sourced_paragraph_names_its_talk(loaded):
-    _, _, env = loaded
-    # fact: Nelson chapter 28 ¶10 takes footnote 4's talk: "Preaching the Gospel of Peace", talk 8568
-    [r] = call_tools(env, [("search_teachings", {"query": "Prophets have foreseen our day, when there would be wars",
-                                                 "alpha": 0.0, "limit": 1, "book": "Nelson"})])
-    top = r["results"][0]
-    assert top["para"] == 10 and top["source_talk"]["talk_id"] == "talk_8568"
-    assert top["source_talk"]["title"] == "Preaching the Gospel of Peace"
-    assert "get_talk" in r["source_talk_note"]
+def test_words_of_a_heading_or_title_find_its_paragraphs(teachings_loaded):
+    """“uplift” is in one subsection's heading, “historical summary” in one page's title; no paragraph has them."""
+    by_heading, by_title = search(teachings_loaded, {"query": "uplift"}, {"query": "historical summary", "limit": 3})
+    assert by_heading["results"] and all("uplift" in r["subsection"] for r in by_heading["results"])
+    assert by_title["results"] and {r["title"] for r in by_title["results"]} == {"Historical Summary"}
 
 
-def test_filters(loaded):
-    _, _, env = loaded
-    by_name, by_section, by_chapter, bad_section, bad_book = call_tools(env, [
-        ("search_teachings", {"query": "peace", "book": "Russell M. Nelson", "alpha": 0.0, "limit": 20}),
-        ("search_teachings", {"query": "priesthood", "section": "study", "alpha": 0.0, "limit": 20}),
-        ("search_teachings", {"query": "peace", "chapter": 28, "alpha": 0.0, "limit": 20}),
-        ("search_teachings", {"query": "peace", "section": "Videos"}),
-        ("search_teachings", {"query": "peace", "book": "Nobody"}),
-    ])
-    assert by_name["results"] and {x["book"] for x in by_name["results"]} == {NELSON}
-    assert by_name["total"] == len(units(loaded[0], [NELSON]))
-    assert by_section["results"] and {x["section"] for x in by_section["results"]} == {
-        "Suggestions for Study and Discussion"}
-    assert by_chapter["results"] and {x["chapter"] for x in by_chapter["results"]} == {28}
-    assert "Unknown section 'Videos'" in bad_section and "teachings, life, study" in bad_section
-    assert "Unknown Teachings book 'Nobody'" in bad_book
+def test_each_filter_keeps_only_its_paragraphs(teachings_loaded):
+    book, surname, section, older, chapter, kind, both = search(
+        teachings_loaded, {"query": "God", "book": "Russell M. Nelson"}, {"query": "God", "book": "Taylor"},
+        {"query": "priesthood", "section": "study", "limit": 20}, {"query": "priesthood", "section": "study",
+                                                                   "book": "Joseph Smith"},
+        {"query": "priesthood", "chapter": 14, "limit": 20},
+        {"query": "he", "kind": "life-and-ministry", "limit": 20}, {"query": "God", "book": "Taylor", "chapter": 5})
+
+    def values(r, key):
+        return {x.get(key) for x in r["results"]}
+    assert values(book, "book") == {NELSON} and values(surname, "book") == {TAYLOR}
+    # its heading is not the same in every book
+    assert all(r["section"].startswith("Suggestions for Study") for r in section["results"])
+    assert values(older, "section") == {"Suggestions for Study and Teaching"}
+    # 33 paragraphs in John Taylor's chapter 14, 39 in Brigham Young's
+    assert values(chapter, "chapter") == {14} and chapter["total"] == 72
+    assert (values(both, "book"), values(both, "chapter")) == ({TAYLOR}, {5})
+    # 41 paragraphs on John Taylor's life and ministry page, 41 on Harold B. Lee's, which is only called his ministry
+    assert kind["total"] == 82 and "the-ministry-of-harold-b-lee" in values(kind, "page")
 
 
-def test_book_names_resolve_without_teachings_db(loaded, tmp_path):
-    """The collection is loaded but teachings.db is missing: book names still resolve (config/teachings_books.py)."""
-    _, _, env = loaded
-    with teachings_db_at(tmp_path / "absent" / "teachings.db"):
-        by_name, by_surname, bad_book = call_tools(env, [
-            ("search_teachings", {"query": "peace", "book": "Russell M. Nelson", "alpha": 0.0, "limit": 20}),
-            ("search_teachings", {"query": "priesthood", "book": "Taylor", "alpha": 0.0, "limit": 20}),
-            ("search_teachings", {"query": "peace", "book": "Nobody"}),
-        ])
-    assert by_name["results"] and {x["book"] for x in by_name["results"]} == {NELSON}
-    assert by_surname["results"] and {x["book"] for x in by_surname["results"]} == {TAYLOR}
-    assert "Unknown Teachings book 'Nobody'" in bad_book and "Russell M. Nelson" in bad_book
+def test_a_filter_it_does_not_know_lists_those_it_does(teachings_loaded):
+    book, smith, kind, empty = search(
+        teachings_loaded, {"query": "peace", "book": "Nobody"}, {"query": "peace", "book": "Smith"},
+        {"query": "peace", "kind": "index"}, {"query": " "})
+    assert "Unknown Teachings book 'Nobody'" in book and "Russell M. Nelson" in book
+    assert "Unknown Teachings book 'Smith'" in smith, "three presidents are named Smith: never a guess"
+    assert "Unknown kind 'index'" in kind and "life-and-ministry" in kind
+    assert "Give a query" in empty
 
 
-def test_kind_filter(loaded):
-    _, _, env = loaded
-    intro, chapters, bad = call_tools(env, [
-        ("search_teachings", {"query": "book", "kind": "introduction", "alpha": 0.0, "limit": 20}),
-        ("search_teachings", {"query": "peace", "kind": "Chapter", "alpha": 0.0, "limit": 20}),
-        ("search_teachings", {"query": "peace", "kind": "index"}),
-    ])
-    assert isinstance(intro, dict), intro
-    assert isinstance(chapters, dict), chapters
-    assert intro["results"] and {x["kind"] for x in intro["results"]} == {"introduction"}
-    assert intro["total"] == sum(1 for r in units(loaded[0]) if r["kind"] == "introduction")
-    assert chapters["results"] and {x["kind"] for x in chapters["results"]} == {"chapter"}
-    assert "Unknown kind 'index'" in bad and "life-and-ministry" in bad
+def test_the_number_of_results_is_what_was_asked(teachings_loaded):
+    """Nelson's Invitations repeat paragraphs of the chapter word for word: shown once, and not at another's expense.
+    The limit is at most 20."""
+    repeated = "Your Heavenly Father has known you for a very long time"
+    two, capped = search(teachings_loaded, {"query": repeated, "limit": 2}, {"query": "God", "limit": 50})
+    assert len(two["results"]) == 2 and len({r["text"] for r in two["results"]}) == 2
+    assert two["results"][0]["text"].startswith(repeated) and len(two["results"][0]["also_in"]) == 1
+    assert "the same paragraph" in two["also_in_note"] and "get_talk" in two["source_talk_note"]
+    assert len(capped["results"]) == 20
 
 
-def test_repeated_paragraphs_are_one_result():
+def test_merged_repeats_show_the_best_copy():
+    """The copy with a source talk, else the Teachings section's, at the best copy's rank and score. On made-up results:
+    the real copies of a paragraph score almost alike."""
     from tools.teachings_tools import merge_repeats
 
-    def obj(section_key, para, text, talk=None):
-        props = {"president": "Russell M. Nelson", "book": "b", "book_title": "t", "page": "p", "kind": "chapter",
-                 "chapter_number": 9, "title": "c", "section": section_key.title(), "section_key": section_key,
-                 "para": para, "text": text, "link": f"l#{para}"}
-        if talk:
-            props.update(source_talk_id=talk, source_talk_title="T", source_talk_date="2020-04-04",
-                         source_talk_speaker="Russell M. Nelson")
-        return props
-    rows = merge_repeats([(obj("invitations", 62, "Same words."), (0.9, "bm25")), (obj("teachings", 7, "Other."), (0.8, "bm25")),
-                          (obj("teachings", 26, "Same  words.", talk=8568), (0.7, "bm25")),
-                          (obj("study", 70, "Third."), (0.6, "bm25"))], limit=2)
-    assert [r["para"] for r in rows] == [26, 7], "the copy with a source talk, at the best rank; then the limit"
-    assert rows[0]["relevance"] == 0.9 and rows[0]["source_talk"]["talk_id"] == "talk_8568"
+    def found(section, para, text, score, talk=None):
+        return dict(president="Russell M. Nelson", book="b", book_title="t", page="p", kind="chapter", title="c",
+                    section=section.title(), section_key=section, para=para, text=text, link=f"l#{para}",
+                    source_talk_id=talk, source_talk_title="T", source_talk_date="2020-04-04",
+                    source_talk_speaker="Russell M. Nelson"), (score, "bm25")
+    rows = merge_repeats([found("invitations", 62, "Same words.", 0.9), found("teachings", 7, "Other.", 0.8),
+                          found("teachings", 26, "Same  words.", 0.7, talk=8568), found("study", 70, "Third.", 0.6)], 2)
+    assert [(r["para"], r["relevance"]) for r in rows] == [(26, 0.9), (7, 0.8)]
     assert rows[0]["also_in"] == [{"section": "Invitations", "para": 62, "link": "l#62"}] and "also_in" not in rows[1]
-    rows = merge_repeats([(obj("invitations", 62, "Same words."), (0.9, "bm25")),
-                          (obj("teachings", 26, "Same words."), (0.7, "bm25"))], limit=10)
-    assert [r["para"] for r in rows] == [26], "no source talk: the Teachings copy"
+    rows = merge_repeats([found("invitations", 62, "Same.", 0.9), found("teachings", 26, "Same.", 0.7)], 10)
+    assert [r["para"] for r in rows] == [26]
 
 
-def test_hybrid_search_runs(loaded):
-    _, _, env = loaded
-    [r] = call_tools(env, [("search_teachings", {"query": "how should we treat those who disagree with us"})])
-    assert r["search_mode"] == "hybrid" and r["results"]
+def test_the_ways_to_search(teachings_loaded):
+    """By words and meaning (the default), by meaning alone, and by words when the embedding server is down."""
+    query = "how should we treat those who disagree with us"
+    EmbedHandler.texts = []
+    try:
+        hybrid, vector = search(teachings_loaded, {"query": query, "alpha": None}, {"query": query, "alpha": 1.0})
+        assert EmbedHandler.texts.count(f"search_query: {query}") == 2, "marked as a question for the model"
+        EmbedHandler.fail_after = EmbedHandler.calls
+        [down] = search(teachings_loaded, {"query": "wars and rumors of wars", "alpha": None, "limit": 1})
+    finally:
+        EmbedHandler.texts = EmbedHandler.fail_after = None
+    assert hybrid["search_mode"] == "hybrid" and hybrid["results"]
+    assert vector["search_mode"] == "vector" and vector["results"]
+    assert down["search_mode"] == "keyword_only_embedding_unavailable" and down["results"][0]["para"] == 10
 
 
 # ---------------------------------------------------------------------------
 # get_teachings_chapter
 # ---------------------------------------------------------------------------
 
-def test_get_teachings_chapter_books_contents_and_page(loaded):
-    db, _, env = loaded
-    books, contents, chapter, no_book = call_tools(env, [
-        ("get_teachings_chapter", {}),
-        ("get_teachings_chapter", {"book": "John Taylor"}),
+def test_the_books_a_books_contents_and_a_page(teachings_loaded):
+    books, contents, by_number, by_title, intro = ask(
+        teachings_loaded, ("get_teachings_chapter", {}), ("get_teachings_chapter", {"book": "Taylor"}),
         ("get_teachings_chapter", {"book": "John Taylor", "chapter": 14}),
-        ("get_teachings_chapter", {"chapter": 14}),
-    ])
-    assert len(books["books"]) == 17 and books["books"][2]["president"] == "John Taylor"
-    assert [p["page"] for p in contents["pages"]] == ["title-page", "introduction", "chapter-14", "list-of-paintings"]
-    paras = [b["para"] for b in chapter["blocks"] if "para" in b]
-    embedded = [r for r in units(db, [TAYLOR]) if r["page"] == "chapter-14"]
-    assert paras == list(range(1, len(paras) + 1)) and len(embedded) <= len(paras)
-    assert "Give the book too" in no_book
+        ("get_teachings_chapter", {"book": TAYLOR, "page": "The Responsibilities and Order of the Priesthood"}),
+        ("get_teachings_chapter", {"book": "john-taylor", "page": "introduction"}))
+    assert books["books"][2] == {
+        "book": TAYLOR, "president": "John Taylor", "title": "Teachings of Presidents of the Church: John Taylor",
+        "link": f"{SITE}/manual/{TAYLOR}?lang=eng", "chapters": 2, "pages": 6}
+    # their title pages carry the series' name another way
+    assert books["books"][15]["title"] == "Teachings of Presidents of the Church: Thomas S. Monson"
+    assert [(p["page"], p["kind"], p.get("chapter")) for p in contents["pages"]] == [
+        ("title-page", "title-page", None), ("introduction", "introduction", None),
+        ("the-life-and-ministry-of-john-taylor", "life-and-ministry", None), ("chapter-5", "chapter", 5),
+        ("chapter-14", "chapter", 14), ("list-of-paintings", "list-of-visuals", None)], "in the book's order"
+    assert by_number == by_title
+    assert by_number["link"] == f"{SITE}/manual/{TAYLOR}/chapter-14?lang=eng"
+    assert (by_number["previous"]["page"], by_number["next"]["page"]) == ("chapter-5", "list-of-paintings")
+    assert intro["kind"] == "introduction" and "previous" in intro
 
 
-def test_talk_ids_are_what_get_talk_takes(loaded):
-    _, _, env = loaded
-    [chapter] = call_tools(env, [("get_teachings_chapter", {"book": "Nelson", "chapter": 28})])
-    ids = ({b["source"]["talk_id"] for b in chapter["blocks"] if "source" in b}
-           | {f["talk_id"] for f in chapter["footnotes"] if "talk_id" in f})
-    assert ids and ids <= set(chapter["talks"]) and all(i.startswith("talk_") for i in ids)
-    [opened] = call_tools(env, [("get_talk", {"talk_id": sorted(ids)[0]})])
-    assert "valid string" not in blob(opened) and "Invalid talk_id" not in blob(opened), blob(opened)[:300]
+def test_a_chapter_reads_as_on_the_page(teachings_loaded):
+    [taylor, nelson] = ask(teachings_loaded, ("get_teachings_chapter", {"book": "Taylor", "chapter": 14}),
+                           ("get_teachings_chapter", {"book": "Nelson", "chapter": 1}))
+
+    def read(page):
+        """{¶: (its headings, block)}, the headings as the last block that names them leaves them."""
+        here, out = {}, {}
+        for b in page["blocks"]:
+            here |= {k: b[k] for k in ("section", "subsection", "minor_heading") if k in b}
+            if "para" in b:
+                out[b["para"]] = (here.get("section"), here.get("subsection"), here.get("minor_heading")), b
+        return out
+    ch14, ch1 = read(taylor), read(nelson)
+    assert list(ch14) == list(range(1, 34))
+    assert ch14[1][0] == (None, None, None) and ch14[1][1]["element"] == "p.intro"
+    assert ch14[26][0] == ("Teachings of John Taylor",
+                           "Priesthood should be exercised in kindness, with fidelity to God.", None)
+    assert ch14[27][0] == ("Suggestions for Study and Discussion", None, None), "the subsection has ended"
+    assert ch14[33][1]["text"].startswith("Related Scriptures: Ephesians 4:11–15"), "to the page's last paragraph"
+    assert [ch1[n][0][2] for n in (6, 7, 11, 14, 19)] == [None, "The Creation", "The Fall", "The Atonement", None]
+
+    b = ch14[11][1]
+    assert b["text"].startswith("That the bishopric is the presidency of the Aaronic priesthood")
+    assert b["link"] == f"{SITE}/manual/{TAYLOR}/chapter-14?lang=eng#p10"
+    assert b["scriptures"] == ["D&C 107:14", "D&C 107:17"] and b["notes"] == ["4"]
+    assert [f["marker"] for f in taylor["footnotes"]] == [str(n) for n in range(1, 16)]
+    assert taylor["footnotes"][0] == {"marker": "1", "text": "The Gospel Kingdom, sel. G. Homer Durham (1943), 159."}
+
+
+def test_footnotes_link_what_they_cite_and_name_the_talk(teachings_loaded):
+    [page] = ask(teachings_loaded, ("get_teachings_chapter", {"book": "Nelson", "chapter": 28}))
+    blocks = {b["para"]: b for b in page["blocks"] if "para" in b}
+    note = page["footnotes"][2]
+    talk = note["talk_id"]
+    assert note["marker"] == "3" and note["text"] == "“Preaching the Gospel of Peace,” Liahona, May 2022, 6."
+    assert note["links"] == ["/general-conference/2022/04/11nelson?lang=eng"]
+    assert page["talks"][talk] == {"title": "Preaching the Gospel of Peace", "date": "2022-04-02",
+                                   "speaker": "Russell M. Nelson",
+                                   "link": f"{SITE}/general-conference/2022/04/11nelson?lang=eng"}
+    # ¶10 has the footnote; ¶11 has none and belongs to the next one, on ¶17
+    assert blocks[10]["notes"] == ["3"]
+    assert blocks[10]["source"] == {"talk_id": talk, "via": "note", "method": "ensign+gc_link"}
+    assert blocks[17]["notes"] == ["4"] and "notes" not in blocks[11]
+    assert blocks[11]["source"] == {**blocks[17]["source"], "via": "next_note"}
+    named = {b["source"]["talk_id"] for b in page["blocks"] if "source" in b}
+    assert named <= set(page["talks"])
+    [opened] = call_tools_raw(teachings_loaded, [("get_talk", {"talk_id": talk})])
+    assert "valid string" not in opened and "Invalid talk_id" not in opened, "get_talk takes the id as it is"
+
+
+def test_a_book_goes_by_the_names_people_use(teachings_loaded):
+    names = {TAYLOR: ["Taylor", "john taylor", "john-taylor", TAYLOR, "Teachings of John Taylor",
+                      "Teachings of Presidents of the Church: John Taylor"],
+             "teachings-joseph-f-smith": ["Joseph F Smith", "Joseph F. Smith"],
+             "teachings-joseph-smith": ["joseph smith"]}
+    asked = [(slug, name) for slug, some in names.items() for name in some]
+    found = ask(teachings_loaded, *(("get_teachings_chapter", {"book": name}) for _, name in asked))
+    assert [r["book"] if isinstance(r, dict) else r for r in found] == [slug for slug, _ in asked]
+
+
+def test_pictures_and_videos_are_shown_on_request(teachings_loaded):
+    plain, media = ask(teachings_loaded, ("get_teachings_chapter", {"book": "Taylor", "chapter": 14}),
+                       ("get_teachings_chapter", {"book": "Taylor", "chapter": 14, "include_media": True}))
+    caption = "The First Presidency of the Church from 1880 to 1887"
+    assert not any(b["text"].startswith(caption) for b in plain["blocks"])
+    assert any(b["text"].startswith(caption) and b["decision"] == "skip" for b in media["blocks"])
+
+
+def test_a_page_it_cannot_find(teachings_loaded):
+    no_book, unknown, both, missing = ask(
+        teachings_loaded, ("get_teachings_chapter", {"chapter": 14}), ("get_teachings_chapter", {"book": "Nobody"}),
+        ("get_teachings_chapter", {"book": "Taylor", "chapter": 14, "page": "introduction"}),
+        ("get_teachings_chapter", {"book": "Taylor", "chapter": 99}))
+    assert "Give the book too" in no_book and "Unknown Teachings book 'Nobody'" in unknown
+    assert "either a chapter number or a page" in both and "No chapter 99" in missing
 
 
 # ---------------------------------------------------------------------------
-# Optional, and get_verse
+# get_verse
 # ---------------------------------------------------------------------------
 
-def test_no_teachings_db_and_no_collection(weaviate_env, scripture_copy, tmp_path):
+def places(result) -> list:
+    return [(t["book"], t.get("chapter") or t["page"], t["para"]) for t in result.get("teachings", [])]
+
+
+def test_a_verse_lists_the_passages_that_link_it(teachings_loaded):
+    first, last, none, whole, life, own = ask(
+        teachings_loaded, verse("Ephesians", 4, 9, 11), verse("Ephesians", 4, 12, 13), verse("Ephesians", 4, 9, 10),
+        verse("D&C", 107, 99), verse("D&C", 135, 3), verse("Articles of Faith", 1, 5))
+    # three paragraphs print Ephesians 4:11–12, two 4:11–15: found by the first verse alone and by the last
+    linked = [("teachings-joseph-smith", 8, 36), ("teachings-brigham-young", 14, 16), (TAYLOR, 14, 13),
+              (TAYLOR, 14, 28), (TAYLOR, 14, 33)]
+    assert places(first) == places(last) == linked and first["teachings_total"] == 5 and "teachings" not in none
+    assert [t["refs"] for t in first["teachings"]] == [["Eph. 4:11"]] * 5
+    short, long = ["Eph. 4:12"], ["Eph. 4:12–13"]
+    assert [t["refs"] for t in last["teachings"]] == [short, long, short, short, long]
+    # one prints “107”, the whole section, the other “107:99–100”
+    assert [(t["para"], t["refs"], t.get("whole_chapter")) for t in whole["teachings"]] == [
+        (33, ["D&C 107"], True), (54, ["D&C 107:99"], None)]
+    # a life and ministry page, not a chapter, with the link in its footnote only; and a chapter's “135”
+    assert [(t["page"], t["para"], t.get("via_note")) for t in life["teachings"]] == [
+        ("the-life-and-ministry-of-john-taylor", 19, True), ("chapter-10", 61, None)]
+    # Joseph Smith chapter 8 ¶34 links it in its text and in its footnote
+    assert places(own) == [("teachings-joseph-smith", 8, 34), (FIELDING_SMITH, 12, 54)]
+    assert not any("via_note" in t for t in own["teachings"])
+    assert set(first["teachings"][2]) == {"book", "president", "page", "chapter", "title", "para", "section", "text",
+                                          "link", "refs"}
+
+
+@pytest.fixture
+def linked_often(teachings_built, tmp_path):
+    """The built test world with D&C 4:1 and D&C 4:2, which no passage links, linked by chosen real passages."""
+    db = copy_db(teachings_built, tmp_path / "teachings.db")
+    conn = sqlite3.connect(db)
+
+    def link(verse, book, page, *where, note=False):
+        for w in where:
+            [(block, note_id)] = conn.execute(
+                "SELECT k.block_id, (SELECT note_id FROM block_note n WHERE n.block_id = k.block_id) FROM block k JOIN "
+                f"page p USING (page_id) WHERE p.uri = ? AND k.{'para' if isinstance(w, int) else 'html_id'} = ?",
+                (f"/manual/{book}/{page}", w)).fetchall()
+            assert note_id or not note
+            conn.execute("INSERT INTO block_scripture (block_id, seq, note_id, href, link_text, reference, book, "
+                         "chapter, verse_start, verse_end) VALUES (?, ?, ?, '', '', '', 'D&C', 4, ?, ?)",
+                         (block, 98 + verse, note_id if note else None, verse, verse))
+    peace, power = "28-becoming-peacemakers", "chapter-8-the-power-of-the-word"
+    link(1, TAYLOR, "chapter-14", 13, 14, 15)
+    link(1, "teachings-david-o-mckay", "chapter-10", 17, 18)
+    link(1, BENSON, power, 28, 29, 30)
+    link(1, NELSON, peace, 42, 43, 44)
+    link(1, NELSON, peace, 10, note=True)
+    link(1, TAYLOR, "chapter-14", "title4", "figure1_p1")                   # a heading and a picture's caption
+    link(1, TAYLOR, "title-page", "title1")
+    link(2, TAYLOR, "chapter-14", 13, 27, 28, 29, 30, 33)                   # own words, study questions, Related ...
+    link(2, TAYLOR, "chapter-14", 11, note=True)
+    link(2, TAYLOR, "the-life-and-ministry-of-john-taylor", 5)
+    link(2, "teachings-harold-b-lee", "the-ministry-of-harold-b-lee", 1)
+    link(2, NELSON, peace, 2, 3)
+    link(2, "teachings-joseph-smith", "chapter-8", 45, 46)                  # a study question, Related Scriptures
+    conn.commit()
+    conn.close()
+    return db
+
+
+def test_a_verse_linked_often_lists_ten_and_says_where_the_rest_are(teachings_loaded, linked_often):
+    """The tool's promise: the president's own words first (the verse in the paragraph, then in its footnote), then life
+    stories, study questions and Related Scriptures lists; one per book within each, newest book first. Never a
+    heading, a caption or a title page."""
+    with teachings_db_at(linked_often):
+        one, two = ask(teachings_loaded, verse("D&C", 4, 1), verse("D&C", 4, 2))
+    # 11 in the president's own words: two rounds of the four books are 8, the third gives Nelson's and Benson's
+    assert places(one) == [(TAYLOR, 14, 13), (TAYLOR, 14, 14), ("teachings-david-o-mckay", 10, 17),
+                           ("teachings-david-o-mckay", 10, 18), (BENSON, 8, 28), (BENSON, 8, 29), (BENSON, 8, 30),
+                           (NELSON, 28, 42), (NELSON, 28, 43), (NELSON, 28, 44)]
+    assert one["teachings_total"] == 12
+    assert [(b["president"], b["count"]) for b in one["teachings_by_book"]] == [
+        ("John Taylor", 3), ("David O. McKay", 2), ("Ezra Taft Benson", 3), ("Russell M. Nelson", 4)]
+    # 2 of his own words, 4 life stories, then 4 of the 5 study questions (Taylor's last is left out), no Related
+    # Scriptures
+    assert places(two) == [
+        ("teachings-joseph-smith", 8, 45), (TAYLOR, "the-life-and-ministry-of-john-taylor", 5), (TAYLOR, 14, 11),
+        (TAYLOR, 14, 13), (TAYLOR, 14, 27), (TAYLOR, 14, 28), (TAYLOR, 14, 29),
+        ("teachings-harold-b-lee", "the-ministry-of-harold-b-lee", 1), (NELSON, 28, 2), (NELSON, 28, 3)]
+    assert two["teachings_total"] == 13
+
+
+def test_hymns_are_never_listed_under_a_jst_verse(sources):
+    """A hymn's link names the Bible's verse. (That the Teachings passages are those of the numbering asked for: the
+    scenarios jst_matt_3_24, jst_heb_7_3 and heb_7_3_not_jst.)"""
+    from db import Database
+    from tools.scripture_tools import ScriptureStore, get_verse
+    store = ScriptureStore.open(Database(str(sources["scripture"])))
+
+    def hymns(*_):
+        return ["a hymn"]
+    assert get_verse(store, "Matthew", 3, 4, hymns=hymns)["hymns"] == ["a hymn"]
+    for asked in [("JST Matthew", 3, 24), ("Matthew", 3, 24)]:
+        assert "hymns" not in get_verse(store, *asked, numbering="jst", hymns=hymns)
+
+
+# ---------------------------------------------------------------------------
+# A server without the Teachings
+# ---------------------------------------------------------------------------
+
+def test_search_works_without_teachings_db(teachings_loaded, tmp_path):
+    """Search needs the collection only: book names still resolve."""
+    with teachings_db_at(tmp_path / "absent.db"):
+        named, unknown = search(teachings_loaded, {"query": "God", "book": "Nelson"}, {"query": "God", "book": "Nobody"})
+    assert {r["book"] for r in named["results"]} == {NELSON} and "Unknown Teachings book 'Nobody'" in unknown
+
+
+def test_the_teachings_are_optional(weaviate_env, sources, teachings_fetched, tmp_path):
+    """Without teachings.db, or with one never built, and without the collection: said in words, the rest unaffected.
+    The last test here: it deletes the collection."""
     client, env = weaviate_env
-    if client.collections.exists(COLLECTION):
-        client.collections.delete(COLLECTION)
-    from tests.scripture_world import scripture_db_at
-    with teachings_db_at(tmp_path / "absent" / "teachings.db"), scripture_db_at(scripture_copy):
-        stats, verse, chapter, srch = call_tools(env, [
-            ("corpus_stats", {"collection": "talks"}),
-            ("get_verse", {"book": "D&C", "chapter": 107, "verse_start": 22}),
-            ("get_teachings_chapter", {"book": "John Taylor", "chapter": 14}),
-            ("search_teachings", {"query": "priesthood"}),
-        ])
-    assert "total" in blob(stats), f"the server starts without teachings: {blob(stats)[:200]}"
-    assert isinstance(verse, dict) and "teachings" not in verse
-    assert "Teachings of Presidents of the Church not available" in chapter
-    assert "Teachings search not available" in blob(srch)
-
-
-@pytest.fixture(scope="module")
-def full_db(tmp_path_factory):
-    if not FULL_TEACHINGS_DB.exists() and not os.environ.get("SCI_TEST_TEACHINGS_DB"):
-        pytest.skip(f"no teachings.db at {FULL_TEACHINGS_DB} (SCI_TEST_TEACHINGS_DB=<a built teachings.db>)")
-    src = need_real_db(FULL_TEACHINGS_DB, "teachings db (SCI_TEST_TEACHINGS_DB)")
-    dst = tmp_path_factory.mktemp("teachings-full") / "teachings.db"
-    shutil.copy(src, dst)
-    return dst
-
-
-def test_get_verse_lists_capped_passages_with_a_total(full_db, scripture_copy, weaviate_env):
-    _, env = weaviate_env
-    from db.teachings import TeachingsStore, open_teachings_db
-    from tests.scripture_world import scripture_db_at
-    from tools.teachings_tools import verse_tier
-    every = TeachingsStore(open_teachings_db(str(full_db))).verse_passages("D&C", 121, 45, 45)
-    with teachings_db_at(full_db), scripture_db_at(scripture_copy):
-        [v] = call_tools(env, [("get_verse", {"book": "D&C", "chapter": 121, "verse_start": 45})])
-    assert v["teachings_total"] == len(every) > 10 and len(v["teachings"]) == 10
-    assert sum(b["count"] for b in v["teachings_by_book"]) == len(every)
-    shown = {t["link"] for t in v["teachings"]}
-    chosen = [p for p in every if p["link"] in shown]
-    assert len(chosen) == 10 and chosen == sorted(chosen, key=every.index), "listed in book order"
-    # tier by tier: nothing left out ranks above anything shown, and within the last tier reached, the newest books
-    last = max(verse_tier(p) for p in chosen)
-    left = [p for p in every if p["link"] not in shown]
-    assert all(verse_tier(p) >= last for p in left)
-    at_last = [p for p in chosen if verse_tier(p) == last]
-    others = {p["book_id"] for p in left if verse_tier(p) == last} - {p["book_id"] for p in at_last}
-    assert not others or min(p["book_id"] for p in at_last) >= max(others), "one per book, newest book first"
-    assert all(t["refs"] == (["D&C 121"] if t.get("whole_chapter") else ["D&C 121:45"]) for t in v["teachings"])
-    assert not any(k in t for t in v["teachings"] for k in ("book_id", "section_key", "element", "subsection"))
-    assert all(t["source_talk"]["talk_id"].startswith("talk_") for t in v["teachings"] if "source_talk" in t)
-    assert len(json.dumps(v["teachings"], ensure_ascii=False)) < 12_000
-
-
-def test_verse_tiers_follow_the_page():
-    from tools.teachings_tools import verse_tier
-    p = {"text": "words", "section_key": "teachings", "element": "p"}
-    assert verse_tier(p) == 0 and verse_tier({**p, "via_note": True}) == 1
-    assert verse_tier({**p, "section_key": None, "element": "p.intro"}) == 0       # the opening quote
-    assert verse_tier({**p, "section_key": "invitations"}) == 0
-    assert verse_tier({**p, "section_key": "life"}) == 2 and verse_tier({**p, "section_key": None}) == 2
-    assert verse_tier({**p, "section_key": "study"}) == 3
-    assert verse_tier({**p, "section_key": "study", "text": "Related Scriptures: D&C 121:41–46"}) == 4
-    assert verse_tier({**p, "section_key": "study", "subsection": "Related Scriptures", "text": "D&C 121:41–46"}) == 4
-
-
-def test_verse_cap_takes_tiers_in_order_one_per_book_newest_first():
-    from tools import teachings_tools as tt
-
-    class Store:
-        def verse_passages(self, *_):
-            rows = []
-            for book_id, section, n in [(1, "teachings", 3), (2, "study", 2), (3, "teachings", 2), (4, "life", 9),
-                                        (5, "teachings", 1)]:
-                for i in range(n):
-                    rows.append({"book": f"b{book_id}", "president": f"P{book_id}", "book_id": book_id,
-                                 "section_key": section, "element": "p", "text": f"{book_id}-{i}",
-                                 "link": f"{book_id}#{i}"})
-            return rows
-    out = tt.verse_teachings(Store(), "D&C", 121, 45, 45)
-    # tier 0: books 5, 3, 1 newest first, round after round (6 passages); then tier 2: book 4 (4 more)
-    assert [t["link"] for t in out["teachings"]] == ["1#0", "1#1", "1#2", "3#0", "3#1", "4#0", "4#1", "4#2", "4#3",
-                                                     "5#0"]
-    assert out["teachings_total"] == 17 and [b["count"] for b in out["teachings_by_book"]] == [3, 2, 2, 9, 1]
-
-
-def test_embedded_text_rebuilds_from_the_properties(full_db):
-    """seed_embedding_cache.py files a stored vector under record_document's text: it must be embed_unit.embed_text."""
-    from loaders.shared_transforms import record_document
-    from loaders.teachings_loader import prepare_unit
-    rows = units(full_db)
-    assert len(rows) > 25_000
-    assert [r["unit_key"] for r in rows if record_document("teachings", prepare_unit(r)[1]) != r["embed_text"]] == []
+    client.collections.delete(COLLECTION)
+    for db in (tmp_path / "absent.db", teachings_fetched):
+        with teachings_db_at(db), scripture_db_at(sources["scripture"]):
+            found, chapter, searched = ask(env, verse("D&C", 107, 22),
+                                           ("get_teachings_chapter", {"book": "John Taylor", "chapter": 14}),
+                                           ("search_teachings", {"query": "priesthood"}))
+        assert found["reference"] == "D&C 107:22" and "teachings" not in found
+        assert "Teachings of Presidents of the Church not available" in chapter
+        assert "Teachings search not available" in searched

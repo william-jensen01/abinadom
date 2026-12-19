@@ -1,6 +1,5 @@
-"""scripts/fetch_teachings.py against the fake Church study site, and extractors/rsc.py on recorded responses.
-
-No Weaviate, no other db: only the fetcher and the raw layer of teachings.db (raw_latest)."""
+"""scripts/fetch_teachings.py against the fake Church study site (tests/teachings_world.py): which pages it asks for, that
+it stores them as sent, and that nothing wrong or partial is ever stored as the latest."""
 import sqlite3
 
 import pytest
@@ -8,7 +7,7 @@ import pytest
 from config.teachings_books import BOOKS, COLLECTION_URI
 from extractors import rsc
 from tests.scripture_world import q1
-from tests.teachings_world import NELSON, TAYLOR, _recorded, fetch_into, latest, load_world
+from tests.teachings_world import NELSON, TAYLOR, edited, fetch_into, latest, load_world
 
 CH14 = f"/manual/{TAYLOR}/chapter-14"
 
@@ -31,60 +30,13 @@ def _tocs():
     return [f"/manual/{slug}" for slug in BOOKS]
 
 
-def _edit_body(text, old, new):
-    """`text` with `old` replaced in the page body (its text row's byte length rewritten to match)."""
-    table = rsc.rows(text)
-    _, obj = rsc.locate(table, rsc.PAGE_KEYS)
-    rid = obj["body"][1:]
-    table[rid] = ("T", table[rid][1].replace(old, new, 1))
-    return rsc.stream(table)
-
-
 # ---------------------------------------------------------------------------
-# extractors/rsc.py on recorded responses
-# ---------------------------------------------------------------------------
-
-def test_rsc_page_reads_a_recorded_chapter():
-    p = rsc.page(_recorded(CH14))
-    assert p["uri"] == CH14 and p["tableOfContentsUri"] == f"/manual/{TAYLOR}"
-    assert p["nextUri"] == f"/manual/{TAYLOR}/chapter-15?lang=eng"
-    assert p["previousUri"] == f"/manual/{TAYLOR}/chapter-13?lang=eng"
-    assert p["meta"]["seoTitle"] == "Chapter 14: The Responsibilities and Order of the Priesthood"
-    body = p["body"]
-    # the whole text row (its length counts UTF-8 bytes; the chapter has curly quotes), and nothing after it
-    assert body.startswith('<p class="reference"') and body.rstrip().endswith("</div>") and "“" in body, body[-200:]
-    notes = p["associatedContent"]["footnotes"]
-    assert len(notes) == 15, f"fact: chapter 14 has 15 notes (recorded 2026-12-16); got {len(notes)}"
-    assert notes["note1"]["marker"] == "1." and "The Gospel Kingdom" in notes["note1"]["text"]
-    missing = [k for k, n in notes.items() if f'data-aid="{n["pid"]}"' not in body]
-    assert not missing, f"a note's pid must be the data-aid of a body paragraph: {missing}"
-
-
-def test_rsc_page_end_of_book_has_no_next():
-    last = rsc.page(_recorded(f"/manual/{TAYLOR}/list-of-paintings"))
-    assert last["nextUri"] is None, "$undefined must read as no nextUri"
-
-
-def test_rsc_rejects_malformed_responses():
-    text = _recorded(CH14)
-    table = rsc.rows(text)
-    _, obj = rsc.locate(table, rsc.PAGE_KEYS)
-    no_body = {k: v for k, v in table.items() if k != obj["body"][1:]}
-    bad_notes = text.replace('"footnotes":{', '"footnotes":"$undefined","x":{', 1)
-    for name, broken in [("truncated", text[:len(text) * 2 // 3]), ("no body row", rsc.stream(no_body)),
-                         ("footnotes not an object", bad_notes), ("not RSC", "<!DOCTYPE html><html></html>")]:
-        with pytest.raises(rsc.RscError):
-            rsc.page(broken)
-            pytest.fail(f"{name}: rsc.page must raise RscError")
-
-
-# ---------------------------------------------------------------------------
-# The walk, stored unmodified, polite
+# The walk
 # ---------------------------------------------------------------------------
 
 def test_first_fetch_walks_every_book_and_stores_each_response(tmp_path, world):
     db = tmp_path / "teachings.db"
-    code, out, site = fetch_into(db, world, fast=False)
+    code, out, site = fetch_into(db, world)
     assert code == 0, out[-1500:]
     want = [COLLECTION_URI] + _tocs() + world.all_pages()
     assert sorted(site.uris()) == sorted(want), \
@@ -92,8 +44,6 @@ def test_first_fetch_walks_every_book_and_stores_each_response(tmp_path, world):
     assert f"/manual/{NELSON}/title-page" in site.uris(), "the walk starts at the title page, linked or not"
     assert all(r["rsc"] and r["lang"] == "eng" and "lds-sci-mcp" in r["ua"] for r in site.requests), \
         "every request: RSC: 1, lang=eng, the project User-Agent (utils.church_api.get_page_data)"
-    times = [r["t"] for r in site.requests]
-    assert min(b - a for a, b in zip(times, times[1:])) >= 0.2, "requests must be throttled"
     for uri in world.all_pages() + _tocs():
         assert latest(db, uri) == world.respond(uri)[1], f"{uri}: raw_latest must hold the response unmodified"
     assert latest(db, COLLECTION_URI, "collection") == world.recorded[COLLECTION_URI]
@@ -126,7 +76,7 @@ def test_refresh_refetches_every_page_and_stores_only_changes(tmp_path, world):
     assert code == 0, out[-1500:]
     rows = _rows(db)
     title = f"/manual/{TAYLOR}/title-page"
-    world.mangle[title] = lambda text: _edit_body(text, "John Taylor", "John Taylor (corrected)")
+    world.mangle[title] = lambda text: edited(text, "John Taylor", "John Taylor (corrected)")
     code, out, site = fetch_into(db, world, "--refresh")
     assert code == 0, out[-1500:]
     assert sorted(site.uris()) == sorted([COLLECTION_URI, *_tocs(), *world.all_pages()])
@@ -148,15 +98,29 @@ def test_contents_page_off_the_walk_fails(tmp_path, world):
         "neither the failed book's contents nor the collection may be stored"
 
 
-def test_malformed_page_is_never_stored(tmp_path, world):
+def test_a_wrong_response_is_never_stored(tmp_path, world):
+    """The stored latest page is what a build reads: a bad answer must leave the good one in place."""
+    def without_body(text):
+        table = rsc.rows(text)
+        _, page = rsc.locate(table, rsc.PAGE_KEYS)
+        return rsc.stream({k: v for k, v in table.items() if k != page["body"][1:]})
+    broken = {       # in books apart from each other: three failures in a row stop the fetch
+        "/manual/teachings-joseph-smith/chapter-8": lambda text: text[:len(text) // 2],
+        CH14: without_body,
+        "/manual/teachings-david-o-mckay/chapter-10":
+            lambda text: text.replace('"footnotes":{', '"footnotes":"$undefined","x":{', 1),
+        "/manual/teachings-harold-b-lee/the-ministry-of-harold-b-lee": lambda text: "<!DOCTYPE html><html></html>",
+        f"/manual/{NELSON}/15-prayer": lambda text: world.recorded[f"/manual/{NELSON}/28-becoming-peacemakers"]}
     db = tmp_path / "teachings.db"
-    code, out, _ = fetch_into(db, world)
-    assert code == 0, out[-1500:]
-    good = latest(db, CH14)
-    world.mangle[CH14] = lambda text: text[:len(text) // 2]
+    assert fetch_into(db, world)[0] == 0
+    good = {uri: latest(db, uri) for uri in broken}
+    world.mangle.update(broken)
     code, out, _ = fetch_into(db, world, "--refresh")
-    assert code != 0 and CH14 in out, f"a malformed page must fail the fetch naming it:\n{out[-800:]}"
-    assert latest(db, CH14) == good, "a malformed response must never become the stored latest"
+    assert code != 0
+    for uri in broken:
+        assert f"{uri}: " in out, f"the failure must name the page:\n{out[-1500:]}"
+        assert latest(db, uri) == good[uri]
+    assert f"the response is the page /manual/{NELSON}/28-becoming-peacemakers" in out
 
 
 def test_refresh_names_a_stored_page_that_no_longer_parses(tmp_path, world):
@@ -182,9 +146,12 @@ def test_collection_must_list_the_configured_books(tmp_path, world):
     assert site.uris() == [COLLECTION_URI], "nothing is walked when the book list differs"
 
 
-def test_stops_after_failures_in_a_row(tmp_path, world):
+def test_stops_after_failures_in_a_row_and_never_hurries(tmp_path, world):
+    """The one test at the real pace: polite to the Church's site, above all when it answers with errors."""
     for slug in BOOKS[:3]:
-        world.fail[f"/manual/{slug}"] = 500
-    code, out, site = fetch_into(tmp_path / "teachings.db", world)
+        world.fail[f"/manual/{slug}"] = 404
+    code, out, site = fetch_into(tmp_path / "teachings.db", world, fast=False)
     assert code != 0 and "3 failures in a row" in out, out[-800:]
-    assert f"/manual/{BOOKS[3]}" not in site.uris(), "after 3 failed books in a row the fetch must stop"
+    assert site.uris() == [COLLECTION_URI, *(f"/manual/{slug}" for slug in BOOKS[:3])], "then it must stop"
+    times = [r["t"] for r in site.requests]
+    assert min(b - a for a, b in zip(times, times[1:])) >= 0.2, "requests must be throttled"

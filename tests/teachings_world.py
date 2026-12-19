@@ -1,4 +1,9 @@
-"""Shared harness for the teachings tests.
+"""Shared harness for the teachings tests: none of them needs a private database.
+
+`core_db` and `scripture_db` make the two databases the build reads from small recorded extracts (core.json,
+scripture.json); `teachings_built` (session) is the test world's teachings.db, fetched and built by the real scripts
+against them, and `teachings_loaded` the same loaded into the embedded Weaviate. Both are shared: a test that changes
+something works on a copy (`copy_db`).
 
 A fake Church study site (`FakeStudySite`) serving the page data recorded from the live site on 2026-12-16 in
 tests/fixtures/teachings/ (scripts/record_teachings_fixtures.py: each response cut to the rows extractors/rsc.py
@@ -10,18 +15,26 @@ import contextlib
 import copy
 import json
 import re
+import shutil
+import sqlite3
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+
 from config.teachings_books import BOOKS, COLLECTION_URI
 from extractors import rsc
-from tests.scripture_world import run_script
+from tests.scripture_world import ROOT, run_script, scripture_db_at
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "teachings"
 HOST = "www.churchofjesuschrist.org"
 TAYLOR = "teachings-john-taylor"
 NELSON = "teachings-of-presidents-of-the-church-russell-m-nelson"
+
+
+FIELDING_SMITH = "teachings-of-presidents-of-the-church-joseph-fielding-smith"
+COLLECTION = "PresidentsTeachings"
 
 
 def _recorded(uri: str) -> str:
@@ -51,6 +64,15 @@ class StudyWorld:
         w = self.copy()
         w.pages[slug] = [u for u in w.pages[slug] if u != uri]
         return w
+
+    def edit(self, uri: str, *changes) -> "StudyWorld":
+        """Serve page `uri` with each (old, new) of `changes` applied (edited)."""
+        def mangle(text):
+            for old, new in changes:
+                text = edited(text, old, new)
+            return text
+        self.mangle[uri] = mangle
+        return self
 
     def all_pages(self) -> list:
         return [u for slug in BOOKS for u in self.pages[slug]]
@@ -94,6 +116,19 @@ class StudyWorld:
                         for u in self.extra_links.get(slug, ()))
         table[body_id] = ("T", body)
         return rsc.stream(table)
+
+
+def edited(text: str, old: str, new: str) -> str:
+    """A recorded response with `old` replaced by `new`, once, in the page's body (a text row, whose byte length is
+    rewritten to match) or, where the body does not hold it, in the rest (the footnotes, as JSON)."""
+    table = rsc.rows(text)
+    _, obj = rsc.locate(table, rsc.PAGE_KEYS)
+    body = obj["body"][1:]
+    if old in table[body][1]:
+        table[body] = ("T", table[body][1].replace(old, new, 1))
+        return rsc.stream(table)
+    assert old in text, f"the page does not hold {old!r}"
+    return text.replace(old, new, 1)
 
 
 def load_world() -> StudyWorld:
@@ -182,3 +217,108 @@ def teachings_db_at(path):
         yield
     finally:
         dbpkg.TEACHINGS_DB_PATH = old
+
+
+# ---------------------------------------------------------------------------
+# The databases the build reads, from recorded extracts
+# ---------------------------------------------------------------------------
+
+def _fill(conn, table: str, extract: dict) -> None:
+    cols = extract["columns"]
+    conn.executemany(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", extract["rows"])
+
+
+def core_db(path) -> Path:
+    """A core.<N>.db holding the real rows of the talks the test world's footnotes cite, and of those beside them."""
+    conn = sqlite3.connect(path)
+    for table, extract in json.loads((FIXTURE_DIR / "core.json").read_text()).items():
+        conn.execute(f"CREATE TABLE {table} ({', '.join(extract['columns'])})")
+        _fill(conn, table, extract)
+    conn.commit()
+    conn.close()
+    return Path(path)
+
+
+def scripture_db(path) -> Path:
+    """A scripture.db with every book, chapter and verse number of the real one, in both numberings, and no text:
+    a verse's text is its number."""
+    data = json.loads((FIXTURE_DIR / "scripture.json").read_text())
+    conn = sqlite3.connect(path)
+    conn.executescript((ROOT / "db" / "scripture_schema.sql").read_text())
+    for table in ("volume", "book", "page"):
+        _fill(conn, table, data[table])
+    books = {uri: (book_id, core_id) for book_id, uri, core_id in
+             conn.execute("SELECT book_id, uri, core_book_id FROM book")}
+    for uri, chapters in data["verses"].items():
+        for n, verses in chapters.items():
+            page = conn.execute("INSERT INTO page (uri, book_id, kind, title, sort) VALUES (?, ?, 'chapter', ?, 0)",
+                                (f"{uri}/{n}", books[uri][0], f"Chapter {n}")).lastrowid
+            chapter = conn.execute("INSERT INTO chapter (page_id, book_id, number, title) VALUES (?, ?, ?, ?)",
+                                   (page, books[uri][0], n, f"Chapter {n}")).lastrowid
+            conn.executemany("INSERT INTO verse (chapter_id, book_id, chapter, verse, aid, pid_html_id, text, text_html) "
+                             "VALUES (?, ?, ?, ?, '', ?, ?, '')",
+                             [(chapter, books[uri][0], n, v, f"p{v}", str(v)) for v in range(1, verses + 1)])
+    for uri, chapters in data["jst_verses"].items():
+        conn.executemany("INSERT INTO jst_verse (book_id, core_book_id, chapter, verse, source_flag, text) "
+                         "VALUES (?, ?, ?, ?, 'F', ?)",
+                         [(*books[uri], n, v, str(v)) for n, verses in chapters.items() for v in range(1, verses + 1)])
+    conn.execute("INSERT INTO build_meta (key, value) VALUES ('build_id', 'extract')")
+    conn.commit()
+    conn.close()
+    return Path(path)
+
+
+# ---------------------------------------------------------------------------
+# The built and the loaded test world
+# ---------------------------------------------------------------------------
+
+def build(db, sources: dict) -> tuple:
+    """Run scripts/build_teachings.py on `db`; returns (exit code, output)."""
+    return run_script("build_teachings.py", "--db", db, "--core-db", sources["core"], "--scripture-db",
+                      sources["scripture"])
+
+
+def load(env: dict, db, *args) -> tuple:
+    """Run scripts/run_teachings_pipeline.py on `db`; returns (exit code, output)."""
+    return run_script("run_teachings_pipeline.py", "--db", db, *args, env=env)
+
+
+def copy_db(src, dst) -> Path:
+    shutil.copy(src, dst)
+    return Path(dst)
+
+
+@pytest.fixture(scope="session")
+def sources(tmp_path_factory) -> dict:
+    """The databases the build reads: {"core": path, "scripture": path}."""
+    d = tmp_path_factory.mktemp("teachings-sources")
+    return {"core": core_db(d / "core.db"), "scripture": scripture_db(d / "scripture.db")}
+
+
+@pytest.fixture(scope="session")
+def teachings_fetched(tmp_path_factory) -> Path:
+    db = tmp_path_factory.mktemp("teachings-fetched") / "teachings.db"
+    code, out, _ = fetch_into(db, load_world())
+    assert code == 0, out[-1500:]
+    return db
+
+
+@pytest.fixture(scope="session")
+def teachings_built(tmp_path_factory, teachings_fetched, sources) -> Path:
+    db = copy_db(teachings_fetched, tmp_path_factory.mktemp("teachings-built") / "teachings.db")
+    code, out = build(db, sources)
+    assert code == 0, out[-3000:]
+    return db
+
+
+@pytest.fixture(scope="module")
+def teachings_loaded(teachings_built, sources, weaviate_env):
+    """teachings_built loaded into the embedded Weaviate, the in-process server reading it and the scripture extract:
+    the env call_tools takes. The collection is removed afterwards."""
+    client, env = weaviate_env
+    client.collections.delete(COLLECTION)
+    code, out = load(env, teachings_built)
+    assert code == 0, out[-2000:]
+    with teachings_db_at(teachings_built), scripture_db_at(sources["scripture"]):
+        yield env
+    client.collections.delete(COLLECTION)
