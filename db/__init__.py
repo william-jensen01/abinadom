@@ -21,6 +21,8 @@ CONTENT_DB_PATH = os.path.join(DB_DIR, f"content.{SCI_DB_VERSION}.db")
 SCRIPTURE_DB_PATH = os.path.join(DB_DIR, "scripture.db")
 # hymns.db, built by scripts/fetch_hymns.py and scripts/build_hymns.py, sits beside them too.
 HYMNS_DB_PATH = os.path.join(DB_DIR, "hymns.db")
+# teachings.db, built by scripts/fetch_teachings.py and scripts/build_teachings.py, as well.
+TEACHINGS_DB_PATH = os.path.join(DB_DIR, "teachings.db")
 
 DEFAULT_TIMEOUT = 5  # seconds
 

@@ -52,3 +52,5 @@ from tests.scripture_world import world, fetched_db, built_db, full_store, full_
 # Hymns tests: fake Church music API and fetched/built hymns.db fixtures
 from tests.hymns_world import (music_world, scripture_copy, hymns_fetched, hymns_built, hymn_tools,  # noqa: E402,F401
                                hymns_loaded, full_hymns_built)
+# Teachings tests: the test world fetched, built against recorded extracts, and loaded
+from tests.teachings_world import sources, teachings_built, teachings_fetched, teachings_loaded  # noqa: E402,F401

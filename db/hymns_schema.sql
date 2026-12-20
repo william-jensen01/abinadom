@@ -1,29 +1,8 @@
--- hymns.db raw layer. Written only by scripts/fetch_hymns.py: one row per distinct response. A response whose
--- content (ignoring the API's per-request correlationToken) equals the stored latest is not stored again.
-CREATE TABLE IF NOT EXISTS raw_response (
-  endpoint      TEXT NOT NULL,        -- the API type: "songBookData", "songsFilteredList", "song"
-  identifier    TEXT NOT NULL,        -- book slug; "<book>@<offset>" for a further listing page; song slug
-  lang          TEXT NOT NULL,        -- "eng"
-  fetched_at    TEXT NOT NULL,        -- ISO-8601 UTC
-  content_hash  TEXT NOT NULL,        -- sha256 hex digest of json
-  json          TEXT NOT NULL,        -- the response body, unmodified
-  PRIMARY KEY (endpoint, identifier, lang, content_hash)
-);
-
--- newest row per (endpoint, identifier, lang)
-CREATE VIEW IF NOT EXISTS raw_latest AS
-SELECT r.*
-FROM raw_response r
-WHERE r.rowid = (
-  SELECT r2.rowid FROM raw_response r2
-  WHERE r2.endpoint = r.endpoint AND r2.identifier = r.identifier AND r2.lang = r.lang
-  ORDER BY r2.fetched_at DESC, r2.rowid DESC
-  LIMIT 1
-);
+-- hymns.db raw layer: db/raw_schema.sql, written only by scripts/fetch_hymns.py (through utils/raw_store.py).
 
 -- ==== normalized layer ====
 -- hymns.db normalized layer. Written only by scripts/build_hymns.py, which drops and recreates every table below
--- in one transaction. scripts/fetch_hymns.py reads only the raw layer above (everything before the marker line).
+-- in one transaction. scripts/fetch_hymns.py reads and writes only the raw layer.
 
 -- One row per (book, number) a book's songBookData lists, in book order. The *_json columns hold what get_hymn
 -- returns for them.
