@@ -199,7 +199,7 @@ def test_arrangements_ignore_the_other_books():
 
 def row_of(scriptures, book, number, slug):
     row, items = hymn_row(book, number, slug, entry(book, slug), song(slug), scriptures)
-    return {k: json.loads(v) if k.endswith("_json") else v for k, v in row.items()}, items
+    return {k: json.loads(v) if k.endswith("_json") and v else v for k, v in row.items()}, items
 
 
 def test_the_morning_breaks_row(scriptures):
@@ -283,3 +283,23 @@ def test_link_text_is_plain(scriptures):
     assert [x["link_text"] for x in items if x["link_url"] == "/scriptures/ot/gen/6-8"] == ["Genesis 6–8"] * 3
     assert sorted({x["link_text"] for x in items}) == ["Daniel 6", "Doctrine and Covenants 21:4–7", "Genesis 12–50",
                                                        "Genesis 6–8", "Jonah 1–3", "Moses 5:4–12, 58–59"]
+
+
+@pytest.mark.parametrize("before,after,named", [
+    (">Principles</h2>", ">Doctrines</h2>", "'Doctrines'"),                  # a section this code does not know
+    ('<section id="sec_nerYy">', '<section id="sec_nerYy">Loose words', "outside its paragraphs"),
+])
+def test_a_study_page_of_another_shape_is_refused(tmp_path, music_world, scripture_copy, before, after, named):
+    """The Church changes the page: the build stops and names it, instead of leaving a part of it out."""
+    from extractors import rsc
+    from tests.hymns_world import build, fetch_into
+    uri = next(u for u in music_world.about if "1208" in u)
+    table = rsc.rows(music_world.about[uri])
+    assert any(before in text for _, text in table.values())
+    world = music_world.copy()
+    world.about[uri] = rsc.stream({k: (kind, text.replace(before, after)) for k, (kind, text) in table.items()})
+    db = tmp_path / "hymns.db"
+    code, out, _ = fetch_into(db, world)
+    assert code == 0, out[-800:]
+    code, out = build(db, scripture_copy)
+    assert code != 0 and uri in out and named in out, out[-800:]

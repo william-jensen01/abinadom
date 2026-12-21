@@ -172,7 +172,7 @@ It refuses a file whose tables don't hash to its `build_id`, and does nothing wh
 
 ### Hymns: `hymns.db` (optional)
 
-Hymns for Home and Church, Hymns (1985) and the Children's Songbook, from the Church music API. Build `scripture.db` first: the hymns' scripture links are resolved against it. One command runs both steps:
+Hymns for Home and Church, Hymns (1985) and the Children's Songbook, from the Church music API, with the "About the Hymns" study pages their songs link. Build `scripture.db` first: the hymns' scripture links are resolved against it. One command runs both steps:
 
 ```bash
 docker compose run --rm tools scripts/setup_data.py hymns
@@ -181,11 +181,11 @@ docker compose run --rm tools scripts/setup_data.py hymns
 Or separately (only the first uses the network):
 
 ```bash
-docker compose run --rm tools scripts/fetch_hymns.py     # Church music API -> raw layer of db/hymns.db
+docker compose run --rm tools scripts/fetch_hymns.py     # Church music API and study pages -> raw layer of db/hymns.db
 docker compose run --rm tools scripts/build_hymns.py     # raw layer -> hymn records and hymn-verse links
 ```
 
-`fetch_hymns.py` reads the three book lists on every run and fetches only the songs it has not stored (`--refresh` fetches every song again), one request at a time; the first run makes about 700 requests. It exits non-zero naming the endpoint or song when a request fails or a response is not shaped as expected; re-run it. `build_hymns.py` runs offline, rebuilds from scratch each time, fails naming any listed song it has no data for, and prints the scripture links it could not resolve. `hymns.db` is never committed.
+`fetch_hymns.py` reads the three book lists on every run and fetches only the songs and pages it has not stored (`--refresh` fetches them all again), one request at a time; the first run makes about 800 requests. It exits non-zero naming the endpoint, song or page when a request fails or a response is not shaped as expected; re-run it. `build_hymns.py` runs offline, rebuilds from scratch each time, fails naming any listed song it has no data or page for, and prints the scripture links it could not resolve. `hymns.db` is never committed.
 
 **From a release instead.** Built files are published as GitHub releases of this repo, tagged `hymns-<YYYYMMDD>-<build id>`. A release is the whole `hymns.db`, raw layer included, so it needs no `scripture.db` and makes no Church requests:
 
@@ -403,7 +403,7 @@ New hymns (the Church released more of Hymns for Home and Church, or corrected a
 
 ```bash
 cp db/hymns.db db/hymns.new.db
-docker compose run --rm tools scripts/fetch_hymns.py --db /data/hymns.new.db    # add --refresh to re-read every song
+docker compose run --rm tools scripts/fetch_hymns.py --db /data/hymns.new.db    # add --refresh to re-read every song and page
 docker compose run --rm tools scripts/build_hymns.py --db /data/hymns.new.db
 docker compose run --rm tools scripts/run_hymns_pipeline.py --db /data/hymns.new.db
 mv db/hymns.new.db db/hymns.db
@@ -411,6 +411,8 @@ docker compose up -d --force-recreate mcp-server
 ```
 
 Then publish the new `build_id` as its own release (`scripts/hymns_release.py prepare`, as above).
+
+The same steps add the "About the Hymns" pages to a `hymns.db` built before they were read: `fetch_hymns.py` fetches only the pages, and the pipeline rewrites only the hymns that have one. Until then the server works as before, without them.
 
 ### Build-id mismatch warning
 

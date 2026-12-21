@@ -73,7 +73,8 @@ def test_one_record_per_listed_song(full, records):
 
 
 def test_every_record_holds_what_the_church_published(full, records):
-    """Per record: stanzas are the non-Instructions verses, notes the Instructions ones, in the Church's order; media
+    """Per record: stanzas are the non-Instructions verses, notes the Instructions ones that hold more than the
+    "About this hymn" link, in the Church's order; about is the page that link leads to; media
     are the assets; topics the tags as published; section and tune as published; the title has no markup."""
     _, lists, listing, entries, songs = full
     bad = []
@@ -84,8 +85,15 @@ def test_every_record_holds_what_the_church_published(full, records):
         problems = []
         if [s["type"] for s in r["stanzas"]] != [t for t in verses if t != "Instructions"]:
             problems.append("stanzas")
-        if len(r.get("notes") or []) != verses.count("Instructions"):
+        instructions = [re.sub(r"<[^>]+>|\s", "", v["verseBody"]) for v in song["verses"]
+                        if v["verseType"] == "Instructions"]
+        if len(r.get("notes") or []) != sum(t != "Aboutthishymn" for t in instructions) \
+                or any("About this hymn" in t for t in r.get("notes") or []):
             problems.append("notes")
+        page = re.search(r'/study(/manual/[^"?]+)[^"]*"[^>]*>About this hymn<', json.dumps(song).replace('\\"', '"'))
+        if (r.get("about") or {}).get("url") != (
+                page and f"https://www.churchofjesuschrist.org/study{page[1]}?lang=eng"):
+            problems.append("about")
         if {(m["type"], m["url"]) for m in r["media"]} != {(a["assetType"], a["distributionUrl"]) for a in song["assets"]} \
                 or len(r["media"]) != len(song["assets"]):
             problems.append("media")
@@ -146,24 +154,37 @@ def _spans_of_link_text(text: str):
     return book, spans
 
 
+def _page_links(record: dict) -> list:
+    """The links only the hymn's "About the Hymns" page lists, in the song record's form."""
+    return [dict(linkText=t, linkUrl=u) for t, u in dict.fromkeys(
+        (x["link_text"], x["link_url"]) for x in record["scriptures"] if x.get("from_about"))]
+
+
 def test_every_link_matches_the_churchs_printed_reference(full, records, scripture_copy):
     """Each link carries the Church's printed reference (linkText) beside its URL: two sources. The references built
-    from the URL must name the same book, chapters and verses as the printed one, for every link."""
+    from the URL must name the same book, chapters and verses as the printed one, for every link. Of a study page's
+    link, the spans the song record lists itself are not repeated."""
     from db.scripture import open_scripture_db
     from tools.scripture_tools import ScriptureStore
     resolver = ScriptureStore.open(open_scripture_db(str(scripture_copy))).resolver
     _, lists, listing, entries, songs = full
     unparsed, wrong, total = [], [], 0
     for (b, n), r in records.items():
-        for link in songs[entries[(b, n)]["slug"]]["scriptures"]:
+        own = {(x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end")) for x in r["scriptures"]
+               if x.get("reference") and not x.get("from_about")}
+        page_links = _page_links(r)
+        for link in songs[entries[(b, n)]["slug"]]["scriptures"] + page_links:
             total += 1
             where = f"{b} #{n} {link['linkText']!r} {link['linkUrl']}"
-            printed = _spans_of_link_text(link["linkText"])
+            words = link["linkText"].removeprefix("Joseph Smith Translation, ")
+            jst = "" if words == link["linkText"] else "JST "
+            printed = _spans_of_link_text(words)
             found = printed and resolver.resolve(printed[0])
             if not printed or not found or found[1]:
                 unparsed.append(where)
                 continue
-            want = sorted((found[0]["cite_abbr"], *span) for span in printed[1])
+            want = sorted(ref for span in printed[1] if (ref := (jst + found[0]["cite_abbr"], *span)) not in own
+                          or link not in page_links)
             got = sorted((x["book"], x["chapter"], x.get("verse_start"), x.get("verse_end") or x.get("verse_start"))
                          for x in r["scriptures"] if x["link_url"] == link["linkUrl"] and x.get("reference"))
             if got != want:
@@ -206,6 +227,8 @@ def test_links_work_both_ways(full, records, weaviate_env, scripture_copy):
             bad.append(f"get_verse rejects {ref} or names it otherwise: {blob(out)[:100]}")
             continue
         listed = {(h["book"], h["number"]): h for h in out.get("hymns", [])}
+        bad += [f"{ref}: {k} names a verse twice: {h['refs']}" for k, h in listed.items()
+                if len(set(h["refs"])) != len(h["refs"])]
         span = (lo, hi) if lo is not None else None
         for k, spans in links[(cite, chapter)].items():
             whole = None in spans

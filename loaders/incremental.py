@@ -29,7 +29,7 @@ def content_hash(text: str, props: dict) -> str:
 
 class IncrementalLoader:
     NAME: str                         # the collection
-    PROPERTIES: list[Property]        # its schema, used when the collection is created
+    PROPERTIES: list[Property]        # its schema; one an existing collection lacks is added
     LABEL: str                        # what the objects are, plural, in messages ("hymns")
     PROBE_PROPERTIES: list[str]       # the properties probe_query reads
 
@@ -43,6 +43,10 @@ class IncrementalLoader:
             client.collections.create(name=self.NAME, vector_config=Configure.Vectors.self_provided(),
                                       properties=self.PROPERTIES)
         self._col = client.collections.use(self.NAME)
+        existing = {p.name for p in self._col.config.get().properties}
+        for prop in self.PROPERTIES:
+            if prop.name not in existing:       # the collection was created before this property was added
+                self._col.config.add_property(prop)
 
     def uuid(self, row: dict) -> str:
         """The record's object uuid (deterministic)."""

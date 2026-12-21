@@ -42,6 +42,12 @@ def test_isaiah_60_1_lists_its_hymns(hymn_tools):
     assert "hymns" not in four, f"no hymn links Isa. 60:4, so the field must be absent: {blob(four.get('hymns'))}"
 
 
+def test_a_scripture_only_the_study_page_lists(hymn_tools):
+    # fact: "About the Hymns" #1208 lists Romans 10:15; no song record of the fixture world does
+    (r,) = hymn_tools([("get_verse", {"book": "Romans", "chapter": 10, "verse_start": 15})])
+    assert {k: h["refs"] for k, h in _hymns(r).items()} == {("hymns-for-home-and-church", "1208"): ["Rom. 10:15"]}
+
+
 def test_whole_chapter_links_are_marked(hymn_tools):
     one, six = hymn_tools([("get_verse", {"book": "Psalms", "chapter": 23, "verse_start": 1}),
                            ("get_verse", {"book": "Psalms", "chapter": 23, "verse_start": 6})])
@@ -100,8 +106,8 @@ def test_chapter_range_link_counts_each_chapter(hymn_tools):
     assert follow not in _hymns(eleven), "Genesis 11 is in neither 6–8 nor 12–50"
 
 
-def test_jst_requests_list_no_hymns(hymn_tools):
-    """Hymn links name standard verses: a JST-numbered request has no hymns field."""
+def test_jst_requests_never_list_the_standard_verses_hymns(hymn_tools):
+    """A hymn linking Genesis 9:8 does not link JST Genesis 9:8, a different verse."""
     standard, jst_book, jst_numbering = hymn_tools([
         ("get_verse", {"book": "Genesis", "chapter": 9, "verse_start": 8}),
         ("get_verse", {"book": "JST Genesis", "chapter": 9, "verse_start": 8}),
@@ -110,7 +116,7 @@ def test_jst_requests_list_no_hymns(hymn_tools):
     assert ("hymns-for-home-and-church", "1054") in _hymns(standard), "control: standard Gen. 9:8 lists its hymns"
     for r in (jst_book, jst_numbering):
         assert isinstance(r, dict) and r.get("verses"), f"control: JST Genesis 9:8 must be readable: {blob(r)[:200]}"
-        assert "hymns" not in r, f"a JST-numbered request must not list hymns: {blob(r.get('hymns'))}"
+        assert "hymns" not in r, f"JST Genesis 9:8 must not list the hymns of Genesis 9:8: {blob(r.get('hymns'))}"
 
 
 def test_one_slug_in_two_books_is_listed_per_book(hymn_tools):

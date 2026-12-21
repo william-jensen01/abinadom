@@ -27,8 +27,6 @@ import sys
 import time
 from pathlib import Path
 
-import requests
-
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -36,20 +34,15 @@ if str(ROOT) not in sys.path:
 from config.teachings_books import BOOKS, COLLECTION_URI, LANG  # noqa: E402
 from db import TEACHINGS_DB_PATH  # noqa: E402
 from extractors import rsc  # noqa: E402
-from utils import church_api, raw_store  # noqa: E402
+from utils import church_api, raw_store, study_pages  # noqa: E402
+from utils.study_pages import bare  # noqa: E402
 
 MAX_FAILURES_IN_A_ROW = 3
-RSC_TYPE = "text/x-component"
 HREF = re.compile(r'href="([^"]+)"')
 
 
 class FetchError(Exception):
     pass
-
-
-def bare(uri: str) -> str:
-    """A study URI without query or fragment: how pages are stored and compared."""
-    return uri.split("#")[0].split("?")[0]
 
 
 def content_of(endpoint: str, text: str):
@@ -67,30 +60,20 @@ class Fetcher:
         """The body of one page-data response, as served; raises FetchError naming `uri` on any failure."""
         self.requests += 1
         try:
-            resp = church_api.get_page_data(self.session, uri, LANG)
-        except requests.exceptions.RequestException as e:
-            raise FetchError(f"{uri}: {type(e).__name__}: {e}")
-        if resp.status_code != 200:
-            raise FetchError(f"{uri}: HTTP {resp.status_code}")
-        if not resp.headers.get("Content-Type", "").startswith(RSC_TYPE):
-            raise FetchError(f"{uri}: Content-Type {resp.headers.get('Content-Type')!r}, not {RSC_TYPE}")
-        self.fetched_bytes += len(resp.content)
-        try:
-            return resp.content.decode("utf-8")   # the flight stream is UTF-8; its text rows count UTF-8 bytes
-        except UnicodeDecodeError:
-            raise FetchError(f"{uri}: the response is not UTF-8")
+            text = study_pages.get(self.session, uri, LANG)
+        except study_pages.PageError as e:
+            raise FetchError(str(e))
+        self.fetched_bytes += len(text.encode("utf-8"))
+        return text
 
     def page(self, uri: str, text: str = None):
         """(text, page object) of `uri`, fetched unless `text` is given; raises FetchError when it is no page of
         `uri`."""
         text = self.get(uri) if text is None else text
         try:
-            page = rsc.page(text)
-        except rsc.RscError as e:
-            raise FetchError(f"{uri}: {e}")
-        if page["uri"] != uri:
-            raise FetchError(f"{uri}: the response is the page {page['uri']}")
-        return text, page
+            return text, study_pages.read(uri, text)
+        except study_pages.PageError as e:
+            raise FetchError(str(e))
 
     def store(self, endpoint: str, uri: str, text: str) -> bool:
         """raw.store, which compares `text` with the stored latest response; FetchError naming `uri` when that stored

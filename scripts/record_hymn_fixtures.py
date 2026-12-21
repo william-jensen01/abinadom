@@ -3,7 +3,8 @@
 
 For every song the manifest.json in --dir names, this saves the song record (song.<slug>.json), and for each
 book the whole song list (songBookData.<book>.json) and the book's listing cut to the manifest's songs
-(listing.<book>.json). Song records and song lists are saved exactly as the API sent them. It does not check their
+(listing.<book>.json). Song records and song lists are saved exactly as the API sent them. The "About the Hymns" page
+a song links is saved as about/<page>.rsc, cut to the rows extractors/rsc.py reads. It does not check their
 shape: run the hymns tests afterwards, which put the new files through fetch_hymns.py's checks and the build, and
 review the diff. The tests' "fact:" comments may then need updating.
 
@@ -23,8 +24,10 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from config.hymn_books import BOOKS, LANG  # noqa: E402
+from extractors import hymn_about, rsc  # noqa: E402
 from scripts.fetch_hymns import PAGE_SIZE  # noqa: E402
-from utils import church_api  # noqa: E402
+from scripts.record_teachings_fixtures import cut as cut_to_rows  # noqa: E402
+from utils import church_api, study_pages  # noqa: E402
 
 FIXTURE_DIR = Path(ROOT) / "tests" / "fixtures" / "hymns"
 
@@ -72,7 +75,12 @@ def record(out: Path) -> None:
         cut = listing(session, book, {s["slug"] for s in songs})
         (out / f"listing.{book}.json").write_text(json.dumps(cut, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
         for s in songs:
-            (out / f"song.{s['slug']}.json").write_text(get(session, "song", s["slug"]), encoding="utf-8")
+            song = get(session, "song", s["slug"])
+            (out / f"song.{s['slug']}.json").write_text(song, encoding="utf-8")
+            if uri := hymn_about.page_uri(json.loads(song)["data"]):
+                path = out / "about" / f"{uri.rsplit('/', 1)[1]}.rsc"
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(cut_to_rows(study_pages.get(session, uri, LANG), rsc.PAGE_KEYS).encode("utf-8"))
         print(f"{book}: {len(songs)} songs recorded")
     manifest["captured"] = date.today().isoformat()
     manifest["source"] = f"{church_api.MUSIC_API_URL} (live)"
@@ -85,7 +93,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     try:
         record(args.dir)
-    except (RecordError, OSError, ValueError, KeyError, IndexError) as e:
+    except (RecordError, study_pages.PageError, OSError, ValueError, KeyError, IndexError) as e:
         print(f"ERROR: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     print("done: now run the hymns tests (pipenv run python -m pytest tests/test_hymns_*.py) and review the diff")

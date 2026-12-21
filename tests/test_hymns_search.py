@@ -217,6 +217,17 @@ def test_notes_are_not_searched(hymns_loaded):
     assert ("hymns-for-home-and-church", "1001") not in keys, f"found through its note: {keys}"
 
 
+def test_study_page_is_searched_only_when_named(hymns_loaded):
+    """"About the Hymns" #1208 tells of the Fisk Jubilee Singers, whom no hymn names. Its prose must not compete with
+    lyrics in an ordinary search; asked for, it finds the hymn and shows the paragraph."""
+    _, _, env = hymns_loaded
+    ask = dict(query="Fisk Jubilee Singers", alpha=0.0, limit=5)
+    assert _search(env, **ask) == "No results found."
+    r = _results(_search(env, query_properties=["about"], **ask))
+    assert [hymn_key(x) for x in r] == [(HFHC, "1208")]
+    assert r[0]["about"].startswith("Dedicated educator and musicologist John W. Work II"), r[0]["about"]
+
+
 def test_hybrid_search_runs(hymns_loaded):
     _, _, env = hymns_loaded
     r = _search(env, query="the Lord is my shepherd", limit=5)
@@ -250,8 +261,8 @@ def test_book_filter_with_a_query(hymns_loaded):
 # Hand-picked from the fixture listing entries' tags and bookSectionTitle
 FAITH = {(HFHC, "1057"), (HFHC, "1212"), (HYMNS, "1"), (HYMNS, "2"), (HYMNS, "217"), (HYMNS, "301"), (CHILDREN, "2"),
          (CHILDREN, "110"), (CHILDREN, "122a")}
-CHRIST = {(HFHC, "1212"), (HYMNS, "1"), (HYMNS, "2"), (HYMNS, "108"), (HYMNS, "173"), (HYMNS, "174"), (HYMNS, "217"),
-          (HYMNS, "227"), (HYMNS, "316"), (CHILDREN, "122a")}
+CHRIST = {(HFHC, "1208"), (HFHC, "1212"), (HYMNS, "1"), (HYMNS, "2"), (HYMNS, "108"), (HYMNS, "173"), (HYMNS, "174"),
+          (HYMNS, "217"), (HYMNS, "227"), (HYMNS, "316"), (CHILDREN, "122a")}
 
 
 @pytest.mark.parametrize("topic,want", [
@@ -267,8 +278,8 @@ def test_topic_filter(hymns_loaded, topic, want):
 
 @pytest.mark.parametrize("section,want", [
     ("Restoration", {(HYMNS, "1"), (HYMNS, "2"), (HYMNS, "13")}),      # fact: listing bookSectionTitle
-    ("CHRISTMAS", {(HYMNS, "209"), (HFHC, "1212")}),
-    ("easter", {(HFHC, "1212")}),
+    ("CHRISTMAS", {(HYMNS, "209"), (HFHC, "1208"), (HFHC, "1212")}),
+    ("easter", {(HFHC, "1208"), (HFHC, "1212")}),
     ("Christ", set()),
 ])
 def test_section_filter(hymns_loaded, section, want):

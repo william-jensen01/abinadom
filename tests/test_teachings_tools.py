@@ -369,20 +369,6 @@ def test_a_verse_linked_often_lists_ten_and_says_where_the_rest_are(teachings_lo
     assert two["teachings_total"] == 13
 
 
-def test_hymns_are_never_listed_under_a_jst_verse(sources):
-    """A hymn's link names the Bible's verse. (That the Teachings passages are those of the numbering asked for: the
-    scenarios jst_matt_3_24, jst_heb_7_3 and heb_7_3_not_jst.)"""
-    from db import Database
-    from tools.scripture_tools import ScriptureStore, get_verse
-    store = ScriptureStore.open(Database(str(sources["scripture"])))
-
-    def hymns(*_):
-        return ["a hymn"]
-    assert get_verse(store, "Matthew", 3, 4, hymns=hymns)["hymns"] == ["a hymn"]
-    for asked in [("JST Matthew", 3, 24), ("Matthew", 3, 24)]:
-        assert "hymns" not in get_verse(store, *asked, numbering="jst", hymns=hymns)
-
-
 # ---------------------------------------------------------------------------
 # A server without the Teachings
 # ---------------------------------------------------------------------------

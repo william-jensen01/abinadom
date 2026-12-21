@@ -114,6 +114,23 @@ def test_second_run_fetches_only_new_songs(tmp_path, music_world):
     assert api.of_type("song") == [], f"nothing new, yet songs were fetched again: {api.of_type('song')}"
 
 
+def test_a_db_from_before_the_study_pages_gets_only_them(tmp_path, music_world):
+    """An installed hymns.db (or an older release) has every song but no "About the Hymns" page."""
+    from utils import raw_store
+    db = tmp_path / "hymns.db"
+    code, out, _ = fetch_into(db, music_world)
+    assert code == 0, out[-1500:]
+    conn = raw_store.connect(str(db))
+    conn.execute("DELETE FROM raw_response WHERE endpoint = 'about'")
+    conn.commit()
+    conn.close()
+    code, out, api = fetch_into(db, music_world)
+    assert code == 0, out[-1500:]
+    assert api.of_type("song") == [] and sorted(api.of_type("about")) == sorted(music_world.about)
+    code, out, api = fetch_into(db, music_world)
+    assert code == 0 and api.of_type("about") == [], "a stored page is not fetched again"
+
+
 def test_refresh_refetches_every_song(tmp_path, music_world):
     db = tmp_path / "hymns.db"
     code, out, _ = fetch_into(db, music_world)
@@ -121,11 +138,15 @@ def test_refresh_refetches_every_song(tmp_path, music_world):
     changed = music_world.copy()
     slug = "the-morning-breaks"
     changed.song[slug]["data"]["title"] = "The Morning Breaks (corrected)"
+    page = next(u for u in changed.about if "1208" in u)
+    changed.about[page] = changed.about[page].replace("Fisk Jubilee Singers", "Fisk Jubilee Choir!!")
     code, out, api = fetch_into(db, changed, "--refresh")
     assert code == 0, out[-1500:]
     assert set(api.of_type("song")) == _world_slugs(music_world), "--refresh must re-fetch every listed song"
     assert _latest(db, "song", slug)["data"]["title"] == "The Morning Breaks (corrected)", \
         "--refresh must store a changed song record as the latest"
+    assert "1 \"About the Hymns\" page(s) stored" in out, \
+        f"--refresh stores the one page that changed: {out[-300:]}"
 
 
 # ---------------------------------------------------------------------------
@@ -195,3 +216,20 @@ def test_http_error_fails_loudly(tmp_path, music_world):
         code, out = run_script("fetch_hymns.py", "--db", db)
     assert code != 0, "a song that cannot be fetched must fail the run"
     assert "the-morning-breaks" in out, f"the error must name the song: {out[-800:]}"
+
+
+def test_study_page_that_cannot_be_fetched_fails_loudly(tmp_path, music_world, scripture_copy):
+    """Neither a refused page nor an answer that is another page is stored, and the hymn is not built without it."""
+    from tests.hymns_world import FakeMusicAPI
+    page = next(u for u in music_world.about if "1208" in u)
+    moved = music_world.copy()
+    moved.about[page] = next(t for u, t in music_world.about.items() if "1212" in u)
+    for world, fail in ((music_world, {("about", page): 404}), (moved, {})):
+        db = tmp_path / f"{len(fail)}.db"
+        with FakeMusicAPI(world) as api:
+            api.fail.update(fail)
+            code, out = run_script("fetch_hymns.py", "--db", db)
+        assert code != 0 and page in out, f"the error must name the page: {out[-800:]}"
+        assert q(db, "SELECT 1 FROM raw_latest WHERE identifier = ?", (page,)) == []
+        code, _ = build(db, scripture_copy)
+        assert code != 0, "a hymn whose page is missing must not be built"

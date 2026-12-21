@@ -90,8 +90,54 @@ def test_notes_are_the_instructions(records):
     assert [(s["type"], s.get("number")) for s in fount["stanzas"]] == [("Verse", 1), ("Verse", 2), ("Verse", 3)]
     assert fount["notes"] == ["The prophet Samuel set up a great stone as a memorial to remind his people that God "
                               "had saved them in battle. He called the stone “Eben-ezer,” or “stone of help.” (See "
-                              "1 Samuel 7:10–12.)\nAbout this hymn"]
+                              "1 Samuel 7:10–12.)"]
     assert records[(CHILDREN, "296")]["notes"] == ["(Piano only)"] and records[(CHILDREN, "296")]["stanzas"] == []
+
+
+def test_about_the_hymn(records):
+    # fact: /study/manual/sacred-music-gospel-study-resource-pilot/1208-go-tell-it-on-the-mountain, live 2026-12-21
+    r = records[(HFHC, "1208")]
+    assert "notes" not in r, "its one note is the \"About this hymn\" link"
+    a = r["about"]
+    assert a["url"] == ("https://www.churchofjesuschrist.org/study/manual/sacred-music-gospel-study-resource-pilot/"
+                        "1208-go-tell-it-on-the-mountain?lang=eng")
+    assert len(a["background"]) == 2 and a["background"][0].startswith("Calling to mind Isaiah’s words")
+    assert a["principles"][2] == "The Lord invites us to share the gospel of Jesus Christ with all the world."
+    assert a["questions"][1] == "How would your life be different if Jesus Christ had not come to earth?"
+    assert a["study_guides"][0] == {"title": "Birth of Jesus Christ", "url": "https://www.churchofjesuschrist.org/study"
+                                    "/manual/gospel-topics/birth-of-jesus-christ-study-guide?lang=eng"}
+    assert [t.split(".")[0] for t in a["family_activities"]] == ["Act out the verses and move to the rhythm",
+                                                                 "Talk about Jesus Christ"]
+    assert a["music_helps"][1].startswith("This hymn includes a fermata ( [fermata] ). It means"), a["music_helps"][1]
+    assert "byline" not in a
+    assert records[(HFHC, "1212")]["about"]["byline"] == [
+        "Text and music: Ann Green Buys (b. 1954); original language: English"]
+    assert "about" not in records[(HYMNS, "1")], "a song without the link has no page"
+
+
+def test_a_song_in_two_books_has_its_page_in_both(records):
+    assert records[(CHILDREN, "103")]["about"] == records[(HFHC, "1054")]["about"]
+
+
+def test_the_study_pages_scriptures_join_the_hymnbooks(records):
+    # fact: the song record lists Luke 2:7–20 and 2 Nephi 2:6–8; the page lists those two and four more
+    refs = [(x["reference"], x.get("from_about", False)) for x in records[(HFHC, "1208")]["scriptures"]]
+    assert refs == [("Luke 2:7–20", False), ("2 Ne. 2:6–8", False), ("Rom. 10:15", True), ("Mosiah 3:5–8", True),
+                    ("Mosiah 15:1–7", True), ("D&C 18:10–16", True)]
+
+
+def test_a_hymns_db_from_before_the_study_pages_still_serves(hymn_tools, hymns_built, tmp_path):
+    """The releases published before the pages were read have no about_json column."""
+    import shutil
+    import sqlite3
+    old = tmp_path / "hymns.db"
+    shutil.copy(hymns_built, old)
+    conn = sqlite3.connect(old)
+    conn.execute("ALTER TABLE hymn DROP COLUMN about_json")
+    conn.commit()
+    conn.close()
+    (r,) = hymn_tools([("get_hymn", {"book": HFHC, "number": "1208"})], hymns=old)
+    assert isinstance(r, dict) and r["title"] == "Go Tell It on the Mountain" and "about" not in r, blob(r)[:200]
 
 
 def test_media_are_links_only(hymns_built):
