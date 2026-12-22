@@ -3,7 +3,9 @@ Hymn loader: the Hymns collection in Weaviate, one object per hymn record (book,
 (loaders/incremental.py): UUIDs are generate_uuid5 over "hymn_<book>_<number>", and a reload embeds only the records
 whose content_hash changed.
 
-Searched (BM25 and hybrid): title, lyrics (every stanza) and topics (the tags). Notes, credits and the other
+Searched (BM25 and hybrid): title, lyrics (every stanza) and topics (the tags). about (byline, background and
+principles of the hymn's "About the Hymns" page) is searched only when query_properties names it, and is not embedded:
+searched by default, its prose outranks the words people remember of other hymns. Notes, credits and the other
 properties are not searchable. topic_runs and section_runs hold every run of consecutive lowercase words of each
 tag and of the section, so a filter matches whole words in sequence, ignoring case.
 """
@@ -30,6 +32,7 @@ PROPERTIES = [
     Property(name="title", data_type=DataType.TEXT, tokenization=Tokenization.WORD),
     Property(name="lyrics", data_type=DataType.TEXT, tokenization=Tokenization.WORD),
     Property(name="topics", data_type=DataType.TEXT_ARRAY, tokenization=Tokenization.WORD),
+    Property(name="about", data_type=DataType.TEXT, tokenization=Tokenization.WORD),    # one paragraph per line
     Property(name="stanzas_json", data_type=DataType.TEXT, index_searchable=False, index_filterable=False),
     Property(name="sort", data_type=DataType.INT),     # hymns.db order: book, then position in the book
 ]
@@ -53,6 +56,9 @@ def prepare_hymn(row: dict) -> tuple[str, dict]:
         "arrangement_of": arrangement_of, "sort": row["hymn_id"],
         "doc_id_str": f"hymn_{row['book_slug']}_{row['number']}",
     }
+    if row.get("about_json"):
+        about = json.loads(row["about_json"])
+        props["about"] = "\n".join(p for part in ("byline", "background", "principles") for p in about.get(part, []))
     text = hymn_text(row["title"], lyrics, topics)
     props["content_hash"] = content_hash(text, props)
     return text, props

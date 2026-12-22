@@ -17,10 +17,11 @@ CREATE TABLE hymn (
   tune                  TEXT,                  -- tunes[0].name
   topics_json           TEXT NOT NULL,         -- the listing's tags, as published
   stanzas_json          TEXT NOT NULL,         -- [{type, number?, text}]
-  notes_json            TEXT NOT NULL,         -- [text] of the Instructions entries
+  notes_json            TEXT NOT NULL,         -- [text] of the Instructions entries, less "About this hymn"
   credits_json          TEXT NOT NULL,         -- [text] of each <p> of fullCreditsText
   media_json            TEXT NOT NULL,         -- [{type, url}] from assets[]
-  scriptures_json       TEXT NOT NULL,         -- [{link_url, link_text, reference, book, chapter, ...} | {..., unresolved}]
+  scriptures_json       TEXT NOT NULL,         -- [{link_url, link_text, reference, book, chapter, ..., from_about?} | {..., unresolved}]
+  about_json            TEXT,                  -- its "About the Hymns" page (extractors/hymn_about.py), scriptures aside
   arrangement_of_book   TEXT,                  -- a choir arrangement: its congregational version
   arrangement_of_number TEXT,
   UNIQUE (book_slug, number)

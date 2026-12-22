@@ -120,28 +120,27 @@ def _bounds(verse_start: Optional[int], verse_end: Optional[int]) -> tuple[int, 
 
 class VerseSpan(NamedTuple):
     """The verses get_verse read, as the hymns and Teachings stores name them: cite is the book's cite abbreviation,
-    "JST Matt." in JST numbering (jst)."""
+    "JST Matt." in JST numbering."""
     cite: str
     chapter: int
     first: int
     last: int
-    jst: bool = False
 
 
 def get_verse(store: ScriptureStore, book: str, chapter: int, verse_start: Optional[int] = None,
               verse_end: Optional[int] = None, include_footnotes: bool = True, include_jst: bool = False,
               numbering: str = "standard", include_citing_talks: bool = False, hymns=None, teachings=None):
     """`hymns(cite, chapter, first verse, last verse)`, when given, lists the hymns linking the verses read; they are
-    added as `hymns` when there are any (never for JST numbering). `teachings(cite, chapter, first verse, last
-    verse)`, when given, returns the fields to add for the Teachings passages linking them (None: none); in JST
-    numbering cite is "JST Matt.", so it lists the passages that link the JST verses, never those of the Bible's."""
+    added as `hymns` when there are any. `teachings(cite, chapter, first verse, last verse)`, when given, returns the
+    fields to add for the Teachings passages linking them (None: none). In JST numbering cite is "JST Matt.", so both
+    list what links the JST verses, never what links the Bible's."""
     result, scope, span = _read_verses(store, book, chapter, verse_start, verse_end, include_footnotes, include_jst,
                                        numbering, include_citing_talks)
     if include_citing_talks and scope is not None:
         _attach_citing_counts(result, scope)
     if span is None:
         return result
-    if hymns is not None and not span.jst and (listed := hymns(span.cite, span.chapter, span.first, span.last)):
+    if hymns is not None and (listed := hymns(span.cite, span.chapter, span.first, span.last)):
         result["hymns"] = listed
     if teachings is not None and (fields := teachings(span.cite, span.chapter, span.first, span.last)):
         result.update(fields)
@@ -167,7 +166,7 @@ def _read_verses(store: ScriptureStore, book: str, chapter: int, verse_start: Op
         span = None
         if isinstance(result, dict):
             span = VerseSpan(f"JST {b['cite_abbr']}", chapter, result["verses"][0]["verse"],
-                             result["verses"][-1]["verse"], jst=True)
+                             result["verses"][-1]["verse"])
         return result, scope, span
 
     ch = _chapter(store, b, chapter)

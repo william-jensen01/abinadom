@@ -7,6 +7,8 @@ compares the two."""
 import uuid as uuidlib
 from types import SimpleNamespace
 
+from weaviate.classes.config import Configure, Tokenization
+
 from loaders.hymn_loader import HymnLoader
 from tests.hymns_world import HYMNS_COLLECTION, run_script
 from tests.scripture_world import EmbedHandler
@@ -22,6 +24,25 @@ def test_force_reembeds_every_record(hymns_loaded, music_world):
     assert code == 0 and f"'loaded': {n}" in out, out[-500:]
     assert EmbedHandler.calls - before == n, "--force must embed every record again"
     assert client.collections.use(HYMNS_COLLECTION).aggregate.over_all(total_count=True).total_count == n
+
+
+def test_a_collection_from_before_the_study_pages_gains_them(hymns_loaded):
+    """A collection loaded by older code lacks properties: the next load adds them as they are declared (left to
+    Weaviate, a filter field would become a word-searched one), without dropping the collection."""
+    from loaders import hymn_loader
+    from tests.scripture_world import call_tools
+    db, client, env = hymns_loaded
+    client.collections.delete(HYMNS_COLLECTION)
+    client.collections.create(HYMNS_COLLECTION, vector_config=Configure.Vectors.self_provided(),
+                              properties=[p for p in hymn_loader.PROPERTIES if p.name not in ("about", "section_runs")])
+    code, out = run_script("run_hymns_pipeline.py", "--db", db, env=env)
+    assert code == 0, out[-500:]
+    props = {p.name: p for p in client.collections.use(HYMNS_COLLECTION).config.get().properties}
+    assert props["about"].index_searchable and props["about"].tokenization == Tokenization.WORD
+    assert not props["section_runs"].index_searchable and props["section_runs"].tokenization == Tokenization.FIELD
+    (r,) = call_tools(env, [("search", {"collection": "hymns", "query": "Fisk Jubilee Singers", "alpha": 0.0,
+                                        "query_properties": ["about"]})])
+    assert [x["number"] for x in r["results"]] == ["1208"]
 
 
 def test_load_waits_until_searchable(hymns_loaded):

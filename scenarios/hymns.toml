@@ -119,3 +119,26 @@ args = { query = "In the midst of affliction my table is spread", collection = "
 checks = [
   { type = "ranks_above", path = "results", above = { book = "hymns", number = "108" }, below = { book = "hymns", number = "316" } },
 ]
+
+[[scenario]]
+id = "hymns.get_hymn.about_1208"
+tool = "get_hymn"
+source = "study page sacred-music-gospel-study-resource-pilot/1208-go-tell-it-on-the-mountain (live 2026-12-21): third principle, and its Scriptures list; the song record lists only Luke 2:7–20 and 2 Nephi 2:6–8"
+known_fail = "the About the Hymns pages are not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { book = "Hymns for Home and Church", number = "1208" }
+checks = [
+  { type = "eq", path = "about.principles[2]", value = "The Lord invites us to share the gospel of Jesus Christ with all the world." },
+  { type = "set_eq", path = "scriptures[].reference", values = ["Luke 2:7–20", "2 Ne. 2:6–8", "Rom. 10:15", "Mosiah 3:5–8", "Mosiah 15:1–7", "D&C 18:10–16"] },
+]
+
+[[scenario]]
+id = "hymns.search.about_1208"
+tool = "search"
+source = "study page sacred-music-gospel-study-resource-pilot/1208-go-tell-it-on-the-mountain (live 2026-12-21), background: 'As director of the Fisk Jubilee Singers'; no other page names them"
+known_fail = "the About the Hymns pages are not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "spirituals collected by the director of the Fisk Jubilee Singers", collection = "hymns", query_properties = ["about"] }
+checks = [
+  { type = "in_top_where", path = "results", where = { book = "hymns-for-home-and-church", number = "1208" }, k = 1, contains = { about = "Fisk Jubilee Singers" } },
+]

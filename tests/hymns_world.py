@@ -1,7 +1,7 @@
 """Shared harness for the hymns tests.
 
 - A fake Church music API (`FakeMusicAPI`) that serves the responses recorded from the live site on 2026-12-12 in
-  tests/fixtures/hymns/, restricted to the songs of a `MusicWorld`. Requests' HTTPAdapter.send is patched, so the
+  tests/fixtures/hymns/, restricted to the songs of a `MusicWorld`, and the study pages those songs link. Requests' HTTPAdapter.send is patched, so the
   fetcher must use `requests` (as utils.church_api does).
 - In-process runs of the hymns scripts (`run_script` from tests/scripture_world.py).
 - `hymns_db_at`: points the in-process server at a hymns.db (db.HYMNS_DB_PATH), as scripture_db_at does for
@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import pytest
 
 from db import DB_DIR
+from extractors import rsc
 from tests.scripture_world import FULL_DB, call_tools, need_real_db, run_script  # noqa: F401  (re-exported)
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "hymns"
@@ -51,16 +52,18 @@ class MusicWorld:
     """What the fake music site serves. `songs[book]` is the book's song list as [(number, slug)] in book order;
     `listing[(book, slug)]` its songsFilteredList entry; `song[slug]` the `api?type=song` response; `book_list[book]`
     the recorded songBookData response (songList filtered to `songs[book]`).
+    `about[uri]` is the page data of the "About the Hymns" page a song links.
     `page_cap`: the most entries one songsFilteredList response holds, whatever `limit` asks for (a test lowers it
     to make the fetcher page with `offset` until it has `total` entries)."""
 
-    def __init__(self, songs: dict, listing: dict, song: dict, book_list: dict):
-        self.songs, self.listing, self.song, self.book_list = songs, listing, song, book_list
+    def __init__(self, songs: dict, listing: dict, song: dict, book_list: dict, about: dict):
+        self.songs, self.listing, self.song, self.book_list, self.about = songs, listing, song, book_list, about
         self.unlisted: set = set()      # (book, slug) left out of songsFilteredList while songBookData lists them
         self.page_cap = 10_000
 
     def copy(self) -> "MusicWorld":
-        w = MusicWorld(*(copy.deepcopy(x) for x in (self.songs, self.listing, self.song, self.book_list)))
+        w = MusicWorld(*(copy.deepcopy(x) for x in (self.songs, self.listing, self.song, self.book_list,
+                                                    self.about)))
         w.unlisted = set(self.unlisted)
         w.page_cap = self.page_cap
         return w
@@ -116,7 +119,11 @@ def load_world() -> MusicWorld:
         for _, s in songs[b]:
             song[s] = _load(f"song.{s}.json")
     book_list = {b: _load(f"songBookData.{b}.json") for b in BOOKS}
-    return MusicWorld(songs, listing, song, book_list)
+    about = {}
+    for path in (FIXTURE_DIR / "about").glob("*.rsc"):
+        text = path.read_bytes().decode("utf-8")
+        about[rsc.page(text)["uri"]] = text
+    return MusicWorld(songs, listing, song, book_list, about)
 
 
 # ---------------------------------------------------------------------------
@@ -124,7 +131,8 @@ def load_world() -> MusicWorld:
 # ---------------------------------------------------------------------------
 
 class FakeMusicAPI:
-    """Patches requests' HTTPAdapter.send to serve `world` at https://www.churchofjesuschrist.org/media/music/api.
+    """Patches requests' HTTPAdapter.send to serve `world` at https://www.churchofjesuschrist.org/media/music/api,
+    and its study pages' data at /study<uri>, recorded in `requests` as type "about" with the uri as identifier.
 
     Like the live site: `type`, `lang` and `identifier` query parameters; JSON
     identifiers must be URL-encoded (CloudFront answers 400 to raw braces, brackets or quotes); a songsFilteredList
@@ -148,11 +156,31 @@ class FakeMusicAPI:
         api = self
         self._orig = HTTPAdapter.send
 
+        def study_page(request, u, q):
+            """Like the live site: the header RSC: 1 is answered 307 to …&_rsc, then 200 text/x-component."""
+            resp = Response()
+            resp.url, resp.request, resp._content = request.url, request, b""
+            if request.headers.get("RSC") != "1":
+                resp.status_code, resp.headers["Content-Type"] = 200, "text/html"
+                return resp
+            if "_rsc" not in q:
+                resp.status_code, resp.headers["Location"] = 307, f"{u.path}?{u.query}&_rsc"
+                return resp
+            uri = u.path.removeprefix("/study")
+            api.requests.append(dict(t=time.monotonic(), type="about", identifier=uri, lang=q.get("lang", [None])[0],
+                                     ua=request.headers.get("User-Agent", ""), url=request.url))
+            resp.status_code = api.fail.get(("about", uri), 200 if uri in api.world.about else 404)
+            resp.headers["Content-Type"] = "text/x-component" if resp.status_code == 200 else "text/plain"
+            resp._content = api.world.about.get(uri, "").encode("utf-8")
+            return resp
+
         def send(adapter, request, **kwargs):
             u = urlparse(request.url)
             if u.hostname != MUSIC_HOST:
                 return api._orig(adapter, request, **kwargs)
-            q = parse_qs(u.query)
+            q = parse_qs(u.query, keep_blank_values=True)
+            if u.path.startswith("/study/"):
+                return study_page(request, u, q)
             typ = q.get("type", [""])[0]
             ident = unquote(q.get("identifier", [""])[0]) if "identifier" in q else ""
             lang = q.get("lang", [None])[0]

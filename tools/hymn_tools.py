@@ -27,6 +27,7 @@ SEARCH_NOT_AVAILABLE = (
     "run_hymns_pipeline.py). get_hymn and the other tools are unaffected."
 )
 DEFAULT_ALPHA = 0.4
+DEFAULT_QUERY_PROPERTIES = ["title", "lyrics", "topics"]
 # How far below its arrangement a congregational version may rank and still be moved up to just above it. Search
 # reads this many results past the requested page, so every page sees the same order.
 REORDER_WINDOW = 20
@@ -69,6 +70,9 @@ class HymnStore:
             out["notes"] = notes
         out.update(credits=json.loads(r["credits_json"]), tune=r["tune"], scriptures=json.loads(r["scriptures_json"]),
                    media=json.loads(r["media_json"]))
+        about = r.get("about_json")     # a hymns.db built before these pages were read has no such column
+        if about:
+            out["about"] = json.loads(about)
         if r["arrangement_of_book"]:
             of = self.db.select_one("SELECT book_slug, number, title FROM hymn WHERE book_slug = ? AND number = ?",
                                     (r["arrangement_of_book"], r["arrangement_of_number"]))
@@ -98,7 +102,9 @@ class HymnStore:
                 out.append(dict(item, refs=[format_reference(cite, chapter)], whole_chapter=True))
                 continue
             spans = sorted({(x["verse_start"], x["verse_end"]) for x in links})
-            refs = [format_reference(cite, chapter, max(a, lo), min(b, hi)) for a, b in spans if a <= hi and b >= lo]
+            # two links that overlap may cover the same of the verses asked for: named once
+            refs = list(dict.fromkeys(format_reference(cite, chapter, max(a, lo), min(b, hi))
+                                      for a, b in spans if a <= hi and b >= lo))
             if refs:
                 out.append(dict(item, refs=refs))
         return out
@@ -166,12 +172,14 @@ def page(objects: list, offset: int, limit: int) -> list:
     return congregational_first(objects[:offset + limit + REORDER_WINDOW])[offset:offset + limit]
 
 
-def _format(props: dict, query: str, relevance=None, score_type=None) -> dict:
+def _format(props: dict, query: str, relevance=None, score_type=None, show_about=False) -> dict:
     stanza = best_stanza(query, json.loads(props["stanzas_json"]))
     row = {"book": props["book"], "number": props["number"], "title": props["title"], "section": props["section"],
            "topics": list(props.get("topics") or []), "snippet": stanza["text"] if stanza else ""}
     if stanza:      # a hymn without stanzas (a piano piece) has no stanza key
         row["stanza"] = {k: v for k, v in stanza.items() if k != "text"}
+    if show_about and props.get("about"):
+        row["about"] = best_stanza(query, [{"text": p} for p in props["about"].split("\n")])["text"]
     if relevance is not None:
         row["relevance"] = relevance
     if score_type is not None:
@@ -215,7 +223,8 @@ def search(client, query: str, *, book=None, topic=None, section=None, alpha=Non
             logger.warning("Embedding server unavailable for hymn search (falling back to bm25): %s", e)
             alpha, search_mode = 0.0, "keyword_only_embedding_unavailable"
     window = dict(limit=offset + limit + REORDER_WINDOW, filters=weaviate_filter)
-    keyword = dict(query_properties=query_properties) if query_properties else {}
+    keyword = dict(query_properties=query_properties or DEFAULT_QUERY_PROPERTIES)
+    show_about = "about" in (query_properties or [])
     if alpha == 1.0:
         result = col.query.near_vector(near_vector=query_vector, target_vector="default",
                                        return_metadata=MetadataQuery(certainty=True), **window)
@@ -230,7 +239,8 @@ def search(client, query: str, *, book=None, topic=None, section=None, alpha=Non
     objects = page(result.objects, offset, limit)
     if not objects:
         return "No results found."
-    results = [_format(o.properties, query, relevance=score[1](o.metadata), score_type=score[0]) for o in objects]
+    results = [_format(o.properties, query, relevance=score[1](o.metadata), score_type=score[0],
+                       show_about=show_about) for o in objects]
     return _envelope(search_mode, results, total, offset)
 
 

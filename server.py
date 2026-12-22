@@ -517,6 +517,7 @@ async def search(
     to find which chapter is about a topic.
     Use collection='hymns' to find a hymn by a line of its words, its title or a topic
     (Hymns for Home and Church, Hymns, Children's Songbook); each result shows the best-matching stanza.
+    To find a hymn by its story, author or meaning ("written by a blind woman"), add query_properties=["about"].
 
     Talk results carry title, preview, kicker, topics, stories and content_type (each when known), no snippet.
     The title, preview, kicker and topics may be generated (written by a model, not the Church): each is then
@@ -550,6 +551,9 @@ async def search(
             ["stories"] (generated story labels) or ["likely_questions"] (generated questions the
             paragraph answers; not returned); talks also have "search_terms" (not returned). Default search
             barely weighs these fields, so name them when that is what you are looking for.
+            hymns: "title", "lyrics" and "topics" by default; ["about"] searches how a hymn came to be, its authors
+            and its principles instead (Hymns for Home and Church only; each result then carries the best-matching
+            paragraph as about).
         offset: Number of results to skip for pagination (default 0).
         sort_by: Sort order for browse path only — 'date_desc' (newest first) or 'date_asc' (oldest first).
         results_per_talk: Max passages per talk when group_by_talk=True (default 3, max 10).
@@ -1216,7 +1220,7 @@ async def get_verse(
             main verse before any bracket ("Moses 6:21 (21–68)" is Moses 6:21); Moses refs on other verses are not
             followed.
 
-    When hymns link the verses (standard numbering only), hymns lists them: each hymn's book, number and
+    When hymns link the verses (in JST numbering, the JST verses), hymns lists them: each hymn's book, number and
     title, refs (the linked verses among those asked for, e.g. ["Isa. 60:1–3"]) and whole_chapter: true when the
     hymn links the whole chapter.
 
@@ -1360,7 +1364,8 @@ async def get_hymn(
     ctx: Context = None,
 ) -> str:
     """Return a hymn from Hymns for Home and Church, Hymns (1985) or the Children's Songbook: its words, topics,
-    credits, tune, scripture references and media links. No embedding needed.
+    credits, tune, scripture references and media links, and for Hymns for Home and Church the Church's "About the
+    Hymns" study page. No embedding needed.
 
     Look a hymn up by number (with or without the book) or by its whole title (capitals and the apostrophe style
     are ignored). When several hymns match (#2 is in two books; two hymns share a title), returns their list.
@@ -1373,8 +1378,10 @@ async def get_hymn(
 
     Returns JSON {book, number, title, slug, lang, section, topics, stanzas: [{type, number?, text}], notes?, credits,
     tune, scriptures: [{link_url, link_text, reference, book, chapter, verse_start, verse_end} | {..., whole_chapter}
-    | {link_url, link_text, unresolved}], media: [{type, url}], arrangement_of?, arrangements?}, or
-    {matches: [{book, number, title}]}. scriptures[].reference reads with get_verse.
+    | {link_url, link_text, unresolved}], media: [{type, url}], about?, arrangement_of?, arrangements?}, or
+    {matches: [{book, number, title}]}. scriptures[].reference reads with get_verse; from_about: true marks one that
+    only the study page lists, not the hymnbook. about: {url, byline?, background (how the hymn came to be, what it
+    means), principles, questions, study_guides: [{title, url}], family_activities, music_helps?}, lists of paragraphs.
     """
     app: AppContext = ctx.lifespan_context["app"]
     if app.hymns is None:

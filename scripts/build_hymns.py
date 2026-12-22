@@ -5,8 +5,10 @@
   --scripture-db PATH   the built scripture.db the links are resolved against (default $SCI_DB_DIR/scripture.db)
 
 One record per (book, number) each book's stored songBookData lists, from its songsFilteredList entry (number,
-section, tags) and its song record (title, stanzas, notes, credits, tune, media, scripture links). Fails, naming
-them, when a listed song has no listing entry or no song record, so a build never leaves a listed song out.
+section, tags) and its song record (title, stanzas, notes, credits, tune, media, scripture links), and the "About the
+Hymns" page the record links, when it links one (extractors/hymn_about.py). The scriptures the page lists join the
+record's own, marked from_about, less those the record has already. Fails, naming them, when a listed song has no
+listing entry, no song record or no stored page, so a build never leaves a listed song or its page out.
 Otherwise drops and recreates the normalized tables in ONE transaction; the raw layer is never touched.
 
 Scripture links (`/scriptures/<volume>/<book>/<chapter>[?id=p1-p3,p7]`) become references in get_verse's form
@@ -29,6 +31,9 @@ if ROOT not in sys.path:
 
 from config.hymn_books import ARRANGEMENT_BOOK, ARRANGEMENT_SUFFIXES, BOOKS, LANG  # noqa: E402
 from db import HYMNS_DB_PATH, SCRIPTURE_DB_PATH  # noqa: E402
+from extractors import hymn_about  # noqa: E402
+from utils import study_pages  # noqa: E402
+from utils.raw_store import RawStore  # noqa: E402
 from utils.scripture_links import Scriptures, ScripturesError  # noqa: E402
 
 SCHEMA = os.path.join(ROOT, "db", "hymns_schema.sql")
@@ -67,14 +72,25 @@ def note_text(body: str) -> str:
 # ---------------------------------------------------------------------------
 
 def read_raw(conn):
-    """{book: [(slug, number)]}, {book: {(slug, number): listing entry}}, {slug: song record}; raises BuildError
-    when a book's lists are not stored, or a listed song has no listing entry or no song record."""
-    def latest(endpoint, identifier):
-        row = conn.execute("SELECT json FROM raw_latest WHERE endpoint = ? AND identifier = ? AND lang = ?",
-                           (endpoint, identifier, LANG)).fetchone()
-        return json.loads(row[0]) if row else None
+    """{book: [(slug, number)]}, {book: {(slug, number): listing entry}}, {slug: song record},
+    {slug: its "About the Hymns" page, parsed, if it links one}; raises BuildError when a book's lists are not stored,
+    or a listed song has no listing entry, no song record, or a page that is not stored or cannot be read."""
+    raw = RawStore(conn, LANG)
 
-    lists, listings, songs, problems = {}, {}, {}, []
+    def latest(endpoint, identifier):
+        text = raw.latest(endpoint, identifier)
+        return json.loads(text) if text else None
+
+    def about_page(song):
+        uri = hymn_about.page_uri(song)
+        if uri is None:
+            return None
+        text = raw.latest("about", uri)
+        if text is None:
+            raise hymn_about.AboutError(f"no stored page {uri}")
+        return hymn_about.parse(uri, study_pages.read(uri, text)["body"])
+
+    lists, listings, songs, abouts, problems = {}, {}, {}, {}, []
     for book in BOOKS:
         data = latest("songBookData", book)
         if data is None:
@@ -100,10 +116,14 @@ def read_raw(conn):
             problems += [f"{b} #{n} ({s}): no stored song record" for b in BOOKS for s, n in lists[b] if s == slug]
         else:
             songs[slug] = record["data"]
+            try:
+                abouts[slug] = about_page(record["data"])
+            except (hymn_about.AboutError, study_pages.PageError) as e:
+                problems.append(f"{slug}: {e}")
     if problems:
         raise BuildError(f"{len(problems)} listed song(s) cannot be built (run scripts/fetch_hymns.py): "
                          + "; ".join(problems))
-    return lists, listings, songs
+    return lists, listings, songs, abouts
 
 
 def arrangements(entries: list[dict]) -> dict:
@@ -125,20 +145,28 @@ def arrangements(entries: list[dict]) -> dict:
 # Building
 # ---------------------------------------------------------------------------
 
-def hymn_row(book: str, number: str, slug: str, entry: dict, song: dict, scriptures: Scriptures):
+def hymn_row(book: str, number: str, slug: str, entry: dict, song: dict, scriptures: Scriptures, about: dict = None):
     """(hymn column values, scripture items)."""
     stanzas = [{"type": v["verseType"], **({"number": v.get("verseNumber")} if v["verseType"] == "Verse" else {}),
                 "text": "\n".join(paragraphs(v["verseBody"]))}
                for v in song["verses"] if v["verseType"] != "Instructions"]
-    notes = [note_text(v["verseBody"]) for v in song["verses"] if v["verseType"] == "Instructions"]
+    notes = [text for v in song["verses"] if v["verseType"] == "Instructions"
+             and (text := note_text(hymn_about.without_link(v["verseBody"])))]
     items = [dict(link_url=link["linkUrl"], link_text=plain(link["linkText"]), **ref)
              for link in song["scriptures"] for ref in scriptures.resolve(link["linkUrl"])]
+    about = dict(about or {})
+    have = {x.get("reference") for x in items}
+    for link in about.pop("scriptures", []):
+        for ref in scriptures.resolve(link["link_url"]):
+            if "unresolved" in ref or ref["reference"] not in have:
+                items.append(dict(link, **ref, from_about=True))
+                have.add(ref.get("reference"))
     row = dict(book_slug=book, number=number, slug=slug, lang=LANG, title=plain(song["title"]),
                section=entry["bookSectionTitle"], tune=song["tunes"][0]["name"] if song["tunes"] else None,
                topics_json=_json(entry["tags"]), stanzas_json=_json(stanzas), notes_json=_json(notes),
                credits_json=_json(paragraphs(song["fullCreditsText"])),
                media_json=_json([{"type": a["assetType"], "url": a["distributionUrl"]} for a in song["assets"]]),
-               scriptures_json=_json(items))
+               scriptures_json=_json(items), about_json=_json(about) if about else None)
     return row, items
 
 
@@ -165,7 +193,7 @@ def build(db_path: str, scripture_path: str) -> int:
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'raw_latest'").fetchone():
             raise BuildError(f"{db_path} has no raw layer; run scripts/fetch_hymns.py first")
-        lists, listings, songs = read_raw(conn)
+        lists, listings, songs, abouts = read_raw(conn)
         scriptures = Scriptures(scripture_path)
         arranged = arrangements([listings[ARRANGEMENT_BOOK][k] for k in lists[ARRANGEMENT_BOOK]])
 
@@ -178,7 +206,8 @@ def build(db_path: str, scripture_path: str) -> int:
             report = []
             for book in BOOKS:
                 for slug, number in lists[book]:
-                    row, items = hymn_row(book, number, slug, listings[book][(slug, number)], songs[slug], scriptures)
+                    row, items = hymn_row(book, number, slug, listings[book][(slug, number)], songs[slug], scriptures,
+                                          abouts[slug])
                     if book == ARRANGEMENT_BOOK and number in arranged:
                         row.update(arrangement_of_book=book, arrangement_of_number=arranged[number])
                     hymn_id = conn.execute(f"INSERT INTO hymn ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
@@ -208,7 +237,8 @@ def build(db_path: str, scripture_path: str) -> int:
         if scriptures is not None:
             scriptures.close()
     print("build ok: " + ", ".join(f"{b}={len(lists[b])}" for b in BOOKS)
-          + f"; links: {links} resolved, {unresolved} unresolved; arrangements: {len(arranged)}")
+          + f"; links: {links} resolved, {unresolved} unresolved; arrangements: {len(arranged)}"
+          + f"; \"About the Hymns\" pages: {sum(a is not None for a in abouts.values())}")
     for line in report[:SAMPLE]:
         print(f"  unresolved: {line}")
     if len(report) > SAMPLE:
