@@ -57,3 +57,15 @@ args = { query = "Though this story is just a fantasy, it contains the start of 
 checks = [
   { type = "in_top", path = "results", key = "talk_id", value = "talk_1317", k = 1, contains = { snippet = "it contains the germ of a great possibility" } },
 ]
+
+# Issue #60: the same talk, quoted exactly, with results grouped by talk.
+[[scenario]]
+id = "experience.quote_grouped_by_talk"
+tool = "search"
+source = "issue #60: sentence of core talk 1317 (Sterling W. Sill, April 1964); no other talk has it"
+known_fail = "issue #60's fix is not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "While this story is only a fantasy, it contains the germ of a great possibility.", collection = "paragraphs", group_by_talk = true, limit = 5 }
+checks = [
+  { type = "in_top", path = "groups", key = "talk_id", value = "talk_1317", k = 1 },
+]
