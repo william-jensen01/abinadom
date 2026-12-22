@@ -70,7 +70,9 @@ Traps that the descriptions do not spell out:
   before attributing anything, and before reporting a browse `total` as one person's count.
 - `sort_by` works only with an empty query; with a query it is ignored. `group_by_talk` needs a query, works only on
   `paragraphs`, and ranks talks by their best paragraph; `alpha` works as in an ungrouped search. `limit`, `offset` and
-  `has_more` then count talks, but `total` counts paragraphs.
+  `has_more` then count talks, but `total` counts paragraphs. `has_more: false` does not
+  mean you have seen every talk on the subject: the grouping stops after 300 passages. Narrow by year or speaker to
+  reach more.
 - With the default hybrid search, `relevance` ranks hits within one call and cannot be compared between calls. With
   `alpha=1.0` it is a vector certainty, which can be compared across calls with the same query. A `paragraphs` hit
   with `score_type` "quote_match" holds the query's words in order, or most of them: its `relevance` is that share. Even 1.0

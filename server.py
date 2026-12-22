@@ -133,7 +133,8 @@ _SORT_PROP = {
 }
 
 # Weaviate can't group a keyword or hybrid search by talk_id, so search ranks this many paragraphs and groups them here.
-# The size is the same for every page: hybrid scores depend on it, so a varying one would reorder talks between pages.
+# The size is the same for every page because hybrid scores depend on it: a varying one would itself reorder talks. That
+# doesn't promise identical pages: a talk can still repeat or go missing if Weaviate ranks the same query differently.
 GROUPED_PARAGRAPHS = 300
 
 CONTENT_TYPES = ("sermon", "brief_remarks", "report", "read_for_speaker", "prayer", "sustaining", "other")

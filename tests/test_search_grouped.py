@@ -24,15 +24,16 @@ def _at(cosine: float) -> list[float]:
 
 @pytest.fixture(scope="module")
 def grouped(weaviate_env):
-    """Returns search(**args) -> result. By meaning the talks rank 1, 2, ... 8, then 1317; only 1317 has the words."""
+    """Returns search(**args) -> result. By meaning the talks rank 1, 2, ... 8, then 1317; only 1317 has the quote, the
+    others share its word "story"."""
     from config.pipeline_config import WEAVIATE_COLLECTION_NAMES
     from loaders.weaviate_loader import WeaviateLoader
 
     client, env = weaviate_env
     WeaviateLoader(client=client, embed_fn=lambda texts: [fake_vector(t) for t in texts])      # adds the properties
     col = client.collections.use(WEAVIATE_COLLECTION_NAMES["paragraphs"])
-    rows = [(CROWDING_TALK, f"Passage {n}.", 0.98 - n / 100) for n in range(4)]
-    rows += [(talk, f"Remarks {talk}.", 0.92 - talk / 100) for talk in OTHER_TALKS]
+    rows = [(CROWDING_TALK, f"Passage {n} of the story.", 0.98 - n / 100) for n in range(4)]
+    rows += [(talk, f"Story {talk}.", 0.92 - talk / 100) for talk in OTHER_TALKS]
     rows += [(QUOTED_TALK, f"We read of a man who found a lamp. {QUOTE}", 0.80), (99, "Unrelated.", -0.9)]
     ids = [col.data.insert({"talk_id": talk, "text": text, "conference_year": 1964 if talk == QUOTED_TALK else 2000 + talk},
                            vector={"default": _at(cosine)}) for talk, text, cosine in rows]
@@ -68,7 +69,7 @@ def test_the_talk_holding_the_quoted_words_comes_first(grouped, args, mode, scor
 def test_alpha_1_ranks_talks_by_meaning_and_one_talk_does_not_crowd_out_the_rest(grouped):
     result = grouped(alpha=1.0, limit=3, results_per_talk=2)
     assert _talks(result) == [1, 2, 3]
-    assert [p["snippet"] for p in result["groups"][0]["paragraphs"]] == ["Passage 0.", "Passage 1."]
+    assert [p["snippet"] for p in result["groups"][0]["paragraphs"]] == ["Passage 0 of the story.", "Passage 1 of the story."]
     assert result["search_mode"] == "vector_grouped"
 
 
@@ -78,5 +79,8 @@ def test_pages_continue_the_ranking_and_has_more_ends_with_the_talks(grouped):
     assert [p["has_more"] for p in pages] == [True, True, False]
 
 
-def test_filters_apply(grouped):
-    assert _talks(grouped(year_from=2003, year_to=2005)) == [3, 4, 5]
+@pytest.mark.parametrize("alpha", [0.0, 0.7, 1.0])
+def test_filters_apply_and_total_counts_the_paragraphs_they_keep(grouped, alpha):
+    result = grouped(alpha=alpha, year_from=2001, year_to=2003)
+    assert sorted(_talks(result)) == [1, 2, 3]
+    assert result["total"] == 6     # talk 1 has four paragraphs, talks 2 and 3 one each
