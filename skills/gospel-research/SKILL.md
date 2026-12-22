@@ -71,7 +71,8 @@ Traps that the descriptions do not spell out:
 - `sort_by` works only with an empty query; with a query it is ignored. `group_by_talk` needs a query, works only on
   `paragraphs`, and ranks by meaning alone (alpha does not apply), so it suits themes, not exact words or names.
 - With the default hybrid search, `relevance` ranks hits within one call and cannot be compared between calls. With
-  `alpha=1.0` it is a vector certainty, which can be compared across calls with the same query.
+  `alpha=1.0` it is a vector certainty, which can be compared across calls with the same query. A `paragraphs` hit
+  with `score_type` "quote_match" holds the query's words in order, or most of them: its `relevance` is that share.
 - If `search_mode` says the embedding service is unavailable, results are keyword-only: tell the user, and expect
   weaker results for ideas phrased differently from the talks.
 

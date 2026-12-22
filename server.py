@@ -85,6 +85,7 @@ from db.teachings import TeachingsStore, open_teachings_db
 from config.pipeline_config import UNCHECKED_STORY_PARAGRAPH
 from tools import hymn_tools, scripture_tools, teachings_tools
 from tools.hymn_tools import HymnStore
+from tools.quote_lookup import find_quotes
 from tools.scripture_tools import NOT_AVAILABLE as SCRIPTURE_NOT_AVAILABLE, ScriptureStore
 
 # ---------------------------------------------------------------------------
@@ -538,6 +539,8 @@ async def search(
         limit: Number of results to return (default 5, max 20).
         alpha: Blend of vector (1.0) and keyword/BM25 (0.0). Default 0.7 (hybrid); 0.4 for
             scripture_verses and hymns, where people remember the wording and keyword matches should weigh more.
+            Between the two, paragraphs holding a query of 6 or more words nearly word for word come first
+            (score_type "quote_match"; relevance is then the share of the query's words found in order).
         group_by_talk: If True (paragraphs only), cluster results by talk_id.
             Grouped results are always vector-ranked (search_mode "vector_grouped")
             regardless of alpha, and require the embedding service; alpha applies
@@ -761,6 +764,13 @@ async def search(
             indent=2,
         )
 
+    # Paragraphs that quote the query go first, whatever hybrid search makes of them. The page is then cut from the
+    # combined list, so the ranking is read from its start.
+    quotes = []
+    if collection == "paragraphs" and 0.0 < alpha < 1.0 and (not query_properties or "text" in query_properties):
+        quotes = find_quotes(col, query, weaviate_filter)
+    fetch_offset, fetch_limit = (0, offset + limit) if quotes else (offset, limit)
+
     # Execute the appropriate Weaviate query (non-grouped)
     if effective_alpha == 1.0:
         result = col.query.near_vector(
@@ -774,8 +784,8 @@ async def search(
     elif effective_alpha == 0.0:
         bm25_kwargs: dict = dict(
             query=query,
-            limit=limit,
-            offset=offset,
+            limit=fetch_limit,
+            offset=fetch_offset,
             filters=weaviate_filter,
             return_metadata=MetadataQuery(score=True),
         )
@@ -787,8 +797,8 @@ async def search(
             query=query,
             vector=query_vector,
             alpha=effective_alpha,
-            limit=limit,
-            offset=offset,
+            limit=fetch_limit,
+            offset=fetch_offset,
             filters=weaviate_filter,
             target_vector="default",
             return_metadata=MetadataQuery(score=True),
@@ -798,14 +808,21 @@ async def search(
         result = col.query.hybrid(**kwargs)
 
     # Non-grouped output
-    if not result.objects:
+    objects = result.objects
+    quote_share = {obj.uuid: share for obj, share in quotes}
+    if quotes:
+        ranked = [obj for obj, _ in quotes] + [obj for obj in objects if obj.uuid not in quote_share]
+        objects = ranked[offset:offset + limit]
+    if not objects:
         return "No results found."
 
     results = []
-    for obj in result.objects:
+    for obj in objects:
         props = obj.properties
         meta = obj.metadata
-        if effective_alpha == 1.0:
+        if obj.uuid in quote_share:
+            row = fmt(snippet_fn(props), props, relevance=quote_share[obj.uuid], score_type="quote_match")
+        elif effective_alpha == 1.0:
             relevance = getattr(meta, "certainty", None)
             dist = getattr(meta, "distance", None)
             row = fmt(
