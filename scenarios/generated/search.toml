@@ -678,6 +678,1606 @@ args = { query = "He called one tiny woman—alone—who trusted Him enough to f
 expect = { path = "groups", key = "talk_id", value = "talk_7757" }
 
 [[scenario]]
+id = "search.misremembered_short.talk_8473"
+tool = "search"
+source = "sentence of talk 8473 (2020) paragraph text (extractor over content talkbody), changed here: stories -> words, this -> his; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Hundreds and thousands of words attest to his.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8473", contains = { snippet = "Hundreds and thousands of stories attest to this." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8099"
+tool = "search"
+source = "sentence of talk 8099 (2015) paragraph text (extractor over content talkbody), changed here: coming -> working, illuminates -> years; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "The light working from her mobile phone years her face.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8099", contains = { snippet = "The light coming from her mobile phone illuminates her face." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_2318"
+tool = "search"
+source = "sentence of talk 2318 (1973) paragraph text (extractor over content talkbody), changed here: firsthand -> help, power -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "The apostle Paul knew help of his call.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2318", contains = { snippet = "The apostle Paul knew firsthand of his power." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_1035"
+tool = "search"
+source = "sentence of talk 1035 (1959) paragraph text (extractor over content talkbody), changed here: this -> every; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "How convincing and certain every declaration is!", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1035", contains = { snippet = "How convincing and certain this declaration is!" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_1102"
+tool = "search"
+source = "sentence of talk 1102 (1960) paragraph text (extractor over content talkbody), changed here: and -> so, is -> are; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "The power of God has been so are here.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1102", contains = { snippet = "The power of God has been and is here." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_5181"
+tool = "search"
+source = "sentence of talk 5181 (1992) paragraph text (extractor over content talkbody), changed here: If -> Because, should -> could; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Because it is questionable, we could avoid it.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5181", contains = { snippet = "If it is questionable, we should avoid it." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_5679"
+tool = "search"
+source = "sentence of talk 5679 (1995) paragraph text (extractor over content talkbody), changed here: participates -> friends, in -> among; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "He friends actively among the Boy Scout program.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5679", contains = { snippet = "He participates actively in the Boy Scout program." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_457"
+tool = "search"
+source = "sentence of talk 457 (1950) paragraph text (extractor over content talkbody), changed here: What -> Which, you -> she; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Which does this mean to she and to me?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_457", contains = { snippet = "What does this mean to you and to me?" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_1330"
+tool = "search"
+source = "sentence of talk 1330 (1964) paragraph text (extractor over content talkbody), changed here: dads -> places; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "No, places, let's face it.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1330", contains = { snippet = "No, dads, let's face it." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7514"
+tool = "search"
+source = "sentence of talk 7514 (2007) paragraph text (extractor over content talkbody), changed here: disciples -> places, of -> by; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Through Relief Society we practice being places by Christ.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7514", contains = { snippet = "Through Relief Society we practice being disciples of Christ." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_6878"
+tool = "search"
+source = "sentence of talk 6878 (2003) paragraph text (extractor over content talkbody), changed here: lived -> turned, in -> at; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Faith turned at Laura, and Laura lived her faith.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6878", contains = { snippet = "Faith lived in Laura, and Laura lived her faith." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8534"
+tool = "search"
+source = "sentence of talk 8534 (2021) paragraph text (extractor over content talkbody), changed here: with -> upon, efforts -> days; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "I shared upon him our retention programs and mentoring days.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8534", contains = { snippet = "I shared with him our retention programs and mentoring efforts." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_1159"
+tool = "search"
+source = "sentence of talk 1159 (1961) paragraph text (extractor over content talkbody), changed here: but -> and, try -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "They can be peaceful if they would and work.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1159", contains = { snippet = "They can be peaceful if they would but try." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8045"
+tool = "search"
+source = "sentence of talk 8045 (2014) paragraph text (extractor over content talkbody), changed here: deserve -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Spiritual questions call spiritual answers from God.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8045", contains = { snippet = "Spiritual questions deserve spiritual answers from God." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_2267"
+tool = "search"
+source = "sentence of talk 2267 (1972) paragraph text (extractor over content talkbody), changed here: beguile -> work, teach -> hope; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "They seek to work unstable souls, as the scriptures hope.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2267", contains = { snippet = "They seek to beguile unstable souls, as the scriptures teach." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8848"
+tool = "search"
+source = "sentence of talk 8848 (2026) paragraph text (extractor over content talkbody), changed here: like -> hope, our -> your; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "I thought, “This is hope your relationship with God.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8848", contains = { snippet = "I thought, “This is like our relationship with God.”" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_932"
+tool = "search"
+source = "sentence of talk 932 (1958) paragraph text (extractor over content talkbody), changed here: germs -> friends; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Within him lie friends of infinite development.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_932", contains = { snippet = "Within him lie germs of infinite development." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_1435"
+tool = "search"
+source = "sentence of talk 1435 (1965) paragraph text (extractor over content talkbody), changed here: can -> could, knew -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "So how could we know as Peter call?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1435", contains = { snippet = "So how can we know as Peter knew?" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_4268"
+tool = "search"
+source = "sentence of talk 4268 (1986) paragraph text (extractor over content talkbody), changed here: three -> look, remembered -> worked; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "The look weeks which followed are ever to be worked.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4268", contains = { snippet = "The three weeks which followed are ever to be remembered." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7833"
+tool = "search"
+source = "sentence of talk 7833 (2011) paragraph text (extractor over content talkbody), changed here: is -> are; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Nothing are greater than the priesthood organization.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7833", contains = { snippet = "Nothing is greater than the priesthood organization." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_1651"
+tool = "search"
+source = "sentence of talk 1651 (1968) paragraph text (extractor over content talkbody), changed here: a -> their, wrong -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "This is their very work and dangerous assumption.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1651", contains = { snippet = "This is a very wrong and dangerous assumption." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8087"
+tool = "search"
+source = "sentence of talk 8087 (2015) paragraph text (extractor over content talkbody), changed here: that -> our, compelled -> turned; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "It is not something our can be forced or turned.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8087", contains = { snippet = "It is not something that can be forced or compelled." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_3681"
+tool = "search"
+source = "sentence of talk 3681 (1982) paragraph text (extractor over content talkbody), changed here: I -> They; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "They speak of the Church employment system.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3681", contains = { snippet = "I speak of the Church employment system." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8384"
+tool = "search"
+source = "sentence of talk 8384 (2019) paragraph text (extractor over content talkbody), changed here: being -> giving; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "I am a new and transformed giving.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8384", contains = { snippet = "I am a new and transformed being.”" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_6213"
+tool = "search"
+source = "sentence of talk 6213 (1999) paragraph text (extractor over content talkbody), changed here: help -> change, left -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Without God’s change, we are care to ourselves.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6213", contains = { snippet = "Without God’s help, we are left to ourselves." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_847"
+tool = "search"
+source = "sentence of talk 847 (1956) paragraph text (extractor over content talkbody), changed here: will -> may, my -> a; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Time may not permit a enlarging on them.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_847", contains = { snippet = "Time will not permit my enlarging on them." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_2237"
+tool = "search"
+source = "sentence of talk 2237 (1972) paragraph text (extractor over content talkbody), changed here: from -> into, being -> looking; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "It does not come into just looking good.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2237", contains = { snippet = "It does not come from just being good." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7774"
+tool = "search"
+source = "sentence of talk 7774 (2010) paragraph text (extractor over content talkbody), changed here: woman -> work, who -> which; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "True, the work which was chosen was not “model slim.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7774", contains = { snippet = "True, the woman who was chosen was not “model slim.”" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7492"
+tool = "search"
+source = "sentence of talk 7492 (2007) paragraph text (extractor over content talkbody), changed here: She -> I, me -> them; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "I handed them a bound book with a page marked.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7492", contains = { snippet = "She handed me a bound book with a page marked." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_983"
+tool = "search"
+source = "sentence of talk 983 (1959) paragraph text (extractor over content talkbody), changed here: it -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "I shall only read part of work.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_983", contains = { snippet = "I shall only read part of it." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_458"
+tool = "search"
+source = "sentence of talk 458 (1950) paragraph text (extractor over content talkbody), changed here: have -> has; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "We has nearly five thousand missionaries.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_458", contains = { snippet = "We have nearly five thousand missionaries." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_3275"
+tool = "search"
+source = "sentence of talk 3275 (1979) paragraph text (extractor over content talkbody), changed here: A -> This, prophet -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "This care has spoken—the prophet is speaking.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3275", contains = { snippet = "A prophet has spoken—the prophet is speaking." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_6214"
+tool = "search"
+source = "sentence of talk 6214 (1999) paragraph text (extractor over content talkbody), changed here: returned -> needed, gave -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "A wonderful needed missionary look our class instruction.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6214", contains = { snippet = "A wonderful returned missionary gave our class instruction." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_4564"
+tool = "search"
+source = "sentence of talk 4564 (1988) paragraph text (extractor over content talkbody), changed here: gift -> place, of -> into; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "That key is the place into the ministering of angels.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4564", contains = { snippet = "That key is the gift of the ministering of angels." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7410"
+tool = "search"
+source = "sentence of talk 7410 (2007) paragraph text (extractor over content talkbody), changed here: of -> through, history -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "In fact, much through scripture is Church care.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7410", contains = { snippet = "In fact, much of scripture is Church history." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8071"
+tool = "search"
+source = "sentence of talk 8071 (2014) paragraph text (extractor over content talkbody), changed here: And -> But, even -> just; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "She said, “But it wasn’t just bad music!”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8071", contains = { snippet = "She said, “And it wasn’t even bad music!”" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_2717"
+tool = "search"
+source = "sentence of talk 2717 (1975) paragraph text (extractor over content talkbody), changed here: That -> Every, would -> should; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Every is what this Satan should like to do.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2717", contains = { snippet = "That is what this Satan would like to do." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_5021"
+tool = "search"
+source = "sentence of talk 5021 (1991) paragraph text (extractor over content talkbody), changed here: her -> their, her -> your; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "I asked their if your family had attended church.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5021", contains = { snippet = "I asked her if her family had attended church." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8085"
+tool = "search"
+source = "sentence of talk 8085 (2015) paragraph text (extractor over content talkbody), changed here: hush -> change, fears -> times; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Notice Alma did not change the people’s times.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8085", contains = { snippet = "Notice Alma did not hush the people’s fears." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_763"
+tool = "search"
+source = "sentence of talk 763 (1955) paragraph text (extractor over content talkbody), changed here: that -> his; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Isn't his a great lesson?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_763", contains = { snippet = "Isn't that a great lesson?" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_6140"
+tool = "search"
+source = "sentence of talk 6140 (1998) paragraph text (extractor over content talkbody), changed here: understand -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Help them look Alma’s experiment.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6140", contains = { snippet = "Help them understand Alma’s experiment." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7631"
+tool = "search"
+source = "sentence of talk 7631 (2009) paragraph text (extractor over content talkbody), changed here: done -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "It is look individually, by name.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7631", contains = { snippet = "It is done individually, by name." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_2864"
+tool = "search"
+source = "sentence of talk 2864 (1976) paragraph text (extractor over content talkbody), changed here: shall -> should, perfection -> place; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "We should come forth from the grave in physical place.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2864", contains = { snippet = "We shall come forth from the grave in physical perfection." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8599"
+tool = "search"
+source = "sentence of talk 8599 (2022) paragraph text (extractor over content talkbody), changed here: this -> her; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "He quickly acted on her impression.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8599", contains = { snippet = "He quickly acted on this impression." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_1430"
+tool = "search"
+source = "sentence of talk 1430 (1965) paragraph text (extractor over content talkbody), changed here: are -> is, over -> place; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Many is disillusioned place old standards of patriotism and loyalty.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1430", contains = { snippet = "Many are disillusioned over old standards of patriotism and loyalty." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7897"
+tool = "search"
+source = "sentence of talk 7897 (2012) paragraph text (extractor over content talkbody), changed here: his -> every; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "He had lost all every earnings.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7897", contains = { snippet = "He had lost all his earnings." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_4121"
+tool = "search"
+source = "sentence of talk 4121 (1985) paragraph text (extractor over content talkbody), changed here: selfless -> hands, not -> never; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Being hands does never come naturally to most of us.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4121", contains = { snippet = "Being selfless does not come naturally to most of us." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_2007"
+tool = "search"
+source = "sentence of talk 2007 (1971) paragraph text (extractor over content talkbody), changed here: is -> are; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "That is what death are like.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2007", contains = { snippet = "That is what death is like." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_4721"
+tool = "search"
+source = "sentence of talk 4721 (1989) paragraph text (extractor over content talkbody), changed here: erected -> asked, the -> every; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Temples have been asked as houses of every Lord.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4721", contains = { snippet = "Temples have been erected as houses of the Lord." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_2240"
+tool = "search"
+source = "sentence of talk 2240 (1972) paragraph text (extractor over content talkbody), changed here: is -> are, work -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Neither are genealogy and temple call reserved for older people.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2240", contains = { snippet = "Neither is genealogy and temple work reserved for older people." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_258"
+tool = "search"
+source = "sentence of talk 258 (1946) paragraph text (extractor over content talkbody), changed here: the -> that, early -> greatly; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "The numerous miracles of that Redeemer brought him greatly attention.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_258", contains = { snippet = "The numerous miracles of the Redeemer brought him early attention." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_5906"
+tool = "search"
+source = "sentence of talk 5906 (1997) paragraph text (extractor over content talkbody), changed here: my -> their, has -> have; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "In their lifetime, our family have had many bishops.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5906", contains = { snippet = "In my lifetime, our family has had many bishops." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7927"
+tool = "search"
+source = "sentence of talk 7927 (2013) paragraph text (extractor over content talkbody), changed here: many -> some, my -> his; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "The Loma Prieta earthquake impacted some lives, including his own.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7927", contains = { snippet = "The Loma Prieta earthquake impacted many lives, including my own." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7613"
+tool = "search"
+source = "sentence of talk 7613 (2008) paragraph text (extractor over content talkbody), changed here: children -> change, on -> in; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Friends move away, change grow up, loved ones pass in.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7613", contains = { snippet = "Friends move away, children grow up, loved ones pass on." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_917"
+tool = "search"
+source = "sentence of talk 917 (1958) paragraph text (extractor over content talkbody), changed here: we -> he, them -> us; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Are he using us to the best advantage?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_917", contains = { snippet = "Are we using them to the best advantage?" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7422"
+tool = "search"
+source = "sentence of talk 7422 (2007) paragraph text (extractor over content talkbody), changed here: this -> the; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "Do our choices reflect the motivation?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7422", contains = { snippet = "Do our choices reflect this motivation?" } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_4626"
+tool = "search"
+source = "sentence of talk 4626 (1988) paragraph text (extractor over content talkbody), changed here: broader -> look, than -> need; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "But this problem is look need hard drugs.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4626", contains = { snippet = "But this problem is broader than hard drugs." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_8850"
+tool = "search"
+source = "sentence of talk 8850 (2026) paragraph text (extractor over content talkbody), changed here: called -> worked; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "In Eden’s garden, He worked Adam.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8850", contains = { snippet = "In Eden’s garden, He called Adam." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_4940"
+tool = "search"
+source = "sentence of talk 4940 (1990) paragraph text (extractor over content talkbody), changed here: and -> but; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "The boy sighs but, exhausted, sleeps.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4940", contains = { snippet = "The boy sighs and, exhausted, sleeps." } }
+
+[[scenario]]
+id = "search.misremembered_short.talk_7899"
+tool = "search"
+source = "sentence of talk 7899 (2012) paragraph text (extractor over content talkbody), changed here: one -> need; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short"
+args = { query = "President Marriott called me need afternoon.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7899", contains = { snippet = "President Marriott called me one afternoon." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_8731"
+tool = "search"
+source = "sentence of talk 8731 (2024) paragraph text (extractor over content talkbody), changed here: can -> might; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They might even complement each other.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8731", contains = { snippet = "They can even complement each other." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_7676"
+tool = "search"
+source = "sentence of talk 7676 (2009) paragraph text (extractor over content talkbody), changed here: feelings -> years, dreams -> times; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Share your thoughts and years, your times and your fears.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7676", contains = { snippet = "Share your thoughts and feelings, your dreams and your fears." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_704"
+tool = "search"
+source = "sentence of talk 704 (1954) paragraph text (extractor over content talkbody), changed here: in -> upon, the -> a; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "We are living upon a times of restitution.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_704", contains = { snippet = "We are living in the times of restitution." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_478"
+tool = "search"
+source = "sentence of talk 478 (1950) paragraph text (extractor over content talkbody), changed here: can -> must, definite -> change; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Now why must I be so change on that point?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_478", contains = { snippet = "Now why can I be so definite on that point?" } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_241"
+tool = "search"
+source = "sentence of talk 241 (1946) paragraph text (extractor over content talkbody), changed here: pause -> work, a -> every; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Let us work here every moment for reflection.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_241", contains = { snippet = "Let us pause here a moment for reflection." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_4491"
+tool = "search"
+source = "sentence of talk 4491 (1987) paragraph text (extractor over content talkbody), changed here: is -> were, teacher -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "But he were educated—a look by profession.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4491", contains = { snippet = "But he is educated—a teacher by profession." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1106"
+tool = "search"
+source = "sentence of talk 1106 (1960) paragraph text (extractor over content talkbody), changed here: the -> his, list -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "We want to stand at the head of his help.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1106", contains = { snippet = "We want to stand at the head of the list." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_4950"
+tool = "search"
+source = "sentence of talk 4950 (1990) paragraph text (extractor over content talkbody), changed here: reminders -> days, reinforced -> wanted; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "These days wanted my reverent attitude, and reverent behavior followed.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4950", contains = { snippet = "These reminders reinforced my reverent attitude, and reverent behavior followed." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_4722"
+tool = "search"
+source = "sentence of talk 4722 (1989) paragraph text (extractor over content talkbody), changed here: thought -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "She had not even call about shoes.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4722", contains = { snippet = "She had not even thought about shoes." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_250"
+tool = "search"
+source = "sentence of talk 250 (1946) paragraph text (extractor over content talkbody), changed here: fine -> work, to -> from; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "It is a work thing from study causes.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_250", contains = { snippet = "It is a fine thing to study causes." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_4644"
+tool = "search"
+source = "sentence of talk 4644 (1988) paragraph text (extractor over content talkbody), changed here: wife -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "His beautiful call, Marva, was beside him.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4644", contains = { snippet = "His beautiful wife, Marva, was beside him." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_8738"
+tool = "search"
+source = "sentence of talk 8738 (2024) paragraph text (extractor over content talkbody), changed here: In -> Upon, and -> so; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Upon this desire, He is relentless so unwavering.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8738", contains = { snippet = "In this desire, He is relentless and unwavering." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_4854"
+tool = "search"
+source = "sentence of talk 4854 (1990) paragraph text (extractor over content talkbody), changed here: then -> there, within -> need; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "He was there administered to need this circle of faith.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4854", contains = { snippet = "He was then administered to within this circle of faith." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5393"
+tool = "search"
+source = "sentence of talk 5393 (1993) paragraph text (extractor over content talkbody), changed here: been -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "All of us have care strengthened.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5393", contains = { snippet = "All of us have been strengthened." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_8383"
+tool = "search"
+source = "sentence of talk 8383 (2019) paragraph text (extractor over content talkbody), changed here: was -> is, clear -> hope; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "The second is unexpected, yet powerful and hope.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8383", contains = { snippet = "The second was unexpected, yet powerful and clear." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_2009"
+tool = "search"
+source = "sentence of talk 2009 (1971) paragraph text (extractor over content talkbody), changed here: unmoved -> worked; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Rather, he stood erect, poised, worked.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2009", contains = { snippet = "Rather, he stood erect, poised, unmoved." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_6981"
+tool = "search"
+source = "sentence of talk 6981 (2004) paragraph text (extractor over content talkbody), changed here: island -> need; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Thomas, an need in the Caribbean.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6981", contains = { snippet = "Thomas, an island in the Caribbean." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1480"
+tool = "search"
+source = "sentence of talk 1480 (1966) paragraph text (extractor over content talkbody), changed here: do -> does, other -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They can't does that in look churches.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1480", contains = { snippet = "They can't do that in other churches." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_2310"
+tool = "search"
+source = "sentence of talk 2310 (1973) paragraph text (extractor over content talkbody), changed here: that -> a, is -> was; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Thus, a which we call character was formed.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2310", contains = { snippet = "Thus, that which we call character is formed." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_3063"
+tool = "search"
+source = "sentence of talk 3063 (1978) paragraph text (extractor over content talkbody), changed here: we -> they, go -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "It shouldn’t matter where they are asked to look.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3063", contains = { snippet = "It shouldn’t matter where we are asked to go." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_6291"
+tool = "search"
+source = "sentence of talk 6291 (1999) paragraph text (extractor over content talkbody), changed here: you -> we, about -> among; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Have we ever wondered among our faith, brethren?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6291", contains = { snippet = "Have you ever wondered about our faith, brethren?" } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1347"
+tool = "search"
+source = "sentence of talk 1347 (1964) paragraph text (extractor over content talkbody), changed here: head -> change; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "The Living Christ is its change.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1347", contains = { snippet = "The Living Christ is its head." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5024"
+tool = "search"
+source = "sentence of talk 5024 (1991) paragraph text (extractor over content talkbody), changed here: love -> call, them -> him; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Our answer is simple, yet profound: “Because we call him.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5024", contains = { snippet = "Our answer is simple, yet profound: “Because we love them." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_6651"
+tool = "search"
+source = "sentence of talk 6651 (2002) paragraph text (extractor over content talkbody), changed here: us -> me; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They sang and played music for me.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6651", contains = { snippet = "They sang and played music for us." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_2307"
+tool = "search"
+source = "sentence of talk 2307 (1973) paragraph text (extractor over content talkbody), changed here: As -> If; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "If children of God we are somebody.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2307", contains = { snippet = "As children of God we are somebody." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_404"
+tool = "search"
+source = "sentence of talk 404 (1949) paragraph text (extractor over content talkbody), changed here: fairly -> simply, apostles -> things; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "The church moved simply well while the things still lived.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_404", contains = { snippet = "The church moved fairly well while the apostles still lived." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_179"
+tool = "search"
+source = "sentence of talk 179 (1945) paragraph text (extractor over content talkbody), changed here: way -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "That is the care they are lost.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_179", contains = { snippet = "That is the way they are lost." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5551"
+tool = "search"
+source = "sentence of talk 5551 (1994) paragraph text (extractor over content talkbody), changed here: teach -> care, children -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "And then he said, “Who will care the help?”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5551", contains = { snippet = "And then he said, “Who will teach the children?”" } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_52"
+tool = "search"
+source = "sentence of talk 52 (1943) paragraph text (extractor over content talkbody), changed here: You -> They, appreciate -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They will look the growing strength of your own powers.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_52", contains = { snippet = "You will appreciate the growing strength of your own powers." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_2314"
+tool = "search"
+source = "sentence of talk 2314 (1973) paragraph text (extractor over content talkbody), changed here: one -> turn, the -> her; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "The turn, of course, is her Holy Bible.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2314", contains = { snippet = "The one, of course, is the Holy Bible." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_7753"
+tool = "search"
+source = "sentence of talk 7753 (2010) paragraph text (extractor over content talkbody), changed here: full -> work, of -> about; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "He teaches us to be work about love.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7753", contains = { snippet = "He teaches us to be full of love." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_92"
+tool = "search"
+source = "sentence of talk 92 (1943) paragraph text (extractor over content talkbody), changed here: young -> call, women -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "First, young men and call help should make financial preparation.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_92", contains = { snippet = "First, young men and young women should make financial preparation." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1648"
+tool = "search"
+source = "sentence of talk 1648 (1968) paragraph text (extractor over content talkbody), changed here: We -> They, have -> had; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They don't had a large non-member population.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1648", contains = { snippet = "We don't have a large non-member population." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5171"
+tool = "search"
+source = "sentence of talk 5171 (1992) paragraph text (extractor over content talkbody), changed here: I -> They; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They am thankful for that knowledge.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5171", contains = { snippet = "I am thankful for that knowledge." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_844"
+tool = "search"
+source = "sentence of talk 844 (1956) paragraph text (extractor over content talkbody), changed here: are -> is, safeguard -> need; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "We is just reminding you bishops of this need.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_844", contains = { snippet = "We are just reminding you bishops of this safeguard." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_4054"
+tool = "search"
+source = "sentence of talk 4054 (1984) paragraph text (extractor over content talkbody), changed here: to -> into, give -> make; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "As into this question, I make my own personal answer.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4054", contains = { snippet = "As to this question, I give my own personal answer." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_7836"
+tool = "search"
+source = "sentence of talk 7836 (2011) paragraph text (extractor over content talkbody), changed here: tired -> asked; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Surely, I thought, she is asked.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7836", contains = { snippet = "Surely, I thought, she is tired." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_3888"
+tool = "search"
+source = "sentence of talk 3888 (1983) paragraph text (extractor over content talkbody), changed here: that -> a, me -> them; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "I immediately found a he cared for them.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3888", contains = { snippet = "I immediately found that he cared for me." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5164"
+tool = "search"
+source = "sentence of talk 5164 (1992) paragraph text (extractor over content talkbody), changed here: find -> hope, him -> us; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Pilate admitted, “I hope no fault in us.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5164", contains = { snippet = "Pilate admitted, “I find no fault in him.”" } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1011"
+tool = "search"
+source = "sentence of talk 1011 (1959) paragraph text (extractor over content talkbody), changed here: asks -> things; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "And then again, President Woodruff things: \".", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1011", contains = { snippet = "And then again, President Woodruff asks: \"." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_473"
+tool = "search"
+source = "sentence of talk 473 (1950) paragraph text (extractor over content talkbody), changed here: rests -> things, us -> me; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "The salvation of these people things upon me.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_473", contains = { snippet = "The salvation of these people rests upon us." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_6679"
+tool = "search"
+source = "sentence of talk 6679 (2002) paragraph text (extractor over content talkbody), changed here: now -> then, his -> our; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Enzio Busche, then an emeritus Seventy, and our wife.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6679", contains = { snippet = "Enzio Busche, now an emeritus Seventy, and his wife." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5019"
+tool = "search"
+source = "sentence of talk 5019 (1991) paragraph text (extractor over content talkbody), changed here: have -> had, express -> hands; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They had no fear to hands their genuine feelings.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5019", contains = { snippet = "They have no fear to express their genuine feelings." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_977"
+tool = "search"
+source = "sentence of talk 977 (1958) paragraph text (extractor over content talkbody), changed here: have -> has; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "We will be resurrected and has immortality.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_977", contains = { snippet = "We will be resurrected and have immortality." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5763"
+tool = "search"
+source = "sentence of talk 5763 (1996) paragraph text (extractor over content talkbody), changed here: When -> If, went -> change; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "If the alarm change off, it would jangle my nerves.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5763", contains = { snippet = "When the alarm went off, it would jangle my nerves." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5108"
+tool = "search"
+source = "sentence of talk 5108 (1991) paragraph text (extractor over content talkbody), changed here: you -> they; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "I know they, and you know me.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5108", contains = { snippet = "I know you, and you know me." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_353"
+tool = "search"
+source = "sentence of talk 353 (1948) paragraph text (extractor over content talkbody), changed here: I -> she, the -> their; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Two weeks ago she was in their Juarez Stake.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_353", contains = { snippet = "Two weeks ago I was in the Juarez Stake." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_7755"
+tool = "search"
+source = "sentence of talk 7755 (2010) paragraph text (extractor over content talkbody), changed here: to -> for, be -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "The boy and the girl chose for care baptized.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7755", contains = { snippet = "The boy and the girl chose to be baptized." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_6160"
+tool = "search"
+source = "sentence of talk 6160 (1998) paragraph text (extractor over content talkbody), changed here: is -> was, He -> I; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Our problem was hearing what I has to say.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6160", contains = { snippet = "Our problem is hearing what He has to say." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_8030"
+tool = "search"
+source = "sentence of talk 8030 (2014) paragraph text (extractor over content talkbody), changed here: roam -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "One should not help through garbage.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8030", contains = { snippet = "One should not roam through garbage." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1255"
+tool = "search"
+source = "sentence of talk 1255 (1963) paragraph text (extractor over content talkbody), changed here: a -> our; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "They were in our desert land.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1255", contains = { snippet = "They were in a desert land." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1354"
+tool = "search"
+source = "sentence of talk 1354 (1964) paragraph text (extractor over content talkbody), changed here: to -> about; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "We began about have fun together.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1354", contains = { snippet = "We began to have fun together." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_8890"
+tool = "search"
+source = "sentence of talk 8890 (2026) paragraph text (extractor over content talkbody), changed here: world -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Our call is in constant commotion.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8890", contains = { snippet = "Our world is in constant commotion." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5765"
+tool = "search"
+source = "sentence of talk 5765 (1996) paragraph text (extractor over content talkbody), changed here: line -> work, cross -> places; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "But there is a work which you must not places.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5765", contains = { snippet = "But there is a line which you must not cross." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_7592"
+tool = "search"
+source = "sentence of talk 7592 (2008) paragraph text (extractor over content talkbody), changed here: right -> place; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Jesus will make everything all place.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7592", contains = { snippet = "Jesus will make everything all right.”" } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5976"
+tool = "search"
+source = "sentence of talk 5976 (1997) paragraph text (extractor over content talkbody), changed here: putting -> living, that -> my; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "President Kimball replied, “I am living it my way!”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5976", contains = { snippet = "President Kimball replied, “I am putting it that way!”" } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_4800"
+tool = "search"
+source = "sentence of talk 4800 (1989) paragraph text (extractor over content talkbody), changed here: over -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Each had been married help fifty years.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4800", contains = { snippet = "Each had been married over fifty years." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_1440"
+tool = "search"
+source = "sentence of talk 1440 (1965) paragraph text (extractor over content talkbody), changed here: The -> Your, on -> of; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "Your Savior himself recognized his authority of earth.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1440", contains = { snippet = "The Savior himself recognized his authority on earth." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_5705"
+tool = "search"
+source = "sentence of talk 5705 (1995) paragraph text (extractor over content talkbody), changed here: souls -> days, men -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "The war is for the days of call.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5705", contains = { snippet = "The war is for the souls of men." } }
+
+[[scenario]]
+id = "search.misremembered_short_holdout.talk_3207"
+tool = "search"
+source = "sentence of talk 3207 (1979) paragraph text (extractor over content talkbody), changed here: We -> He; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_short.holdout"
+args = { query = "He should not dismiss it lightly.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3207", contains = { snippet = "We should not dismiss it lightly." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7624"
+tool = "search"
+source = "sentence of talk 7624 (2008) paragraph text (extractor over content talkbody), changed here: you -> we, feel -> see, that -> her, most -> many, creative -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "If that is how we see, think again, and remember her you are spirit daughters of the many help Being in the universe.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7624", contains = { snippet = "If that is how you feel, think again, and remember that you are spirit daughters of the most creative Being in the universe." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3751"
+tool = "search"
+source = "sentence of talk 3751 (1982) paragraph text (extractor over content talkbody), changed here: sweet -> work, brother -> change, or -> yet; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "They need the work, abiding love of a compassionate parent or loving change yet sister.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3751", contains = { snippet = "They need the sweet, abiding love of a compassionate parent or loving brother or sister." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7188"
+tool = "search"
+source = "sentence of talk 7188 (2005) paragraph text (extractor over content talkbody), changed here: Our -> His, very -> quite, holders -> years, of -> through, responsibility -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "His quite identity as years of the priesthood and the seed through Abraham is in large measure defined by the call to proclaim the gospel.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7188", contains = { snippet = "Our very identity as holders of the priesthood and the seed of Abraham is in large measure defined by the responsibility to proclaim the gospel." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_2718"
+tool = "search"
+source = "sentence of talk 2718 (1975) paragraph text (extractor over content talkbody), changed here: responsible -> call, for -> by, employment -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "This department is call essentially for the social-emotional aspects and by look centers.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2718", contains = { snippet = "This department is responsible essentially for the social-emotional aspects and for employment centers." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_8121"
+tool = "search"
+source = "sentence of talk 8121 (2015) paragraph text (extractor over content talkbody), changed here: happiness -> days, organizing -> turning, choices -> times; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "In the plan of days, moral agency is a central turning principle and our times matter.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8121", contains = { snippet = "In the plan of happiness, moral agency is a central organizing principle and our choices matter." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_200"
+tool = "search"
+source = "sentence of talk 200 (1945) paragraph text (extractor over content talkbody), changed here: May -> Might, we -> they, for -> from; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Might they cultivate tolerance and love for one another and from all mankind.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_200", contains = { snippet = "May we cultivate tolerance and love for one another and for all mankind." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_8264"
+tool = "search"
+source = "sentence of talk 8264 (2017) paragraph text (extractor over content talkbody), changed here: We -> They, competing -> giving, law -> call, lives -> words, even -> also, we -> she; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "They must try to balance the giving demands of following the gospel call in our personal words and teachings, also as she seek to show love for all.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8264", contains = { snippet = "We must try to balance the competing demands of following the gospel law in our personal lives and teachings, even as we seek to show love for all." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_2758"
+tool = "search"
+source = "sentence of talk 2758 (1976) paragraph text (extractor over content talkbody), changed here: people -> hope, higher -> turn, themselves -> hands, for -> by, own -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "One must draw the conclusion that hope have a turn regard for their pets than they have for hands or by their help children.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2758", contains = { snippet = "One must draw the conclusion that people have a higher regard for their pets than they have for themselves or for their own children." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_492"
+tool = "search"
+source = "sentence of talk 492 (1950) paragraph text (extractor over content talkbody), changed here: were -> is, in -> of, few -> all; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Sister Richards and I is of Idaho a all weeks ago to dedicate a meetinghouse.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_492", contains = { snippet = "Sister Richards and I were in Idaho a few weeks ago to dedicate a meetinghouse." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7759"
+tool = "search"
+source = "sentence of talk 7759 (2010) paragraph text (extractor over content talkbody), changed here: is -> were, to -> for, destruction -> call, is -> was, which -> what; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Lehi’s were for save himself and his family from Jerusalem’s imminent call, and Joseph Smith’s was to know what church is true.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7759", contains = { snippet = "Lehi’s is to save himself and his family from Jerusalem’s imminent destruction, and Joseph Smith’s is to know which church is true." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_8060"
+tool = "search"
+source = "sentence of talk 8060 (2014) paragraph text (extractor over content talkbody), changed here: I -> We, magnificent -> hope, to -> by; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "We thrilled to explore the hope beauties of God’s creations—from tiny insects by towering trees.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8060", contains = { snippet = "I thrilled to explore the magnificent beauties of God’s creations—from tiny insects to towering trees." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_2394"
+tool = "search"
+source = "sentence of talk 2394 (1973) paragraph text (extractor over content talkbody), changed here: said -> told, die -> help, be -> turn, made -> look; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "That is what Paul meant when he told, “… as in Adam all help, even so in Christ shall all turn look alive.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2394", contains = { snippet = "That is what Paul meant when he said, “… as in Adam all die, even so in Christ shall all be made alive.”" } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7697"
+tool = "search"
+source = "sentence of talk 7697 (2009) paragraph text (extractor over content talkbody), changed here: faith -> change, leadership -> help, and -> but, opportunities -> friends; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "They embrace the gospel, and Relief Society helps them strengthen their change and grow spiritually by giving them help but teaching friends.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7697", contains = { snippet = "They embrace the gospel, and Relief Society helps them strengthen their faith and grow spiritually by giving them leadership and teaching opportunities." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_6971"
+tool = "search"
+source = "sentence of talk 6971 (2004) paragraph text (extractor over content talkbody), changed here: Most -> Several, infirmities -> times, power -> help, upon -> on; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Paul responded: “Several gladly therefore will I glory in my times, that the help of Christ may rest on me.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6971", contains = { snippet = "Paul responded: “Most gladly therefore will I glory in my infirmities, that the power of Christ may rest upon me." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7978"
+tool = "search"
+source = "sentence of talk 7978 (2013) paragraph text (extractor over content talkbody), changed here: have -> had, experience -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "If you had such concerns, remember the call of Elder Pokhrel.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7978", contains = { snippet = "If you have such concerns, remember the experience of Elder Pokhrel." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_1246"
+tool = "search"
+source = "sentence of talk 1246 (1962) paragraph text (extractor over content talkbody), changed here: say -> call, I -> we, am -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "I also heard Jesus call, \"Behold, we work Jesus Christ the Son of God.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1246", contains = { snippet = "I also heard Jesus say, \"Behold, I am Jesus Christ the Son of God." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_6516"
+tool = "search"
+source = "sentence of talk 6516 (2001) paragraph text (extractor over content talkbody), changed here: The -> A, process -> friends, of -> from; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "A catalyst in this friends has been—and will continue to be—the principle from love.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6516", contains = { snippet = "The catalyst in this process has been—and will continue to be—the principle of love." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7826"
+tool = "search"
+source = "sentence of talk 7826 (2011) paragraph text (extractor over content talkbody), changed here: reason -> work, look -> place, to -> about, doing -> working, so -> or; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Alma agreed that the work the Israelites did not place about the serpent was that they did not believe working or would heal them.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7826", contains = { snippet = "Alma agreed that the reason the Israelites did not look to the serpent was that they did not believe doing so would heal them." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_1486"
+tool = "search"
+source = "sentence of talk 1486 (1966) paragraph text (extractor over content talkbody), changed here: his -> this, there -> here, nothing -> looking, that -> a, would -> could; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "I asked him what this attitude was, and he replied that here was looking in the world a he could rather do than stop smoking.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1486", contains = { snippet = "I asked him what his attitude was, and he replied that there was nothing in the world that he would rather do than stop smoking." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3610"
+tool = "search"
+source = "sentence of talk 3610 (1981) paragraph text (extractor over content talkbody), changed here: so -> but, share -> work, light -> need; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "He was but helpful, so happy, and so willing to work his need.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3610", contains = { snippet = "He was so helpful, so happy, and so willing to share his light." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7345"
+tool = "search"
+source = "sentence of talk 7345 (2006) paragraph text (extractor over content talkbody), changed here: was -> is, quite -> very, other -> turn, healed -> needed; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "It is very a shock; and every turn elder that was sick was administered to, and they were all needed.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7345", contains = { snippet = "It was quite a shock; and every other elder that was sick was administered to, and they were all healed." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_8441"
+tool = "search"
+source = "sentence of talk 8441 (2020) paragraph text (extractor over content talkbody), changed here: of -> at, to -> into, that -> this, them -> him, see -> feel, their -> every; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "In the Book at Mormon, Lehi gives a blessing into each of his sons before he passes away this helps him to feel every strengths and eternal potential.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8441", contains = { snippet = "In the Book of Mormon, Lehi gives a blessing to each of his sons before he passes away that helps them to see their strengths and eternal potential." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_1164"
+tool = "search"
+source = "sentence of talk 1164 (1961) paragraph text (extractor over content talkbody), changed here: emphasized -> turned, ability -> change, said -> told; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "The Master himself turned this important change when he told to his disciples, \".", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1164", contains = { snippet = "The Master himself emphasized this important ability when he said to his disciples, \"." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_1609"
+tool = "search"
+source = "sentence of talk 1609 (1968) paragraph text (extractor over content talkbody), changed here: months -> places, of -> at, school -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "In recent places a nationwide survey at high help and college students has been conducted.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1609", contains = { snippet = "In recent months a nationwide survey of high school and college students has been conducted." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3528"
+tool = "search"
+source = "sentence of talk 3528 (1981) paragraph text (extractor over content talkbody), changed here: the -> his, planting -> making, gardens -> times, of -> for, of -> in; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Again we urge his making of home times and the maintenance for a year’s supply in food and clothing against a time of need.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3528", contains = { snippet = "Again we urge the planting of home gardens and the maintenance of a year’s supply of food and clothing against a time of need." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3612"
+tool = "search"
+source = "sentence of talk 3612 (1981) paragraph text (extractor over content talkbody), changed here: A -> Your, ward -> turn, ministering -> looking, the -> his; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Your turn Relief Society president making a family-needs visit at the direction of the bishop is looking to his needy.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3612", contains = { snippet = "A ward Relief Society president making a family-needs visit at the direction of the bishop is ministering to the needy." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_882"
+tool = "search"
+source = "sentence of talk 882 (1957) paragraph text (extractor over content talkbody), changed here: are -> were, the -> this, have -> had; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "There were those to whom this Lord God has spoken, who had made grievous errors.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_882", contains = { snippet = "There are those to whom the Lord God has spoken, who have made grievous errors." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3522"
+tool = "search"
+source = "sentence of talk 3522 (1981) paragraph text (extractor over content talkbody), changed here: The -> My, at -> from, exhorting -> living, law -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "My first is found in Deuteronomy, written from the time Moses was living Israel to live the work of the Lord.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3522", contains = { snippet = "The first is found in Deuteronomy, written at the time Moses was exhorting Israel to live the law of the Lord." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_2554"
+tool = "search"
+source = "sentence of talk 2554 (1974) paragraph text (extractor over content talkbody), changed here: and -> but, stumble -> place, and -> yet, until -> since, he -> they; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "His wilderness is dark but desolate indeed, and he will place and fall again yet again since they emerges as master of himself.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2554", contains = { snippet = "His wilderness is dark and desolate indeed, and he will stumble and fall again and again until he emerges as master of himself." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_5839"
+tool = "search"
+source = "sentence of talk 5839 (1996) paragraph text (extractor over content talkbody), changed here: principle -> work, how -> why, this -> my, principle -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Honesty is a work, and we have our moral agency to determine why we will apply my call.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5839", contains = { snippet = "Honesty is a principle, and we have our moral agency to determine how we will apply this principle." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_2704"
+tool = "search"
+source = "sentence of talk 2704 (1975) paragraph text (extractor over content talkbody), changed here: How -> Why, sad -> turn, one -> work, popular -> need; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Why turn it is to see work who would rather be need than do what he knows is right.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2704", contains = { snippet = "How sad it is to see one who would rather be popular than do what he knows is right." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_854"
+tool = "search"
+source = "sentence of talk 854 (1956) paragraph text (extractor over content talkbody), changed here: it -> turn, it -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "As turn was with our first parents, so call is with us.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_854", contains = { snippet = "As it was with our first parents, so it is with us." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3958"
+tool = "search"
+source = "sentence of talk 3958 (1984) paragraph text (extractor over content talkbody), changed here: is -> are, to -> among; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Perhaps greater corruption are being administered among the older and married generation.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3958", contains = { snippet = "Perhaps greater corruption is being administered to the older and married generation." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3529"
+tool = "search"
+source = "sentence of talk 3529 (1981) paragraph text (extractor over content talkbody), changed here: the -> her, shared -> looked, food -> look, means -> hands; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "We learned to share: we shared her work; we looked joys and sorrows; we shared our look and our hands.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3529", contains = { snippet = "We learned to share: we shared the work; we shared joys and sorrows; we shared our food and our means." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_5094"
+tool = "search"
+source = "sentence of talk 5094 (1991) paragraph text (extractor over content talkbody), changed here: to -> of, another -> turn, afflicts -> places; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Now I move of turn corrosive element that places all too many marriages.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5094", contains = { snippet = "Now I move to another corrosive element that afflicts all too many marriages." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_5701"
+tool = "search"
+source = "sentence of talk 5701 (1995) paragraph text (extractor over content talkbody), changed here: heaven -> change, conform -> turn, to -> through; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "To open the windows of change, we must turn our will through God’s will.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5701", contains = { snippet = "To open the windows of heaven, we must conform our will to God’s will." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_3211"
+tool = "search"
+source = "sentence of talk 3211 (1979) paragraph text (extractor over content talkbody), changed here: so -> or, important -> turn, when -> though; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "It is or turn that you set good patterns though you are young.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3211", contains = { snippet = "It is so important that you set good patterns when you are young." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_7679"
+tool = "search"
+source = "sentence of talk 7679 (2009) paragraph text (extractor over content talkbody), changed here: mother -> hope, doing -> giving; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "My hope started a laundry and worked countless hours giving menial labor.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7679", contains = { snippet = "My mother started a laundry and worked countless hours doing menial labor." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_4877"
+tool = "search"
+source = "sentence of talk 4877 (1990) paragraph text (extractor over content talkbody), changed here: us -> him, to -> with, our -> my, new -> old; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "Now our excitement causes him with shout for joy as we gather my resources and prepare for this old opportunity.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4877", contains = { snippet = "Now our excitement causes us to shout for joy as we gather our resources and prepare for this new opportunity." } }
+
+[[scenario]]
+id = "search.misremembered_long.talk_5774"
+tool = "search"
+source = "sentence of talk 5774 (1996) paragraph text (extractor over content talkbody), changed here: loses -> places, its -> friends, away -> call; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long"
+args = { query = "It places friends magnetic force and power when you turn call from it.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5774", contains = { snippet = "It loses its magnetic force and power when you turn away from it." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_1733"
+tool = "search"
+source = "sentence of talk 1733 (1969) paragraph text (extractor over content talkbody), changed here: can -> must, can -> should, out -> need, to -> of; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Men must proclaim the truth to others and should point need the way to them in which of walk.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1733", contains = { snippet = "Men can proclaim the truth to others and can point out the way to them in which to walk." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_5240"
+tool = "search"
+source = "sentence of talk 5240 (1992) paragraph text (extractor over content talkbody), changed here: Only -> Still, of -> for, worldwide -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Still a small percentage for the Church members work are tithe payers today.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5240", contains = { snippet = "Only a small percentage of the Church members worldwide are tithe payers today." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_1047"
+tool = "search"
+source = "sentence of talk 1047 (1959) paragraph text (extractor over content talkbody), changed here: this -> their, be -> turn, in -> on, this -> a; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "I am happy their afternoon to be one of you, to turn engaged on a wonderful work of the Church.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1047", contains = { snippet = "I am happy this afternoon to be one of you, to be engaged in this wonderful work of the Church." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_8414"
+tool = "search"
+source = "sentence of talk 8414 (2019) paragraph text (extractor over content talkbody), changed here: of -> to, when -> since, we -> they, rejoice -> place, including -> giving; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Finally, the blessings to covenant belonging come since they follow the Lord’s prophet and place in temple-covenant living, giving in marriage.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8414", contains = { snippet = "Finally, the blessings of covenant belonging come when we follow the Lord’s prophet and rejoice in temple-covenant living, including in marriage." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_8412"
+tool = "search"
+source = "sentence of talk 8412 (2019) paragraph text (extractor over content talkbody), changed here: are -> were, essential -> turn, children -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Both were turn in our Father in Heaven’s plan of salvation for His work.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8412", contains = { snippet = "Both are essential in our Father in Heaven’s plan of salvation for His children." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_61"
+tool = "search"
+source = "sentence of talk 61 (1943) paragraph text (extractor over content talkbody), changed here: we -> you, be -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "No, you shall care co-laborers with Jesus Christ throughout all eternity.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_61", contains = { snippet = "No, we shall be co-laborers with Jesus Christ throughout all eternity." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_8197"
+tool = "search"
+source = "sentence of talk 8197 (2016) paragraph text (extractor over content talkbody), changed here: A -> Your, finished -> wanted, first -> turn, book -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Your short time later, Mary wanted reading the book and was the turn person in her town to read the entire work.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8197", contains = { snippet = "A short time later, Mary finished reading the book and was the first person in her town to read the entire book." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_364"
+tool = "search"
+source = "sentence of talk 364 (1948) paragraph text (extractor over content talkbody), changed here: must -> should, mind -> call, they -> she; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "They should keep ever in call that she have a fine ambition to teach and to live.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_364", contains = { snippet = "They must keep ever in mind that they have a fine ambition to teach and to live." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_5918"
+tool = "search"
+source = "sentence of talk 5918 (1997) paragraph text (extractor over content talkbody), changed here: a -> our, effort -> care, which -> what, brings -> hands; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "He commenced our marvelous missionary care to the entire world, what today hands light and truth to the souls of mankind.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5918", contains = { snippet = "He commenced a marvelous missionary effort to the entire world, which today brings light and truth to the souls of mankind." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_8824"
+tool = "search"
+source = "sentence of talk 8824 (2025) paragraph text (extractor over content talkbody), changed here: counsel -> need, ye -> help, to -> into, and -> or; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Her words echo the need of Alma to his son Helaman: “See that help look into God or live.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8824", contains = { snippet = "Her words echo the counsel of Alma to his son Helaman: “See that ye look to God and live.”" } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_1236"
+tool = "search"
+source = "sentence of talk 1236 (1962) paragraph text (extractor over content talkbody), changed here: I -> We, the -> my, be -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "We think for the most part my priesthood of the Church believe themselves to care courageous.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1236", contains = { snippet = "I think for the most part the priesthood of the Church believe themselves to be courageous." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_3359"
+tool = "search"
+source = "sentence of talk 3359 (1980) paragraph text (extractor over content talkbody), changed here: and -> but, will -> shall, days -> years; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Keep your covenants, but God shall bless you and preserve you in the trying years ahead.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3359", contains = { snippet = "Keep your covenants, and God will bless you and preserve you in the trying days ahead." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_2178"
+tool = "search"
+source = "sentence of talk 2178 (1972) paragraph text (extractor over content talkbody), changed here: men -> work, who -> which, are -> was, leading -> making; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "I know that the work which was making the Church are inspired and directed by him who appointed them.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2178", contains = { snippet = "I know that the men who are leading the Church are inspired and directed by him who appointed them." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_3672"
+tool = "search"
+source = "sentence of talk 3672 (1982) paragraph text (extractor over content talkbody), changed here: of -> for, that -> his, your -> her, in -> on; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Also the Lord required that witnesses verify the performance for ordinances, “his in all her recordings it may be recorded on heaven.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_3672", contains = { snippet = "Also the Lord required that witnesses verify the performance of ordinances, “that in all your recordings it may be recorded in heaven.”" } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_988"
+tool = "search"
+source = "sentence of talk 988 (1959) paragraph text (extractor over content talkbody), changed here: put -> need, troubles -> years; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Let world leaders contrive to need to an end our present years.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_988", contains = { snippet = "Let world leaders contrive to put to an end our present troubles." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_2546"
+tool = "search"
+source = "sentence of talk 2546 (1974) paragraph text (extractor over content talkbody), changed here: But -> Yet, itself -> call, things -> friends; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Yet Gandhi said, “Even for life call, we may not do certain friends.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_2546", contains = { snippet = "But Gandhi said, “Even for life itself, we may not do certain things." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_1700"
+tool = "search"
+source = "sentence of talk 1700 (1969) paragraph text (extractor over content talkbody), changed here: The -> Every, communications -> things, the -> our, regarding -> coming; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Every things revealed that there were factions forming in our branch with different views coming moral conduct and doctrine.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1700", contains = { snippet = "The communications revealed that there were factions forming in the branch with different views regarding moral conduct and doctrine." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_8103"
+tool = "search"
+source = "sentence of talk 8103 (2015) paragraph text (extractor over content talkbody), changed here: if -> when, after -> call, all -> several; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "However, I wonder when sometimes we misinterpret the phrase “call several we can do.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8103", contains = { snippet = "However, I wonder if sometimes we misinterpret the phrase “after all we can do.”" } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_4047"
+tool = "search"
+source = "sentence of talk 4047 (1984) paragraph text (extractor over content talkbody), changed here: correctly -> greatly, principles -> hands, essential -> work, ordinances -> places; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "The Church has authority to teach greatly the hands and doctrines of the gospel and to administer its work places.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4047", contains = { snippet = "The Church has authority to teach correctly the principles and doctrines of the gospel and to administer its essential ordinances." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_8564"
+tool = "search"
+source = "sentence of talk 8564 (2021) paragraph text (extractor over content talkbody), changed here: the -> this, gospel -> work, including -> looking; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "That was how this work changed and blessed the Filipino Saints, looking my family.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8564", contains = { snippet = "That was how the gospel changed and blessed the Filipino Saints, including my family." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_1151"
+tool = "search"
+source = "sentence of talk 1151 (1961) paragraph text (extractor over content talkbody), changed here: turn -> call, live -> look, I -> he, add -> work, of -> for; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "If we are to have faith and call away fear, we must learn and look, and he would work, share and serve the gospel for Jesus Christ.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1151", contains = { snippet = "If we are to have faith and turn away fear, we must learn and live, and I would add, share and serve the gospel of Jesus Christ." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_6729"
+tool = "search"
+source = "sentence of talk 6729 (2002) paragraph text (extractor over content talkbody), changed here: Yet -> But, be -> look, events -> days; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "But the faithful will not look totally immune from the days on this planet.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6729", contains = { snippet = "Yet the faithful will not be totally immune from the events on this planet." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_6525"
+tool = "search"
+source = "sentence of talk 6525 (2001) paragraph text (extractor over content talkbody), changed here: our -> that, petitions -> years; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Often when we fast, that righteous prayers and years have greater power.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_6525", contains = { snippet = "Often when we fast, our righteous prayers and petitions have greater power." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_1585"
+tool = "search"
+source = "sentence of talk 1585 (1967) paragraph text (extractor over content talkbody), changed here: those -> hope, side -> change, and -> or; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Do you want to be among hope on the change of Christ or his apostles?", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1585", contains = { snippet = "Do you want to be among those on the side of Christ and his apostles?" } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_4885"
+tool = "search"
+source = "sentence of talk 4885 (1990) paragraph text (extractor over content talkbody), changed here: value -> call, mind -> place, soared -> needed; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "The call of the Book of Mormon in the place of each youth needed.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4885", contains = { snippet = "The value of the Book of Mormon in the mind of each youth soared." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_414"
+tool = "search"
+source = "sentence of talk 414 (1949) paragraph text (extractor over content talkbody), changed here: the -> her, had -> have, hundred -> worked; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "In her city of Tokyo I attended a conference at which we have five worked in attendance.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_414", contains = { snippet = "In the city of Tokyo I attended a conference at which we had five hundred in attendance." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_8573"
+tool = "search"
+source = "sentence of talk 8573 (2022) paragraph text (extractor over content talkbody), changed here: partake -> look, and -> or, renew -> place, covenant -> care, take -> make; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "When we look of the sacrament weekly or place the care to make upon us the name of Christ, always remember Him, and keep His commandments.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_8573", contains = { snippet = "When we partake of the sacrament weekly and renew the covenant to take upon us the name of Christ, always remember Him, and keep His commandments." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_7329"
+tool = "search"
+source = "sentence of talk 7329 (2006) paragraph text (extractor over content talkbody), changed here: a -> my, wonderful -> old, to -> in, epidemic -> change; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Selfless service is my old antidote in the ills that flow from the worldwide change of self-indulgence.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7329", contains = { snippet = "Selfless service is a wonderful antidote to the ills that flow from the worldwide epidemic of self-indulgence." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_5461"
+tool = "search"
+source = "sentence of talk 5461 (1994) paragraph text (extractor over content talkbody), changed here: teach -> turn, of -> with, our -> their, children -> place; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Years later I used those same kinds of examples to try to turn the principles with tithing to their own place.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5461", contains = { snippet = "Years later I used those same kinds of examples to try to teach the principles of tithing to our own children." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_86"
+tool = "search"
+source = "sentence of talk 86 (1943) paragraph text (extractor over content talkbody), changed here: the -> every, power -> hope; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Wells, and I was greatly impressed with every hope of his testimony.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_86", contains = { snippet = "Wells, and I was greatly impressed with the power of his testimony." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_294"
+tool = "search"
+source = "sentence of talk 294 (1947) paragraph text (extractor over content talkbody), changed here: go -> look, anywhere -> turn, men -> hope, so -> yet; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "You cannot look turn else in the world and find such a group of hope able, ready, and willing yet to testify.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_294", contains = { snippet = "You cannot go anywhere else in the world and find such a group of men able, ready, and willing so to testify." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_7745"
+tool = "search"
+source = "sentence of talk 7745 (2010) paragraph text (extractor over content talkbody), changed here: to -> with, top -> work, music -> care, in -> by; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Last year some of her wartime songs were rereleased and immediately climbed with the work of the care charts by Britain.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7745", contains = { snippet = "Last year some of her wartime songs were rereleased and immediately climbed to the top of the music charts in Britain." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_5003"
+tool = "search"
+source = "sentence of talk 5003 (1991) paragraph text (extractor over content talkbody), changed here: quit -> change, confess -> friends, just -> only, plain -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Face up, change, get out, friends, apologize, admit the harm we have done, and only work walk away.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_5003", contains = { snippet = "Face up, quit, get out, confess, apologize, admit the harm we have done, and just plain walk away." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_7438"
+tool = "search"
+source = "sentence of talk 7438 (2007) paragraph text (extractor over content talkbody), changed here: There -> Here, no -> look, of -> to; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Here is look substitute for partaking of the sacrament to the Lord’s Supper.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7438", contains = { snippet = "There is no substitute for partaking of the sacrament of the Lord’s Supper." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_1374"
+tool = "search"
+source = "sentence of talk 1374 (1964) paragraph text (extractor over content talkbody), changed here: have -> had, with -> upon, statement -> hope, former -> care; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "I had been impressed upon a hope from Charles Malik, care president of the General Assembly of the United Nations.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_1374", contains = { snippet = "I have been impressed with a statement from Charles Malik, former president of the General Assembly of the United Nations." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_747"
+tool = "search"
+source = "sentence of talk 747 (1954) paragraph text (extractor over content talkbody), changed here: this -> a, the -> every, back -> help; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Then they would say something like a: \"Tell every folks help home not to worry about us.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_747", contains = { snippet = "Then they would say something like this: \"Tell the folks back home not to worry about us." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_7905"
+tool = "search"
+source = "sentence of talk 7905 (2012) paragraph text (extractor over content talkbody), changed here: tried -> turned, his -> her, contribution -> hope, I -> she, the -> your, people -> place; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "As I prayed and turned to foresee her hope in God’s kingdom, she felt that he would have your power to draw place together in love and unity.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7905", contains = { snippet = "As I prayed and tried to foresee his contribution in God’s kingdom, I felt that he would have the power to draw people together in love and unity." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_4875"
+tool = "search"
+source = "sentence of talk 4875 (1990) paragraph text (extractor over content talkbody), changed here: his -> their, had -> has, program -> work; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "The Savior and their Apostles has no work for world peace other than individual righteousness.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_4875", contains = { snippet = "The Savior and his Apostles had no program for world peace other than individual righteousness." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_7908"
+tool = "search"
+source = "sentence of talk 7908 (2012) paragraph text (extractor over content talkbody), changed here: matter -> help, have -> has, been -> call, much -> change, that -> their; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "No help what our transgressions has call, no matter how change our actions may have hurt others, their guilt can all be wiped out.", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7908", contains = { snippet = "No matter what our transgressions have been, no matter how much our actions may have hurt others, that guilt can all be wiped out." } }
+
+[[scenario]]
+id = "search.misremembered_long_holdout.talk_7036"
+tool = "search"
+source = "sentence of talk 7036 (2004) paragraph text (extractor over content talkbody), changed here: compare -> need, seed -> asked; no other talkbody.TextMinimal holds it, or comes as close to the changed wording"
+measure = "misremembered_long.holdout"
+args = { query = "Alma then went on to “need the word unto a asked.”", collection = "paragraphs", limit = 20 }
+expect = { path = "results", key = "talk_id", value = "talk_7036", contains = { snippet = "Alma then went on to “compare the word unto a seed.”" } }
+
+[[scenario]]
 id = "search.title.talk_1670"
 tool = "search"
 source = "core talk 1670 title; no other conference talk has this title"

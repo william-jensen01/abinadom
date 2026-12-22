@@ -16,8 +16,15 @@ from `core`'s `talk_generated` table. Taking it from search output would lock in
   the right text with the right model). They pass or fail.
 - **Measures** (`measure = "<set>"`, an `expect` instead of `checks`) are natural samples of fuzzy requests (a story
   label, a likely question, a quote on default search, a paraphrase). Each is called with limit 20 and its expected
-  item's rank is recorded; the report shows each set's hit@5/10/20 and the change since the previous run, never
-  per-item ranks. A measure never fails the run and has no known_fail. Don't tune search to a sample's items.
+  item's rank is recorded; the report shows each set's hit@1/5/10/20 and the change since the previous run, never
+  per-item ranks. For a quote, read hit@1: it should come first. A measure never fails the run and has no known_fail.
+  Don't tune search to a sample's items.
+- Misremembered quotes (`misremembered_short`, 6 to 10 words, and `misremembered_long`, 11 to 30) are talk sentences
+  with one word in five replaced by an ordinary word; `source` says which. Read them apart: short ones are much harder
+  to find.
+- `quote_match` in the report counts a set's queries that got at least one result marked `score_type: "quote_match"`.
+  On `question_to_paragraph` it shows how often the quote lookup steps in on ordinary questions; such a match may be
+  right or wrong, so look at the results before judging a change.
 - Each generated measure set has a holdout, `<set>.holdout` (another sample), run only with `--holdout`: read it only
   when deciding on a search change, to catch overfitting to the main sample.
 
