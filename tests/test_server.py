@@ -697,51 +697,6 @@ class TestSearchTool:
 
         assert "Provide a query" in result
 
-    def test_search_group_by_talk_paragraphs(self):
-        """group_by_talk=True on paragraphs returns grouped output with 'groups' key."""
-        from server import search
-
-        ctx, mock_client = _make_mock_ctx()
-        mock_col = MagicMock()
-
-        mock_para = MagicMock()
-        mock_para.properties = {
-            "speaker_name": "A. Speaker",
-            "title": "A Talk",
-            "conference_year": 2020,
-            "conference_month": "April",
-            "talk_id": 1234,
-            "text": "Para text",
-        }
-        mock_para.metadata = MagicMock()
-        mock_para.metadata.certainty = 0.85
-        mock_para.metadata.distance = 0.15
-
-        mock_group = MagicMock()
-        mock_group.name = 1234
-        mock_group.objects = [mock_para]
-
-        # Grouping is routed through near_vector; weaviate returns .groups as a
-        # dict {group_value: GroupObject}, and the group value is read from .name.
-        mock_col.query.near_vector.return_value.groups = {"1234": mock_group}
-        mock_col.query.near_vector.return_value.objects = []
-        mock_col.aggregate.over_all.return_value.total_count = 1
-        mock_client.collections.use.return_value = mock_col
-
-        with patch("server.get_embedding_function") as mock_gef, \
-             patch("server.resolve_embedding_url") as mock_url:
-            mock_url.return_value = "http://localhost:8080"
-            mock_gef.return_value = lambda texts: [[0.1] * 10]
-            result = asyncio.run(search(query="test", group_by_talk=True, ctx=ctx))
-
-        parsed = json.loads(result)
-        assert parsed["search_mode"] == "vector_grouped"
-        assert "groups" in parsed
-        assert len(parsed["groups"]) == 1
-        assert parsed["groups"][0]["talk_id"] == "talk_1234"
-        assert "paragraphs" in parsed["groups"][0]
-        assert len(parsed["groups"][0]["paragraphs"]) == 1
-
     def test_search_group_by_talk_wrong_collection(self):
         """group_by_talk=True on a non-paragraphs collection returns an error string."""
         from server import search
@@ -899,45 +854,6 @@ class TestSearchTool:
 
         call_kwargs = mock_col.query.near_vector.call_args.kwargs
         assert "query_properties" not in call_kwargs
-
-    def test_results_per_talk_flows_into_group_by(self):
-        """results_per_talk value flows into GroupBy.objects_per_group."""
-        from server import search
-
-        ctx, mock_client = _make_mock_ctx()
-        mock_col = MagicMock()
-        # Grouping routes through near_vector; empty groups so we just inspect the call
-        mock_col.query.near_vector.return_value.groups = {}
-        mock_col.query.near_vector.return_value.objects = []
-        mock_col.aggregate.over_all.return_value.total_count = 0
-        mock_client.collections.use.return_value = mock_col
-
-        with patch("server.get_embedding_function") as mock_gef, \
-             patch("server.resolve_embedding_url") as mock_url:
-            mock_url.return_value = "http://localhost:8080"
-            mock_gef.return_value = lambda texts: [[0.1] * 10]
-            asyncio.run(search(query="test", group_by_talk=True, results_per_talk=5, ctx=ctx))
-
-        call_kwargs = mock_col.query.near_vector.call_args.kwargs
-        group_by = call_kwargs.get("group_by")
-        assert group_by is not None
-        assert group_by.objects_per_group == 5
-
-    def test_group_by_talk_without_embedding_returns_message(self):
-        """group_by_talk requires a vector; when the embedding server is down it returns a clear message."""
-        from server import search
-
-        ctx, mock_col = self._make_ctx_with_col()
-
-        # Embedding server unavailable -> no query vector -> grouping cannot run
-        with patch("server.get_embedding_function") as mock_gef, \
-             patch("server.resolve_embedding_url") as mock_url:
-            mock_url.return_value = "http://localhost:8080"
-            mock_gef.side_effect = RuntimeError("embedding server down")
-            result = asyncio.run(search(query="test", group_by_talk=True, ctx=ctx))
-
-        assert "group_by_talk requires semantic search" in result
-        mock_col.query.near_vector.assert_not_called()
 
     def test_offset_passed_to_hybrid(self):
         """offset is forwarded to hybrid query call."""

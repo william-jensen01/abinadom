@@ -66,7 +66,7 @@ from fastmcp import FastMCP, Context
 from fastmcp.skills.provider import SkillsDirectoryProvider
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from weaviate.classes.query import Filter, MetadataQuery, GroupBy, Sort
+from weaviate.classes.query import Filter, MetadataQuery, Sort
 from weaviate.classes.aggregate import GroupByAggregate
 from weaviate.util import generate_uuid5
 
@@ -131,6 +131,10 @@ _SORT_PROP = {
     "talks": "talk_date",
     "paragraphs": "conference_year",
 }
+
+# Weaviate can't group a keyword or hybrid search by talk_id, so search ranks this many paragraphs and groups them here.
+# The size is the same for every page: hybrid scores depend on it, so a varying one would reorder talks between pages.
+GROUPED_PARAGRAPHS = 300
 
 CONTENT_TYPES = ("sermon", "brief_remarks", "report", "read_for_speaker", "prayer", "sustaining", "other")
 
@@ -544,9 +548,9 @@ async def search(
             it is a stock phrase that many paragraphs hold. Even 1.0 does not prove the exact wording: the paragraph
             may have other words in between, and below 1.0 a missing word may be a "not". Compare the snippet.
         group_by_talk: If True (paragraphs only), cluster results by talk_id.
-            Grouped results are always vector-ranked (search_mode "vector_grouped")
-            regardless of alpha, and require the embedding service; alpha applies
-            only to the flat, non-grouped path.
+            Ranks paragraphs as the ungrouped search does (alpha and query_properties apply) and lists talks by
+            their best paragraph; search_mode ends in "_grouped". limit, offset and has_more count talks, total
+            counts paragraphs. Only talks among the 300 best paragraphs are listed.
         session: Optional session abbreviation filter (exact match, e.g. "Sun AM").
         cites_scripture: Optional bool; True/False keeps only passages that do/don't cite scripture.
         year_from: Optional inclusive lower bound on conference_year.
@@ -686,9 +690,8 @@ async def search(
             indent=2,
         )
 
-    # Embedding — needed when alpha > 0, and always when grouping (group_by_talk
-    # is routed through near_vector, which requires a query vector).
-    need_vector = alpha != 0.0 or group_by_talk
+    # Embedding — needed when alpha > 0
+    need_vector = alpha != 0.0
     query_vector = None
     embedding_failed = False
 
@@ -715,57 +718,6 @@ async def search(
         effective_alpha = alpha
         search_mode = "hybrid"
 
-    # Grouped path — routed through near_vector regardless of alpha. On this
-    # Weaviate version hybrid+group_by returns zero groups, so grouping only works
-    # via the vector path; it requires a query vector. When none is available
-    # (embedding server down), grouping cannot run — say so plainly instead of returning empty.
-    if group_by_talk:
-        if query_vector is None:
-            return (
-                "group_by_talk requires semantic search (a query embedding), which is "
-                "currently unavailable. Retry without group_by_talk, or once the "
-                "embedding service is reachable."
-            )
-        group_by_arg = GroupBy(prop="talk_id", number_of_groups=limit, objects_per_group=results_per_talk)
-        result = col.query.near_vector(
-            near_vector=query_vector,
-            limit=limit,
-            offset=offset,
-            filters=weaviate_filter,
-            target_vector="default",
-            group_by=group_by_arg,
-            return_metadata=MetadataQuery(distance=True, certainty=True),
-        )
-        # weaviate-client returns groups as a dict {group_value: GroupObject};
-        # iterate its values and read the group value from .name.
-        groups_raw = getattr(result, "groups", None)
-        if not groups_raw:
-            return "No results found."
-        groups_out = []
-        for group in groups_raw.values():
-            group_val = getattr(group, "name", None)
-            try:
-                talk_id_str = f"talk_{int(group_val)}"
-            except (ValueError, TypeError):
-                talk_id_str = str(group_val)
-            paragraphs = []
-            for obj in group.objects:
-                props = obj.properties
-                meta = obj.metadata
-                relevance = getattr(meta, "certainty", None)
-                dist = getattr(meta, "distance", None)
-                paragraphs.append(fmt(
-                    snippet_fn(props), props,
-                    relevance=relevance, score_type="vector_certainty", distance=dist,
-                ))
-            groups_out.append({"talk_id": talk_id_str, "paragraphs": paragraphs})
-        has_more = bool(total is not None and (offset + len(groups_out)) < total)
-        return json.dumps(
-            {"search_mode": "vector_grouped", "groups": groups_out, "total": total, "has_more": has_more},
-            ensure_ascii=False,
-            indent=2,
-        )
-
     # Paragraphs that quote the query go first, whatever hybrid search makes of them. The page is then cut from the
     # combined list, so the ranking is read from its start.
     quotes = []
@@ -775,14 +727,17 @@ async def search(
             quotes = find_quotes(col, query, weaviate_filter)
         except Exception as e:
             logger.warning("Quote lookup failed (search goes on without it): %s", e)
-    fetch_offset, fetch_limit = (0, offset + limit) if quotes else (offset, limit)
+    if group_by_talk:
+        fetch_offset, fetch_limit = 0, GROUPED_PARAGRAPHS
+    else:
+        fetch_offset, fetch_limit = (0, offset + limit) if quotes else (offset, limit)
 
-    # Execute the appropriate Weaviate query (non-grouped)
+    # Execute the appropriate Weaviate query
     if effective_alpha == 1.0:
         result = col.query.near_vector(
             near_vector=query_vector,
-            limit=limit,
-            offset=offset,
+            limit=fetch_limit,
+            offset=fetch_offset,
             filters=weaviate_filter,
             target_vector="default",
             return_metadata=MetadataQuery(distance=True, certainty=True),
@@ -813,12 +768,12 @@ async def search(
             kwargs["query_properties"] = query_properties
         result = col.query.hybrid(**kwargs)
 
-    # Non-grouped output
     objects = result.objects
     quote_share = {obj.uuid: share for obj, share in quotes}
     if quotes:
-        ranked = [obj for obj, _ in quotes] + [obj for obj in objects if obj.uuid not in quote_share]
-        objects = ranked[offset:offset + limit]
+        objects = [obj for obj, _ in quotes] + [obj for obj in objects if obj.uuid not in quote_share]
+        if not group_by_talk:
+            objects = objects[offset:offset + limit]
     if not objects:
         return "No results found."
 
@@ -848,6 +803,21 @@ async def search(
                 relevance=relevance, score_type="hybrid_fusion",
             )
         results.append(row)
+
+    if group_by_talk:
+        talks: dict[str, list] = {}     # in rank order: a talk's first row is its best
+        for row in results:
+            talks.setdefault(row["talk_id"], []).append(row)
+        groups = [{"talk_id": talk_id, "paragraphs": rows[:results_per_talk]}
+                  for talk_id, rows in list(talks.items())[offset:offset + limit]]
+        if not groups:
+            return "No results found."
+        return json.dumps(
+            {"search_mode": f"{search_mode}_grouped", "groups": groups, "total": total,
+             "has_more": offset + limit < len(talks)},
+            ensure_ascii=False,
+            indent=2,
+        )
 
     has_more = bool(total is not None and (offset + len(results)) < total)
     return json.dumps(

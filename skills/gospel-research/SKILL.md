@@ -69,7 +69,8 @@ Traps that the descriptions do not spell out:
 - `speaker` is a substring filter: a surname such as "Smith" matches many speakers. Check `speaker_name` on the rows
   before attributing anything, and before reporting a browse `total` as one person's count.
 - `sort_by` works only with an empty query; with a query it is ignored. `group_by_talk` needs a query, works only on
-  `paragraphs`, and ranks by meaning alone (alpha does not apply), so it suits themes, not exact words or names.
+  `paragraphs`, and ranks talks by their best paragraph; `alpha` works as in an ungrouped search. `limit`, `offset` and
+  `has_more` then count talks, but `total` counts paragraphs.
 - With the default hybrid search, `relevance` ranks hits within one call and cannot be compared between calls. With
   `alpha=1.0` it is a vector certainty, which can be compared across calls with the same query. A `paragraphs` hit
   with `score_type` "quote_match" holds the query's words in order, or most of them: its `relevance` is that share. Even 1.0
