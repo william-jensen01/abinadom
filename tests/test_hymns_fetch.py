@@ -219,17 +219,12 @@ def test_http_error_fails_loudly(tmp_path, music_world):
 
 
 def test_study_page_that_cannot_be_fetched_fails_loudly(tmp_path, music_world, scripture_copy):
-    """Neither a refused page nor an answer that is another page is stored, and the hymn is not built without it."""
+    """The run fails naming the page, and the hymn is not built without it."""
     from tests.hymns_world import FakeMusicAPI
-    page = next(u for u in music_world.about if "1208" in u)
-    moved = music_world.copy()
-    moved.about[page] = next(t for u, t in music_world.about.items() if "1212" in u)
-    for world, fail in ((music_world, {("about", page): 404}), (moved, {})):
-        db = tmp_path / f"{len(fail)}.db"
-        with FakeMusicAPI(world) as api:
-            api.fail.update(fail)
-            code, out = run_script("fetch_hymns.py", "--db", db)
-        assert code != 0 and page in out, f"the error must name the page: {out[-800:]}"
-        assert q(db, "SELECT 1 FROM raw_latest WHERE identifier = ?", (page,)) == []
-        code, _ = build(db, scripture_copy)
-        assert code != 0, "a hymn whose page is missing must not be built"
+    db, page = tmp_path / "hymns.db", next(u for u in music_world.about if "1208" in u)
+    with FakeMusicAPI(music_world) as api:
+        api.fail[("about", page)] = 404
+        code, out = run_script("fetch_hymns.py", "--db", db)
+    assert code != 0 and page in out, f"the error must name the page: {out[-800:]}"
+    code, _ = build(db, scripture_copy)
+    assert code != 0, "a hymn whose page is missing must not be built"

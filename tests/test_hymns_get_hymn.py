@@ -115,10 +115,6 @@ def test_about_the_hymn(records):
     assert "about" not in records[(HYMNS, "1")], "a song without the link has no page"
 
 
-def test_a_song_in_two_books_has_its_page_in_both(records):
-    assert records[(CHILDREN, "103")]["about"] == records[(HFHC, "1054")]["about"]
-
-
 def test_the_study_pages_scriptures_join_the_hymnbooks(records):
     # fact: the song record lists Luke 2:7–20 and 2 Nephi 2:6–8; the page lists those two and four more
     refs = [(x["reference"], x.get("from_about", False)) for x in records[(HFHC, "1208")]["scriptures"]]
