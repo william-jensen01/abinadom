@@ -24,6 +24,8 @@ import hashlib
 import re
 import sqlite3
 import sys
+from array import array
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -121,6 +123,7 @@ class Data:
         self._paras: dict[int, list[str]] = {}
         self._minimal: dict[int, str] | None = None
         self._df: Counter | None = None
+        self._words: list[str] | None = None
         self._gap: dict[int, set[int]] | None = None
         self._generated: dict[int, sqlite3.Row] | None = None
 
@@ -230,6 +233,22 @@ class Data:
     def talks_containing(self, phrase: str) -> int:
         n = norm(phrase)
         return sum(n in t for t in self.minimal_texts().values())
+
+    def talks_nearly_containing(self, words: list[str], changed: int) -> set[int]:
+        """The talks whose body holds `words` in a row with at most `changed` of them different."""
+        if self._words is None:
+            self._words, self._at, self._starts, self._ids = [], defaultdict(lambda: array("I")), [], []
+            for talk_id, text in self.minimal_texts().items():
+                self._starts.append(len(self._words))
+                self._ids.append(talk_id)
+                for w in text.split():
+                    self._at[w].append(len(self._words))
+                    self._words.append(w)
+        # such a passage has at least one of any changed + 1 words in place: look around the least common ones
+        rare = sorted(range(len(words)), key=lambda i: len(self._at.get(words[i], ())))[:changed + 1]
+        starts = {at - i for i in rare for at in self._at.get(words[i], ()) if at >= i}
+        return {self._ids[bisect_right(self._starts, at) - 1] for at in starts
+                if sum(a != b for a, b in zip(words, self._words[at:at + len(words)])) <= changed}
 
     # -- scripture -----------------------------------------------------------
     def book(self, cite_abbr: str):
@@ -460,6 +479,125 @@ def gen_get_talk(d: Data, pick: Pick, talks) -> list:
 EXACT_QUOTE_SAMPLE = 20
 
 
+# Short quotes and longer ones are measured apart: with one word of six or seven wrong, little is left to find them by.
+# {set: (fewest words, most words, sample size)}. Of 60 short quotes, a change from 35% to 61% ranked first (what #59's
+# word minimum did) is 16 quotes, three times the chance difference between two samples; of 40, only 2.4 times. Longer
+# quotes are found more evenly, so 40 do.
+MISREMEMBERED = {"misremembered_short": (6, 10, 60), "misremembered_long": (11, 30, 40)}
+
+# Ordinary words that stand in for one another in a sentence remembered wrong: a word becomes another of its line.
+SAME_KIND = [line.split() for line in """
+    the a an this that our your my his her their every
+    some many all most any few several
+    i we you he she they
+    me us him them
+    of in on at by for with from to into through about upon among
+    and but or so yet
+    because when while if as though since until where
+    is was are were
+    has have had
+    will would can could may might should must shall
+    do does did
+    not never
+    very so truly really quite
+    even just only also still
+    now then here there
+    how why
+    said told asked
+    see know think feel believe
+    make give take bring
+    good great new old little wonderful
+    more less
+    who which what
+""".strip().splitlines()]
+# Any other word becomes an ordinary one with the same ending. Those of the last line serve as noun and as verb.
+SAME_ENDING = [(ending, words.split()) for ending, words in (
+    ("ing", "working giving looking making living coming helping turning"),
+    ("ed", "asked wanted turned called worked needed looked helped"),
+    ("ly", "surely simply clearly quickly gladly greatly mostly kindly"),
+    ("s", "things days times places friends hands words years"),
+    ("", "work help hope need change place call care turn look"))]
+
+
+def ordinary_words(word: str) -> list[str]:
+    """The words `word` can be misremembered as."""
+    for kind in SAME_KIND:
+        if word in kind:
+            return kind
+    return next(words for ending, words in SAME_ENDING if word.endswith(ending))
+
+
+def misremember(sentence: str, pick: Pick) -> tuple[str, list[str]] | None:
+    """(the sentence with one word in five replaced, at least one, by an ordinary word it doesn't hold; what was
+    replaced). Which words and by what comes from the hash. Names stay as they are, so a capitalised word is replaced
+    only when it is a common little word. None when too few words can be replaced."""
+    tokens = sentence.split()
+    held = set(norm(sentence).split())
+    places = {}
+    for i, token in enumerate(tokens):
+        m = re.fullmatch(r"(\W*)([A-Za-z]+)(\W*)", token)
+        if m and (m[2].islower() or any(m[2].lower() in kind for kind in SAME_KIND)):
+            places[i] = m
+    n = max(1, round(len(norm(sentence).split()) / 5))
+    if len(places) < n:
+        return None
+    changes = []
+    for i in sorted(pick.some(places, n, lambda i: i, f"misremember:{sentence}")):
+        before, word, after = places[i].groups()
+        options = [w for w in ordinary_words(word.lower()) if w not in held and w != "an"]   # "an" fits few next words
+        if not options:
+            return None
+        new = pick.one(options, lambda w: w, f"word:{i}:{sentence}")
+        held.add(new)
+        if new == "i" or (word[0].isupper() and (i == 0 or word != "I")):
+            new = new.capitalize()
+        tokens[i] = before + new + after
+        changes.append(f"{word} -> {new}")
+    return " ".join(tokens), changes
+
+
+def misremembered_quote(d: Data, talk_id: int, pick: Pick, fewest: int, most: int) -> tuple | None:
+    """(sentence, the same misremembered, what was replaced) of the talk: a whole plain sentence of so many words that
+    no other talk body holds, not even with as many words different as were replaced (it would answer as well)."""
+    paras = d.paragraphs(talk_id)
+    cands = {s for p in paras[1:-1] or paras for s in re.split(r"(?<=[.!?”])\s+", p.strip())
+             if fewest <= len(norm(s).split()) <= most and s[:1].isupper()
+             and re.search(r"(?<!\b[A-Z])(?<!\b[DMJS]r)(?<!\bMrs)[.!?]”?$", s)     # not cut off after "David O." or “wise”
+             and not re.search(r"[\d()\[\]]", s)}
+    for s in pick.order(cands, lambda s: s, f"sentence:{talk_id}"):
+        altered = misremember(s, pick)
+        if (altered and d.talks_containing(s) == 1
+                and d.talks_nearly_containing(norm(altered[0]).split(), len(altered[1])) == {talk_id}):
+            return s, *altered
+    return None
+
+
+def misremembered_measures(d: Data, pick: Pick, talks, exclude: set[int]) -> list:
+    """A sentence of a talk with one word in five wrong, on default paragraph search: short and longer ones, each a
+    corpus-wide sample and its holdout. No talk is used twice, nor any of `exclude`."""
+    out, used = [], set(exclude)
+    for name, (fewest, most, size) in MISREMEMBERED.items():
+        for suffix in ("", HOLDOUT):
+            n = 0
+            for r in pick.order([r for r in talks if r["ID"] not in used], TALK, name + suffix):
+                found = misremembered_quote(d, r["ID"], pick, fewest, most)
+                if not found:
+                    continue
+                sentence, query, changes = found
+                used.add(r["ID"])
+                out.append(measure(f"search.{name}{'_holdout' if suffix else ''}.talk_{r['ID']}", "search",
+                                   {"query": query, "collection": "paragraphs"},
+                                   {"path": "results", "key": "talk_id", "value": f"talk_{r['ID']}",
+                                    "contains": {"snippet": sentence}},
+                                   f"sentence of talk {r['ID']} ({r['Year']}) paragraph text (extractor over content "
+                                   f"talkbody), changed here: {', '.join(changes)}; no other talkbody.TextMinimal "
+                                   f"holds it, or comes as close to the changed wording", name + suffix))
+                n += 1
+                if n == size:
+                    break
+    return out
+
+
 def quote_sample(d: Data, pick: Pick, talks, label: str, exclude=frozenset()) -> list:
     """EXACT_QUOTE_SAMPLE (talk row, sentence): conference talks in hash order, each with its first quote_sentence."""
     out = []
@@ -474,7 +612,7 @@ def quote_sample(d: Data, pick: Pick, talks, label: str, exclude=frozenset()) ->
 
 def exact_quote_measures(d: Data, pick: Pick, talks) -> list:
     """An exact sentence of a talk on default paragraph search, flat (exact_quote_default) and grouped by talk
-    (exact_quote_grouped), over a corpus-wide sample and its holdout."""
+    (exact_quote_grouped), over a corpus-wide sample and its holdout; then the misremembered ones, of other talks."""
     out = []
     main = quote_sample(d, pick, talks, "exact_quote_default")
     held = quote_sample(d, pick, talks, "exact_quote_default" + HOLDOUT, exclude={r["ID"] for r, _ in main})
@@ -491,7 +629,7 @@ def exact_quote_measures(d: Data, pick: Pick, talks) -> list:
                                {"query": s, "collection": "paragraphs", "group_by_talk": True},
                                {"path": "groups", "key": "talk_id", "value": f"talk_{r['ID']}"}, src,
                                "exact_quote_grouped" + suffix))
-    return out
+    return out + misremembered_measures(d, pick, talks, {r["ID"] for r, _ in main + held})
 
 
 SELF_RETRIEVAL_SAMPLE = 10

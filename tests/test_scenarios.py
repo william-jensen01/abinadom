@@ -1,7 +1,9 @@
 """Run every scenario (docs/SCENARIOS.md) against SCI_SCENARIOS_TARGET ("prod" or "replica"); skipped when unset.
 The replica target reads its env file from SCI_REPLICA_ENV."""
+import io
 import json
 import os
+import re
 
 import pytest
 
@@ -92,7 +94,28 @@ def test_measure_aggregation():
     scenarios = [_measure(f"m{i}", "set") for i in range(len(hits))]
     rows = scn.evaluate(scenarios, [_results(*h) for h in hits])
     assert [r["rank"] for r in rows] == [1, 6, 13, None]
-    assert scn.measure_sets(rows) == {"set": {"n": 4, "hit@5": 1, "hit@10": 2, "hit@20": 3}}
+    assert scn.measure_sets(rows) == {"set": {"n": 4, "hit@1": 1, "hit@5": 1, "hit@10": 2, "hit@20": 3,
+                                              "quote_match": 0}}
+
+
+def test_report_counts_the_queries_that_got_a_quote_match():
+    def found(*score_types):
+        return scn.Result.from_text(json.dumps({"results": [{"talk_id": "talk_9", "score_type": t}
+                                                            for t in score_types]})), 0.1
+    results = [found("quote_match", "quote_match", "hybrid_fusion"), found("hybrid_fusion"),
+               (scn.Result.from_text("No results found."), 0.1)]
+    rows = scn.evaluate([_measure(f"m{i}", "set") for i in range(3)], results)
+    out = io.StringIO()
+    scn.report(rows, None, out)
+    assert re.search(r"set +n=3 .* quote_match 1\n", out.getvalue()), out.getvalue()
+
+
+def test_no_change_is_claimed_for_what_an_older_run_did_not_record():
+    rows = scn.evaluate([_measure("m", "set")], [_results("talk_1")])
+    older = {"started": "x", "rows": [], "measures": {"set": {"n": 1, "hit@5": 0, "hit@10": 1, "hit@20": 1}}}
+    out = io.StringIO()
+    scn.report(rows, older, out)
+    assert "hit@1 1  hit@5 1 (+1)  hit@10 1 (=)  hit@20 1 (=)  quote_match 0\n" in out.getvalue(), out.getvalue()
 
 
 def test_measure_never_fails_the_run():
@@ -119,7 +142,6 @@ def test_measure_warning_threshold():
 
 
 def test_report_warns_at_top_and_shows_sets_only():
-    import io
     rows = scn.evaluate([_measure(f"m{i}", "set") for i in range(4)], [_results("talk_9")] * 4)
     prev = {"started": "x", "rows": [], "measures": {"set": {"n": 4, "hit@5": 4, "hit@10": 4, "hit@20": 4}}}
     out = io.StringIO()

@@ -34,3 +34,26 @@ source = "2026-12-11: asked for the Monson talk about finding money in the pocke
 measure = "experience"
 args = { query = "finding money in the pocket of dirty clothes while doing the laundry", collection = "talks", speaker = "Monson" }
 expect = { path = "results", key = "talk_id", value = "talk_7841" }
+
+# Issue #59: a sentence from a long paragraph, quoted exactly and misremembered, on default search.
+[[scenario]]
+id = "experience.quote_in_long_paragraph"
+tool = "search"
+source = "issue #59: sentence of core talk 3456 (Victor L. Brown, October 1980), in a 679-character paragraph; no other talk has it"
+known_fail = "issue #59's fix is not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Are there old dilapidated barns and outbuildings, or are the properties neatly maintained and fenced?", collection = "paragraphs", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_3456", k = 1, contains = { snippet = "Are there old dilapidated barns and outbuildings" } },
+]
+
+[[scenario]]
+id = "experience.quote_misremembered"
+tool = "search"
+source = "issue #59: core talk 1317 (Sterling W. Sill, April 1964) has 'While this story is only a fantasy, it contains the germ of a great possibility.'; three of its words are changed here"
+known_fail = "issue #59's fix is not deployed to prod yet"
+known_fail_targets = ["prod"]
+args = { query = "Though this story is just a fantasy, it contains the start of a great possibility.", collection = "paragraphs", limit = 5 }
+checks = [
+  { type = "in_top", path = "results", key = "talk_id", value = "talk_1317", k = 1, contains = { snippet = "it contains the germ of a great possibility" } },
+]

@@ -71,7 +71,9 @@ Traps that the descriptions do not spell out:
 - `sort_by` works only with an empty query; with a query it is ignored. `group_by_talk` needs a query, works only on
   `paragraphs`, and ranks by meaning alone (alpha does not apply), so it suits themes, not exact words or names.
 - With the default hybrid search, `relevance` ranks hits within one call and cannot be compared between calls. With
-  `alpha=1.0` it is a vector certainty, which can be compared across calls with the same query.
+  `alpha=1.0` it is a vector certainty, which can be compared across calls with the same query. A `paragraphs` hit
+  with `score_type` "quote_match" holds the query's words in order, or most of them: its `relevance` is that share. Even 1.0
+  does not prove the exact wording, since other words may stand in between: compare the snippet.
 - If `search_mode` says the embedding service is unavailable, results are keyword-only: tell the user, and expect
   weaker results for ideas phrased differently from the talks.
 
@@ -79,10 +81,10 @@ Traps that the descriptions do not spell out:
 
 When the user asks whether a speaker said something:
 
-1. Search for the words on `paragraphs` with `alpha=0.0` and `query_properties=["text"]`, without a speaker filter
-   first: the attribution may be wrong. Keyword search returns paragraphs sharing any of the words, so a hit proves
-   nothing until its snippet contains the wording. If the full sentence finds nothing close, retry with its five to
-   eight most distinctive words, then with a near paraphrase at the default alpha.
+1. Search for the words alone on `paragraphs` at the default alpha, without a speaker filter first: the attribution
+   may be wrong. Paragraphs that nearly hold the wording come first, but a hit proves nothing until its snippet
+   contains the wording. If nothing is close, or the quote is under six words, search with `alpha=0.0` and
+   `query_properties=["text"]`: first the full wording, then its five to eight most distinctive words.
 2. When a paragraph has the wording, read it in the talk with `get_talk`: the speaker may be quoting someone else
    (an earlier leader, a hymn, a scripture). Report who the words belong to.
 3. Report speaker, title, month and year, and the passage as the talk gives it, noting any difference from the

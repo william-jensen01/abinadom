@@ -379,7 +379,10 @@ def weaviate_env(tmp_path_factory):
         if not client.collections.exists(name):
             client.collections.create(name, vector_config=Configure.Vectors.self_provided(),
                                       properties=[Property(name="text", data_type=DataType.TEXT)])
-        client.collections.use(name).data.insert({"text": "seed"}, vector=[0.1] * DIM)
+        # what every loaded row has: a search can return this one too
+        client.collections.use(name).data.insert(
+            {"text": "seed", "talk_id": 1, "title": "Seed", "speaker_name": "Seed Speaker", "conference_year": 1942,
+             "conference_month": "April"}, vector=[0.1] * DIM)
     yield client, {"WEAVIATE_HOST": "localhost", "WEAVIATE_PORT": str(port), "WEAVIATE_GRPC_PORT": str(grpc),
                    "EMBEDDING_URL": f"http://127.0.0.1:{srv.server_address[1]}"}
     client.close()
