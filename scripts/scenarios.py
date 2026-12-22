@@ -14,8 +14,8 @@ scenarios/hymns.toml and scenarios/teachings.toml
 (see docs/SCENARIOS.md). Each run is saved to scenarios/.runs/<target>-<UTC time>.json and compared with the
 previous run of the same target: DRIFT (totals, output changed, status changes) is reported but never fails the run.
 A scenario with `measure = "<set>"` is a measure, not a check: it is called once with limit 20 and its expected item's
-rank is recorded; the report shows each set's hit@5/10/20 and the change since the previous run. Sets named
-"<set>.holdout" run only with --holdout.
+rank is recorded; the report shows each set's hit@1/5/10/20, how many of its queries got a quote match, and the change
+since the previous run. Sets named "<set>.holdout" run only with --holdout.
 Exit status: 0 when every contract (non-measure scenario) passed or is known_fail; 1 on any other failure.
 """
 from __future__ import annotations
@@ -39,7 +39,7 @@ SCENARIO_DIR = ROOT / "scenarios"
 RUNS_DIR = SCENARIO_DIR / ".runs"
 DEFAULT_PROD_URL = "http://127.0.0.1:7363/mcp"
 MEASURE_LIMIT = 20
-MEASURE_HITS = (5, 10, 20)
+MEASURE_HITS = (1, 5, 10, 20)
 # Two reloads of identical data moved hit@20 by up to 2 of 40, so a drop warns only past that noise.
 WARN_REL_DROP, WARN_MIN_DROP = 0.25, 3
 HOLDOUT_SUFFIX = ".holdout"
@@ -322,6 +322,12 @@ def measure_rank(r: Result, expect: dict) -> int | None:
     except CheckFailed:
         return None
     return find_rank(items, expect["key"], expect["value"], expect.get("contains"), expect.get("equals"))[0]
+
+
+def quote_matches(r: Result) -> int:
+    """How many of a search's results are marked as holding the query's words (score_type quote_match)."""
+    results = r.data.get("results") if isinstance(r.data, dict) else None
+    return sum(isinstance(x, dict) and x.get("score_type") == "quote_match" for x in results or [])
 
 
 def _where(item, where: dict) -> bool:
@@ -657,8 +663,8 @@ def evaluate(scenarios: list[dict], results: list[tuple[Result, float]], target:
     for s, (r, secs) in zip(scenarios, results):
         if "measure" in s:
             rows.append({"id": s["id"], "tool": s["tool"], "status": "measure", "measure": s["measure"],
-                         "rank": measure_rank(r, s["expect"]), "seconds": round(secs, 2),
-                         "output_head": r.text[:400]})
+                         "rank": measure_rank(r, s["expect"]), "quote_matches": quote_matches(r),
+                         "seconds": round(secs, 2), "output_head": r.text[:400]})
             continue
         failures = run_checks(s, r)
         known = known_fail(s, target)
@@ -690,15 +696,17 @@ def summarize(rows: list[dict]) -> dict:
 
 
 def measure_sets(rows: list[dict]) -> dict:
-    """{set: {"n", "hit@5", "hit@10", "hit@20"}}: how many of the set's expected items ranked within each depth."""
+    """{set: {"n", "hit@1", "hit@5", "hit@10", "hit@20", "quote_match"}}: how many of the set's expected items ranked
+    within each depth, and how many of its queries got any quote_match result."""
     out: dict = {}
     for row in rows:
         if row["status"] != "measure":
             continue
-        agg = out.setdefault(row["measure"], {"n": 0, **{f"hit@{k}": 0 for k in MEASURE_HITS}})
+        agg = out.setdefault(row["measure"], {"n": 0, **{f"hit@{k}": 0 for k in MEASURE_HITS}, "quote_match": 0})
         agg["n"] += 1
         for k in MEASURE_HITS:
             agg[f"hit@{k}"] += row["rank"] is not None and row["rank"] <= k
+        agg["quote_match"] += row["quote_matches"] > 0
     return dict(sorted(out.items()))
 
 
@@ -718,13 +726,13 @@ def measure_warnings(cur: dict, prev: dict | None) -> list[str]:
 
 def _measure_line(name: str, agg: dict, old: dict | None) -> str:
     parts = []
-    for k in MEASURE_HITS:
-        v = agg[f"hit@{k}"]
+    for key in (*(f"hit@{k}" for k in MEASURE_HITS), "quote_match"):
+        v = agg[key]
         delta = ""
-        if old and old.get("n") == agg["n"]:
-            dv = v - old[f"hit@{k}"]
+        if old and old.get("n") == agg["n"] and key in old:     # an older run did not record all of them
+            dv = v - old[key]
             delta = f" ({dv:+d})" if dv else " (=)"
-        parts.append(f"hit@{k} {v}{delta}")
+        parts.append(f"{key} {v}{delta}")
     note = "" if not old or old.get("n") == agg["n"] else f"  (n was {old.get('n')})"
     return f"  {name:30} n={agg['n']:<3} " + "  ".join(parts) + note
 
@@ -764,7 +772,9 @@ def report(rows: list[dict], prev: dict | None, out=sys.stdout) -> list[str]:
     for d in drifts:
         print(f"  {d}"[:220], file=out)
     if measures:
-        print("\nMEASURES (informational; change vs previous run in brackets)", file=out)
+        print("\nMEASURES (informational; change vs previous run in brackets)\n"
+              "  quote_match: queries with at least one result marked as holding the query's words; on a question that "
+              "can be right or wrong", file=out)
         for name, agg in measures.items():
             print(_measure_line(name, agg, prev_measures.get(name)), file=out)
     s = summarize(rows)
