@@ -6,34 +6,42 @@ the same thing (the paragraph's vector covers all its sentences). This finds it 
 import re
 from difflib import SequenceMatcher
 
-# Shorter queries are often topics, which many paragraphs hold word for word without being what was asked for.
-MIN_WORDS = 6
-# The share of the query's words a paragraph must hold in order: a quote remembered with one word in five wrong still
-# matches; a question in the user's own words rarely does.
-MIN_SHARE = 0.75
+# Shorter queries are often topics, which many paragraphs hold word for word without being what was asked for. Longer
+# ones than MAX_WORDS are not looked up: matching them holds up the server's other requests.
+MIN_WORDS, MAX_WORDS = 6, 200
+# A paragraph quotes the query when it holds all its words in order, or this share of them (a quote remembered with one
+# word in five wrong) and at least this many: "the blessings of paying an honest tithing" is 7 of the 9 words of a
+# question about it.
+MIN_SHARE, MIN_HELD = 0.75, 8
 CANDIDATES = 20
+# When this many of the candidates match, the query is a stock phrase, and holding it says little about a paragraph.
+STOCK_PHRASE = 6
 
 
 def _words(text: str) -> list[str]:
     return re.findall(r"\w+", (text or "").lower())
 
 
-def share_in_order(query: list[str], text: list[str]) -> float:
-    """The share of the query's words that `text` holds in the query's order. Words spread over more than twice the
-    query's length are not a quote of it: then only the longest unbroken run counts."""
-    runs = [m for m in SequenceMatcher(None, query, text, autojunk=False).get_matching_blocks() if m.size]
-    if not runs:
-        return 0.0
-    if runs[-1].b + runs[-1].size - runs[0].b <= 2 * len(query):
-        return sum(m.size for m in runs) / len(query)
-    return max(m.size for m in runs) / len(query)
+def words_in_order(query: list[str], text: list[str]) -> int:
+    """How many of the query's words a stretch of `text` twice the query's length holds in the query's order, at best.
+    Stretch by stretch, because over a whole paragraph a wrongly remembered word pairs with a distant copy of itself."""
+    step = max(1, len(query) // 2)
+    return max(sum(m.size for m in SequenceMatcher(None, query, text[i:i + 2 * len(query)], autojunk=False)
+                   .get_matching_blocks())
+               for i in range(0, max(1, len(text) - 2 * len(query) + step), step))
 
 
 def find_quotes(col, query: str, filters=None) -> list[tuple]:
     """[(object, share of the query's words it holds)] of the paragraphs in `col` that quote the query, best first."""
     asked = _words(query)
-    if len(asked) < MIN_WORDS:
+    if not MIN_WORDS <= len(asked) <= MAX_WORDS:
         return []
     found = col.query.bm25(query=query, query_properties=["text"], limit=CANDIDATES, filters=filters).objects
-    shares = [(obj, share_in_order(asked, _words(obj.properties.get("text")))) for obj in found]
-    return sorted((s for s in shares if s[1] >= MIN_SHARE), key=lambda s: -s[1])   # stable: ties keep keyword order
+    quotes = []
+    for obj in found:
+        held = words_in_order(asked, _words(obj.properties.get("text")))
+        if held == len(asked) or (held >= MIN_HELD and held / len(asked) >= MIN_SHARE):
+            quotes.append((obj, held / len(asked)))
+    if len(quotes) >= STOCK_PHRASE:
+        return []
+    return sorted(quotes, key=lambda q: -q[1])   # stable: ties keep keyword order

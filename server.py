@@ -540,7 +540,8 @@ async def search(
         alpha: Blend of vector (1.0) and keyword/BM25 (0.0). Default 0.7 (hybrid); 0.4 for
             scripture_verses and hymns, where people remember the wording and keyword matches should weigh more.
             Between the two, paragraphs holding a query of 6 or more words nearly word for word come first
-            (score_type "quote_match"; relevance is then the share of the query's words found in order).
+            (score_type "quote_match"; relevance is then the share of the query's words found in order), unless
+            it is a stock phrase that many paragraphs hold.
         group_by_talk: If True (paragraphs only), cluster results by talk_id.
             Grouped results are always vector-ranked (search_mode "vector_grouped")
             regardless of alpha, and require the embedding service; alpha applies
@@ -767,8 +768,12 @@ async def search(
     # Paragraphs that quote the query go first, whatever hybrid search makes of them. The page is then cut from the
     # combined list, so the ranking is read from its start.
     quotes = []
-    if collection == "paragraphs" and 0.0 < alpha < 1.0 and (not query_properties or "text" in query_properties):
-        quotes = find_quotes(col, query, weaviate_filter)
+    if (collection == "paragraphs" and 0.0 < alpha < 1.0
+            and (not query_properties or "text" in {p.split("^")[0] for p in query_properties})):   # "text^3": boosted
+        try:
+            quotes = find_quotes(col, query, weaviate_filter)
+        except Exception as e:
+            logger.warning("Quote lookup failed (search goes on without it): %s", e)
     fetch_offset, fetch_limit = (0, offset + limit) if quotes else (offset, limit)
 
     # Execute the appropriate Weaviate query (non-grouped)
