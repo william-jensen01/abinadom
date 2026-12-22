@@ -14,7 +14,7 @@ import json
 from weaviate.classes.config import DataType, Property, Tokenization
 from weaviate.util import generate_uuid5
 
-from config.hymn_books import word_runs
+from config.hymn_books import SEARCH_PROPERTIES, word_runs
 from config.pipeline_config import WEAVIATE_HYMNS_COLLECTION
 from loaders.incremental import IncrementalLoader, content_hash
 from loaders.shared_transforms import hymn_text
@@ -69,6 +69,7 @@ class HymnLoader(IncrementalLoader):
     PROPERTIES = PROPERTIES
     LABEL = "hymns"
     PROBE_PROPERTIES = ["title", "lyrics"]
+    SEARCH_PROPERTIES = SEARCH_PROPERTIES
 
     def uuid(self, row: dict) -> str:
         return hymn_uuid(row["book_slug"], row["number"])

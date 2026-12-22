@@ -11,7 +11,7 @@ from weaviate.classes.config import Configure, Tokenization
 
 from loaders.hymn_loader import HymnLoader
 from tests.hymns_world import HYMNS_COLLECTION, run_script
-from tests.scripture_world import EmbedHandler
+from tests.scripture_world import EmbedHandler, call_tools
 
 
 def test_force_reembeds_every_record(hymns_loaded, music_world):
@@ -30,7 +30,6 @@ def test_a_collection_from_before_the_study_pages_gains_them(hymns_loaded):
     """A collection loaded by older code lacks properties: the next load adds them as they are declared (left to
     Weaviate, a filter field would become a word-searched one), without dropping the collection."""
     from loaders import hymn_loader
-    from tests.scripture_world import call_tools
     db, client, env = hymns_loaded
     client.collections.delete(HYMNS_COLLECTION)
     client.collections.create(HYMNS_COLLECTION, vector_config=Configure.Vectors.self_provided(),
@@ -52,6 +51,38 @@ def test_load_waits_until_searchable(hymns_loaded):
     code, out = run_script("run_hymns_pipeline.py", "--db", db, env=env)
     assert code == 0 and "'loaded': 0" in out and "waiting" not in out, "nothing stored, nothing to wait for"
     assert "Hymns searchable after 0s" in out, "with nothing stored it still checks the collection"
+
+
+def test_the_load_fails_exactly_when_ordinary_search_misses_a_hymn(hymns_loaded, monkeypatch):
+    """Weaviate can leave a hymn out of the results when one property is among those searched, and rank it rightly
+    when it is not (seen live with `about`). Here that is done to #1208 for each searched property in turn: the load
+    must fail when a user's search misses the hymn, and only then."""
+    db, client, env = hymns_loaded
+    col = client.collections.use(HYMNS_COLLECTION)
+    searchable = {p.name for p in col.config.get().properties if p.index_searchable}
+    victim = next(o for o in col.iterator() if o.properties["number"] == "1208")
+    line = victim.properties["lyrics"].split("\n")[0]
+    collection = type(col.query)
+    bm25 = collection.bm25
+    missed, failed = set(), set()
+    for prop in sorted(searchable):
+        def dropping(self, *args, **kw):
+            found = bm25(self, *args, **kw)
+            if kw.get("filters") is None and prop in (kw.get("query_properties") or searchable):
+                found.objects = [o for o in found.objects if o.uuid != victim.uuid]
+            return found
+
+        monkeypatch.setattr(collection, "bm25", dropping)
+        (r,) = call_tools(env, [("search", {"collection": "hymns", "query": line, "alpha": 0.0})])
+        if "1208" not in [x["number"] for x in r["results"]]:
+            missed.add(prop)
+        code, out = run_script("run_hymns_pipeline.py", "--db", db, "--wait-timeout", "0", env=env)
+        assert code in (0, 3), out[-500:]
+        if code == 3:
+            assert victim.properties["doc_id_str"] in out, out[-500:]
+            failed.add(prop)
+    assert missed and missed != searchable, "some properties are searched by default, some are not"
+    assert failed == missed
 
 
 def test_wait_timeout_fails_loudly(hymns_loaded, monkeypatch):
@@ -85,7 +116,7 @@ class _Collection:
         return SimpleNamespace(properties={"title": "T", "lyrics": "\nfirst line\nsecond",
                                            "doc_id_str": f"doc_{self.current}"})
 
-    def bm25(self, query, limit, return_metadata, filters=None):
+    def bm25(self, query, limit, return_metadata, filters=None, query_properties=None):
         assert query == "first line", "searched by the first line of the lyrics"
         own, top = self.objects[self.current]
         return SimpleNamespace(objects=[_hit(self.current, own)] if filters is not None else top[:limit])

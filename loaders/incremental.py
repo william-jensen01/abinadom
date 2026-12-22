@@ -5,11 +5,12 @@ Vectors are computed here (embed_fn, the document-task embedder) and passed expl
 reload replaces an object instead of adding one. Each object carries a content_hash of what it holds: a reload embeds
 only records whose hash changed, and deletes the objects of records the database no longer has. What could not be
 stored or deleted is listed in `failures`: the pipeline scripts fail the run on any. After a load,
-wait_until_searchable waits until keyword search ranks the stored objects where their own score puts them.
+wait_until_searchable waits until keyword search, over the properties an ordinary search of the collection matches,
+ranks the stored objects where their own score puts them.
 
-A collection subclasses IncrementalLoader and sets NAME, PROPERTIES, LABEL and PROBE_PROPERTIES, and defines uuid(row),
-prepare(row) and probe_query(props). prepare's properties include content_hash (content_hash() of the text and the
-other properties) and doc_id_str (a readable id, named in failures).
+A collection subclasses IncrementalLoader and sets NAME, PROPERTIES, LABEL, PROBE_PROPERTIES and SEARCH_PROPERTIES, and
+defines uuid(row), prepare(row) and probe_query(props). prepare's properties include content_hash (content_hash() of
+the text and the other properties) and doc_id_str (a readable id, named in failures).
 """
 import hashlib
 import json
@@ -32,6 +33,7 @@ class IncrementalLoader:
     PROPERTIES: list[Property]        # its schema; one an existing collection lacks is added
     LABEL: str                        # what the objects are, plural, in messages ("hymns")
     PROBE_PROPERTIES: list[str]       # the properties probe_query reads
+    SEARCH_PROPERTIES: list[str] | None   # what the collection's search tool matches by default; None: all searchable
 
     def __init__(self, client: weaviate.WeaviateClient, embed_fn: Callable[[list[str]], list[list[float]]],
                  batch_size: int = 100) -> None:
@@ -114,7 +116,8 @@ class IncrementalLoader:
 
     def unsearchable(self, uuids: list[str], limit: int = 10, stop_after: int = 3) -> list[str]:
         """doc_id_str of objects among `uuids` (up to stop_after of them) that keyword search does not yet rank where
-        their own score puts them. Each object is searched for by its probe_query: its score with the search filtered
+        their own score puts them, searching SEARCH_PROPERTIES: a property ordinary searches leave out must not decide
+        whether the load succeeded. Each object is searched for by its probe_query: its score with the search filtered
         to it alone is right at once, but Weaviate's unfiltered top-k search can miss an object until the shard writes
         it out from memory, about a minute after the last write. The object passes when the unfiltered top `limit`
         hold it, or hold `limit` others scoring at least as much. An object not stored at all is named by its uuid."""
@@ -126,9 +129,10 @@ class IncrementalLoader:
             else:
                 p = obj.properties
                 query = self.probe_query(p)
-                own = self._col.query.bm25(query=query, filters=Filter.by_id().equal(uuid), limit=1,
+                own = self._col.query.bm25(query=query, query_properties=self.SEARCH_PROPERTIES,
+                                           filters=Filter.by_id().equal(uuid), limit=1,
                                            return_metadata=MetadataQuery(score=True)).objects
-                top = self._col.query.bm25(query=query, limit=limit,
+                top = self._col.query.bm25(query=query, query_properties=self.SEARCH_PROPERTIES, limit=limit,
                                            return_metadata=MetadataQuery(score=True)).objects
                 if not own:
                     missing.append(p["doc_id_str"])

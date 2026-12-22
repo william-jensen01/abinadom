@@ -88,6 +88,7 @@ class TeachingsLoader(IncrementalLoader):
     PROPERTIES = PROPERTIES
     LABEL = "teachings paragraphs"
     PROBE_PROPERTIES = ["text"]
+    SEARCH_PROPERTIES = None      # search_teachings (tools/teachings_tools.py) names none
 
     def uuid(self, row: dict) -> str:
         return teachings_uuid(row["unit_key"])
