@@ -326,8 +326,10 @@ def measure_rank(r: Result, expect: dict) -> int | None:
 
 def quote_matches(r: Result) -> int:
     """How many of a search's results are marked as holding the query's words (score_type quote_match)."""
-    results = r.data.get("results") if isinstance(r.data, dict) else None
-    return sum(isinstance(x, dict) and x.get("score_type") == "quote_match" for x in results or [])
+    if not isinstance(r.data, dict):
+        return 0
+    results = [*(r.data.get("results") or []), *(p for g in r.data.get("groups") or [] for p in g["paragraphs"])]
+    return sum(isinstance(x, dict) and x.get("score_type") == "quote_match" for x in results)
 
 
 def _where(item, where: dict) -> bool:

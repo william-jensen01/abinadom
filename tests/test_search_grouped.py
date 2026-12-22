@@ -8,6 +8,8 @@ from tests.scripture_world import DIM, call_tools, fake_vector, free_port
 
 # talk 1317 (1964), the quote of issue #60
 QUOTE = "While this story is only a fantasy, it contains the germ of a great possibility."
+# its words, too few for the quote lookup: only the ranking itself can find the talk
+WORDS = "a story only a fantasy"
 QUOTED_TALK = 1317
 CROWDING_TALK = 1      # its four paragraphs are the four closest to the query in meaning
 OTHER_TALKS = range(2, 9)
@@ -15,7 +17,7 @@ OTHER_TALKS = range(2, 9)
 
 def _at(cosine: float) -> list[float]:
     """A unit vector at this cosine to the query's (server.py embeds a query as "search_query: <query>")."""
-    q = fake_vector(f"search_query: {QUOTE}")
+    q = fake_vector(f"search_query: {WORDS}")
     axis = min(range(DIM), key=lambda i: abs(q[i]))
     rest = [(i == axis) - q[axis] * x for i, x in enumerate(q)]
     norm = math.sqrt(sum(x * x for x in rest))
@@ -41,7 +43,7 @@ def grouped(weaviate_env):
     def search(unreachable_embedder=False, **args):
         e = {**env, "EMBEDDING_URL": f"http://127.0.0.1:{free_port()}"} if unreachable_embedder else env
         # year_from leaves out weaviate_env's own seed paragraph, which has no talk
-        return call_tools(e, [("search", {"query": QUOTE, "group_by_talk": True, "year_from": 1964, **args})])[0]
+        return call_tools(e, [("search", {"query": WORDS, "group_by_talk": True, "year_from": 1964, **args})])[0]
 
     yield search
     for i in ids:
@@ -58,12 +60,21 @@ def _talks(result) -> list[int]:
     ({"alpha": 0.0}, "keyword_grouped", "bm25"),
     ({"unreachable_embedder": True}, "keyword_only_embedding_unavailable_grouped", "bm25"),
 ])
-def test_the_talk_holding_the_quoted_words_comes_first(grouped, args, mode, score_type):
+def test_the_talk_holding_the_words_comes_first(grouped, args, mode, score_type):
     result = grouped(**args)
     assert _talks(result)[0] == QUOTED_TALK
     best = result["groups"][0]["paragraphs"][0]
     assert QUOTE in best["snippet"]
     assert (result["search_mode"], best["score_type"]) == (mode, score_type)
+
+
+@pytest.mark.parametrize("unreachable_embedder", [False, True])
+def test_a_quote_puts_its_talk_first_and_shows_the_passage_once(grouped, unreachable_embedder):
+    first, *rest = (grouped(query=QUOTE, limit=4, offset=offset, unreachable_embedder=unreachable_embedder)
+                    for offset in (0, 4, 8))
+    assert [(p["score_type"], QUOTE in p["snippet"]) for p in first["groups"][0]["paragraphs"]] == [("quote_match", True)]
+    talks = _talks(first) + [t for page in rest if isinstance(page, dict) for t in _talks(page)]
+    assert talks[0] == QUOTED_TALK and len(talks) == len(set(talks)) >= 9
 
 
 def test_alpha_1_ranks_talks_by_meaning_and_one_talk_does_not_crowd_out_the_rest(grouped):

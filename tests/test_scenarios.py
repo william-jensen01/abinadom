@@ -103,11 +103,13 @@ def test_report_counts_the_queries_that_got_a_quote_match():
         return scn.Result.from_text(json.dumps({"results": [{"talk_id": "talk_9", "score_type": t}
                                                             for t in score_types]})), 0.1
     results = [found("quote_match", "quote_match", "hybrid_fusion"), found("hybrid_fusion"),
-               (scn.Result.from_text("No results found."), 0.1)]
-    rows = scn.evaluate([_measure(f"m{i}", "set") for i in range(3)], results)
+               (scn.Result.from_text("No results found."), 0.1),
+               (scn.Result.from_text(json.dumps({"groups": [{"talk_id": "talk_9", "paragraphs": [
+                   {"score_type": "quote_match"}]}]})), 0.1)]
+    rows = scn.evaluate([_measure(f"m{i}", "set") for i in range(4)], results)
     out = io.StringIO()
     scn.report(rows, None, out)
-    assert re.search(r"set +n=3 .* quote_match 1\n", out.getvalue()), out.getvalue()
+    assert re.search(r"set +n=4 .* quote_match 2\n", out.getvalue()), out.getvalue()
 
 
 def test_no_change_is_claimed_for_what_an_older_run_did_not_record():
