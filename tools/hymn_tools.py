@@ -11,7 +11,7 @@ from typing import Optional
 from weaviate.classes.query import Filter, MetadataQuery, Sort
 
 from config.embedding import get_embedding_function, resolve_embedding_url
-from config.hymn_books import resolve_book, text_key, unknown_book, words
+from config.hymn_books import SEARCH_PROPERTIES, resolve_book, text_key, unknown_book, words
 from config.pipeline_config import WEAVIATE_HYMNS_COLLECTION
 from db import Database
 from tools.scripture_tools import format_reference
@@ -27,7 +27,6 @@ SEARCH_NOT_AVAILABLE = (
     "run_hymns_pipeline.py). get_hymn and the other tools are unaffected."
 )
 DEFAULT_ALPHA = 0.4
-DEFAULT_QUERY_PROPERTIES = ["title", "lyrics", "topics"]
 # How far below its arrangement a congregational version may rank and still be moved up to just above it. Search
 # reads this many results past the requested page, so every page sees the same order.
 REORDER_WINDOW = 20
@@ -223,7 +222,7 @@ def search(client, query: str, *, book=None, topic=None, section=None, alpha=Non
             logger.warning("Embedding server unavailable for hymn search (falling back to bm25): %s", e)
             alpha, search_mode = 0.0, "keyword_only_embedding_unavailable"
     window = dict(limit=offset + limit + REORDER_WINDOW, filters=weaviate_filter)
-    keyword = dict(query_properties=query_properties or DEFAULT_QUERY_PROPERTIES)
+    keyword = dict(query_properties=query_properties or SEARCH_PROPERTIES)
     show_about = "about" in (query_properties or [])
     if alpha == 1.0:
         result = col.query.near_vector(near_vector=query_vector, target_vector="default",

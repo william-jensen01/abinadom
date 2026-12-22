@@ -15,6 +15,9 @@ BOOKS = {
 LANG = "eng"
 ARRANGEMENT_BOOK = "hymns"
 ARRANGEMENT_SUFFIXES = ("-mens-choir", "-women", "-men")
+# The properties a keyword or hybrid search of the Hymns collection matches unless the caller names others. The load's
+# check that search finds every hymn (loaders/hymn_loader.py) searches the same ones.
+SEARCH_PROPERTIES = ["title", "lyrics", "topics"]
 
 
 def text_key(text: str) -> str:
