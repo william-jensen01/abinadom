@@ -10,9 +10,10 @@ from difflib import SequenceMatcher
 # ones than MAX_WORDS are not looked up: matching them holds up the server's other requests.
 MIN_WORDS, MAX_WORDS = 6, 200
 # A paragraph quotes the query when it holds all its words in order, or this share of them (a quote remembered with one
-# word in five wrong) and at least this many: "the blessings of paying an honest tithing" is 7 of the 9 words of a
-# question about it.
-MIN_SHARE, MIN_HELD = 0.75, 8
+# word in five wrong) and at least this many: "what does it mean to" is 5 of the 6 words of many questions. A few
+# questions still match (a story holds 7 of the 9 words of "what are the blessings of paying an honest tithing"); asking
+# for 8 words would stop that, but miss most short quotes remembered with a word wrong.
+MIN_SHARE, MIN_HELD = 0.75, 6
 CANDIDATES = 20
 # When this many of the candidates match, the query is a stock phrase, and holding it says little about a paragraph.
 STOCK_PHRASE = 6

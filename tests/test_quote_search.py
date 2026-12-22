@@ -38,6 +38,8 @@ def _search(env, *calls):
     # "And" and "grateful" are elsewhere in this 1,222-character paragraph too
     ("And I am truly grateful for the interest they have taken in my behalf.", "talk_27",
      "I am truly appreciative of the interest they have taken in my behalf."),
+    # a short one with a word wrong
+    ("Keep your lawns and your yards well-groomed.", "talk_2798", "Keep your lawns and your gardens well-groomed."),
 ])
 def test_quote_ranks_first(env, quote, talk, wording, embedder):
     if embedder == "down":
@@ -80,7 +82,7 @@ def test_quote_outside_the_filters_stays_out(env):
 
 @pytest.mark.parametrize("ask", [
     {"query": "How much pride do people today have in their homes, yards and neighborhoods?"},   # shares 8 of 13 words
-    {"query": "what are the blessings of paying an honest tithing"},          # 7 of 9, in a story from World War II
+    {"query": "What does it mean to forgive?"},                               # 5 of 6, in talk 5773 on conversion
     {"query": "who was the first president of the Church of Jesus Christ of Latter-day Saints"},   # a stock phrase
     {"query": "What does it cost to become a member of the Church?"},         # 9 of 11, but scattered (talk 5773)
     {"query": "well-cared-for homes"},                                        # a topic, word for word in talk 3456

@@ -541,7 +541,8 @@ async def search(
             scripture_verses and hymns, where people remember the wording and keyword matches should weigh more.
             Between the two, paragraphs holding a query of 6 or more words nearly word for word come first
             (score_type "quote_match"; relevance is then the share of the query's words found in order), unless
-            it is a stock phrase that many paragraphs hold.
+            it is a stock phrase that many paragraphs hold. Even 1.0 does not prove the exact wording: the paragraph
+            may have other words in between, and below 1.0 a missing word may be a "not". Compare the snippet.
         group_by_talk: If True (paragraphs only), cluster results by talk_id.
             Grouped results are always vector-ranked (search_mode "vector_grouped")
             regardless of alpha, and require the embedding service; alpha applies
