@@ -48,10 +48,12 @@ root_dir = os.path.dirname(db_dir)
 sys.path.insert(0, root_dir)
 
 from db import Database, CORE_DB_PATH, CONTENT_DB_PATH
+from extractors.html_parsing_utils import may_have_class
 
 migration_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, migration_dir)
 from create_talk_metadata_table import upsert_talk_metadata
+from utils.parallel import ordered_map
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +149,8 @@ def extract_speaker_role(html: str) -> Optional[str]:
     """
     if not html:
         return None
+    if not any(may_have_class(html, c) for c in ("author-role", "byline", "gcspkpos")):
+        return None  # every method below needs one of these classes: no need to parse
 
     soup = BeautifulSoup(html, "html.parser")
 
@@ -307,21 +311,23 @@ def extract_and_apply_roles(
     print(f"\nStep 4: Extracting and applying speaker roles...")
     print("-" * 80)
 
+    # Fetch HTML from content DB and extract the roles from it
+    bodies = {}
+    for talk in talks:
+        body_row = content_db.select_one(
+            "SELECT TextRaw FROM talkbody WHERE TalkID = ?", (talk["ID"],)
+        )
+        if body_row:
+            bodies[talk["ID"]] = body_row.get("TextRaw") or ""
+    with ordered_map(len(bodies)) as pmap:
+        roles = dict(zip(bodies, pmap(extract_speaker_role, bodies.values())))
+
     for talk in talks:
         talk_id = talk["ID"]
-
-        # Fetch HTML from content DB
-        body_row = content_db.select_one(
-            "SELECT TextRaw FROM talkbody WHERE TalkID = ?", (talk_id,)
-        )
-        if not body_row:
+        if talk_id not in roles:
             no_talkbody.append(talk_id)
             continue
-
-        text_raw = body_row.get("TextRaw") or ""
-
-        # Extract role from HTML
-        role_text = extract_speaker_role(text_raw)
+        role_text = roles[talk_id]
 
         if not role_text:
             print(f"  ⚠️  WARNING: Could not extract speaker role for talk ID {talk_id}")

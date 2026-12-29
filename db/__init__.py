@@ -87,6 +87,10 @@ def _install_timeout(conn: sqlite3.Connection, timeout_sec: int = DEFAULT_TIMEOU
 
 
 class Database:
+    # Files being built: writes to them are not synced to disk one by one (a sync per row was most of a build's time).
+    # Only for a file that is thrown away if the build dies; scripts/build.py syncs it once, before it is moved in place.
+    unsynced_paths: set = set()
+
     def __init__(
         self, path: str, timeout: int = DEFAULT_TIMEOUT, read_only: bool = True
     ):
@@ -120,6 +124,8 @@ class Database:
             conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         else:
             conn = sqlite3.connect(self.path)
+            if self.path in self.unsynced_paths:
+                conn.execute("PRAGMA synchronous=OFF")
 
         _install_timeout(conn, self.timeout)
 
