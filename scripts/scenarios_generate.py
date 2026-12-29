@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import hashlib
+import inspect
 import re
 import sqlite3
 import sys
@@ -114,6 +115,21 @@ def _gap_worker(talk_ids: list[int]) -> dict[int, set[int]]:
     return out
 
 
+def _gap_cache_file(db_dir: Path) -> Path:
+    """Where citation_gap's answer is kept between runs. The name is a hash of everything the answer comes from (both
+    dbs' contents, the extractors and what they import, the HTML parsers), so a change to any of them is a new file."""
+    from importlib.metadata import version
+    h = hashlib.sha256(repr((sys.version, version("beautifulsoup4"), version("html5lib"))).encode())
+    for f in (_gap_init, _gap_worker):
+        h.update(inspect.getsource(f).encode())
+    code = [p for d in ("extractors", "config", "db", "utils", "models") for p in sorted((ROOT / d).glob("*.py"))]
+    for path in [*code, db_dir / f"content.{VERSION}.db", db_dir / f"core.{VERSION}.db"]:
+        with open(path, "rb") as f:
+            h.update(path.name.encode() + hashlib.file_digest(f, "sha256").digest())
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "lds-sci-mcp"
+    return cache / f"citation_gap-{h.hexdigest()[:32]}.json"
+
+
 class Data:
     def __init__(self, db_dir: Path):
         self.core = ro(db_dir / f"core.{VERSION}.db")
@@ -123,6 +139,7 @@ class Data:
         self._paras: dict[int, list[str]] = {}
         self._minimal: dict[int, str] | None = None
         self._df: Counter | None = None
+        self._talks_with: dict[str, list[int]] | None = None
         self._words: list[str] | None = None
         self._gap: dict[int, set[int]] | None = None
         self._generated: dict[int, sqlite3.Row] | None = None
@@ -181,8 +198,13 @@ class Data:
         """{conference talk id: core citation ids the pipeline loads no record for}. Decided as the pipeline decides:
         extractors.citations.process_talk_citations over the extractor's paragraphs (annotation paragraphs included,
         as the loader keeps their citations); a core citation row it returns no CitationData for is not loaded (it
-        warns 'citation IDs in DB but not in HTML'). Talks run in parallel; the result is cached for the run."""
+        warns 'citation IDs in DB but not in HTML'). Talks run in parallel; the result is cached for the run, and on
+        disk (_gap_cache_file) for the next ones."""
         if self._gap is None:
+            cached = _gap_cache_file(self.db_dir)
+            if cached.exists():
+                self._gap = {int(t): set(ids) for t, ids in json.loads(cached.read_text()).items()}
+                return self._gap
             ids = [r[0] for r in self.q(self.core, "SELECT DISTINCT c.TalkID FROM citation c JOIN conference_talk ct "
                                                    "ON ct.TalkID = c.TalkID ORDER BY 1")]
             from concurrent.futures import ProcessPoolExecutor
@@ -192,6 +214,10 @@ class Data:
                                      initargs=(str(self.db_dir),)) as ex:
                 for part in ex.map(_gap_worker, chunks):
                     self._gap.update(part)
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cached.with_suffix(f".{os.getpid()}.tmp")     # another run never reads half a file
+            tmp.write_text(json.dumps({t: sorted(ids) for t, ids in self._gap.items()}))
+            tmp.replace(cached)
         return self._gap
 
     def gap_citations(self) -> set[int]:
@@ -222,17 +248,28 @@ class Data:
             self._minimal = {r[0]: norm(r[1] or "") for r in self.q(self.content, "SELECT TalkID, TextMinimal FROM talkbody")}
         return self._minimal
 
+    def talks_with(self) -> dict[str, list[int]]:
+        """The talks whose body holds each word."""
+        if self._talks_with is None:
+            self._talks_with = defaultdict(list)
+            for talk_id, t in self.minimal_texts().items():
+                for w in set(t.split()):
+                    self._talks_with[w].append(talk_id)
+        return self._talks_with
+
     def doc_freq(self) -> Counter:
         """In how many talk bodies each word occurs."""
         if self._df is None:
-            self._df = Counter()
-            for t in self.minimal_texts().values():
-                self._df.update(set(t.split()))
+            self._df = Counter({w: len(ids) for w, ids in self.talks_with().items()})
         return self._df
 
     def talks_containing(self, phrase: str) -> int:
-        n = norm(phrase)
-        return sum(n in t for t in self.minimal_texts().values())
+        n, texts = norm(phrase), self.minimal_texts()
+        # the first and last word may be part of a longer one there, those between are whole words: only the talks
+        # that hold the least common of them can hold the phrase
+        inner = n.split()[1:-1]
+        ids = min((self.talks_with().get(w, ()) for w in inner), key=len) if inner else texts
+        return sum(n in texts[i] for i in ids)
 
     def talks_nearly_containing(self, words: list[str], changed: int) -> set[int]:
         """The talks whose body holds `words` in a row with at most `changed` of them different."""
