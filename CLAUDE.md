@@ -13,6 +13,9 @@ pipenv run python server.py                                        # needs Weavi
 
 ## Rules
 
+- Never wait with a fixed `sleep`: it runs on after the work is done. Start long work in the background, which reports
+  when it ends, and do something else. For work you can't start that way, loop on its end with a time limit:
+  `timeout 580 bash -c 'until grep -q "^exit" run.log; do sleep 2; done'`.
 - Docker installs from `requirements.txt`; after dependency changes run `pipenv requirements > requirements.txt`.
 - Open database files only through `scripts/db_schema_extractor.py` with specific arguments.
 - Scenarios: a change to `server.py`, the pipeline, loaders or data runs `scripts/scenarios.py --target prod` when
