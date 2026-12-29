@@ -33,7 +33,8 @@ from `core`'s `talk_generated` table. Taking it from search output would lock in
 - `scripts/scenarios_generate.py`: writes `scenarios/generated/<tool>.toml`; holds `KNOWN_FAIL`. Picks are stable
   across releases: candidates are ranked by a hash of their stable id (talk id, book/chapter/verse), so a talk or
   verse picked from release N is picked from N+1 while it still qualifies and no new candidate outranks it.
-  Don't edit the generated files; rerun it (`--db-dir <db dir>`, ~3 minutes).
+  Don't edit the generated files; rerun it (`--db-dir <db dir>`; ~3 minutes, ~1 when neither the dbs nor the
+  extractors changed since a run on this machine, as the slowest part is kept in `~/.cache/lds-sci-mcp/`).
 - `scenarios/handwritten.toml` (paraphrases: measure set `paraphrase`), `scenarios/from_experience.toml` (your
   cases), `scenarios/hymns.toml` and `scenarios/teachings.toml` (the hymns and Teachings tools; Teachings search
   scenarios cover the John Taylor and Russell M. Nelson books, measure set `teachings_quote`).
