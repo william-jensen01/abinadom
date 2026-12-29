@@ -17,6 +17,7 @@ psutil = "*"
 pytest = "*"
 chromadb = "*"
 qdrant-client = "==1.17.1"
+pytest-xdist = "*"
 
 [requires]
 python_version = "3"

@@ -176,7 +176,12 @@ def _no_ws(s):
 ISSUE_32_IDS = set(ISSUE_32_EXPECTED)
 
 
-def test_real_db_sweep():
+SHARDS = 8  # the sweep takes 3 minutes in one piece; in pieces, `pytest -n auto` runs them side by side
+
+
+@pytest.mark.parametrize("shard", [pytest.param(i, marks=pytest.mark.xdist_group(f"kicker_sweep_{i}"))
+                                   for i in range(SHARDS)])
+def test_real_db_sweep(shard):
     """Pre-#29 -> #29 changes only spacing; #29 -> now changes only the 4 #32 talks, to the expected text."""
     from tests.scripture_world import need_core_db, need_content_db
     core = need_core_db()
@@ -187,6 +192,7 @@ def test_real_db_sweep():
     try:
         ids = [r[0] for r in core_conn.execute("SELECT ID FROM talk WHERE Corpus IN ('E', 'G') ORDER BY ID")]
         assert ids, "no eligible talks in core db"
+        ids = [i for i in ids if i % SHARDS == shard]
         spacing_changed, changed_32, found, checked = [], {}, 0, 0
         for (talk_id, html) in content_conn.execute(
             "SELECT TalkID, TextRaw FROM talkbody WHERE TalkID IN (SELECT value FROM json_each(?)) ORDER BY TalkID",
@@ -218,7 +224,7 @@ def test_real_db_sweep():
         f"\nkicker sweep: eligible={len(ids)} with_html={checked} kickers={found} "
         f"spacing_changed(#29)={len(spacing_changed)} changed(#32)={sorted(changed_32)}"
     )
-    assert set(changed_32) == ISSUE_32_IDS
+    assert set(changed_32) == {i for i in ISSUE_32_IDS if i % SHARDS == shard}
     for talk_id, (t29_text, new_text) in changed_32.items():
         assert new_text == ISSUE_32_EXPECTED[talk_id][0], f"talk {talk_id}: {new_text!r}"
         print(f"  {talk_id}\n    #29: {t29_text}\n    now: {new_text}")
