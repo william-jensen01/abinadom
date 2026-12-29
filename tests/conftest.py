@@ -40,6 +40,19 @@ def _is_port_open(host: str, port: int, timeout: float = 1.0) -> bool:
         return False
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "xdist_group(name): tests that run in the same worker under pytest -n")
+
+
+def pytest_collection_modifyitems(config, items):
+    """For `pytest -n auto --dist loadgroup`: a file's tests stay in one worker, in order, as they share module fixtures
+    and databases. The files that use the full scripture build (95 s) share one worker too, so it is made once."""
+    for item in items:
+        if not item.get_closest_marker("xdist_group"):
+            full = {"full_built", "full_store"} & set(getattr(item, "fixturenames", ()))
+            item.add_marker(pytest.mark.xdist_group("full_scripture_build" if full else item.nodeid.split("::")[0]))
+
+
 @pytest.fixture(scope="session")
 def embedding_available():
     """Skip test if the llama-server embedding endpoint is not reachable."""

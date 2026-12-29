@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "024b31df5f9d24d286c7306a13d3558d0c138638d27529f6104256feaa425807"
+            "sha256": "8b6eae08ed569c29300490e9b396194b55817123e3482d1d7895c9ce7a94b2d7"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -2170,6 +2170,14 @@
             ],
             "version": "==0.11"
         },
+        "execnet": {
+            "hashes": [
+                "sha256:63d83bfdd9a23e35b9c6a3261412324f964c2ec8dcd8d3c6916ee9373e0befcd",
+                "sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec"
+            ],
+            "markers": "python_version >= '3.8'",
+            "version": "==2.1.2"
+        },
         "filelock": {
             "hashes": [
                 "sha256:21decfec02f116ed4c954433cdb31f28c3b346b784543177b6d7059da2702ee9",
@@ -3857,6 +3865,15 @@
             "index": "pypi",
             "markers": "python_version >= '3.10'",
             "version": "==9.2.0"
+        },
+        "pytest-xdist": {
+            "hashes": [
+                "sha256:be6fc4abb8221993f209b7b10ff02a00c98c42b14cf891b917bd56910ac2d1c8",
+                "sha256:e382b84c0dbd00d6183b03ca2e10a1f39778e0fadc9f36a50096417bbb577186"
+            ],
+            "index": "pypi",
+            "markers": "python_version >= '3.10'",
+            "version": "==3.9.0"
         },
         "python-dateutil": {
             "hashes": [
