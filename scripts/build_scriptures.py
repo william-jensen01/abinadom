@@ -27,6 +27,7 @@ from config.scripture_books import BOOK_CROSSWALK, SUB_BOOK_NAMES, VOLUME_ABBR, 
 from db import SCI_DB_VERSION, SCRIPTURE_DB_PATH  # noqa: E402
 from extractors import scripture_jst as jst  # noqa: E402
 from extractors import scripture_page as sp  # noqa: E402
+from utils.parallel import ordered_map  # noqa: E402
 
 DEFAULT_DB = SCRIPTURE_DB_PATH  # beside the talk dbs: $SCI_DB_DIR/scripture.db, else db/scripture.db
 SCHEMA = os.path.join(ROOT, "db", "scripture_schema.sql")
@@ -39,6 +40,11 @@ VERSE_P = re.compile(r'<p\b[^>]*\bclass="(?:[^"]*\s)?verse(?:\s[^"]*)?"')   # an
 
 class BuildError(Exception):
     pass
+
+
+def _parse(page: tuple) -> sp.Page:
+    uri, raw = page
+    return sp.parse_page(uri, json.loads(raw))
 
 
 def insert(conn, table, **row):
@@ -81,7 +87,8 @@ class Builder:
     # -- volumes, books, pages ---------------------------------------------
     def structure(self, tocs: dict) -> None:
         order = dict.fromkeys(u for vol, links in tocs.items() for u in [f"/scriptures/{vol}", *links])
-        self.pages = {uri: sp.parse_page(uri, self.data(uri)) for uri in order}
+        with ordered_map(len(order)) as pmap:
+            self.pages = dict(zip(order, pmap(_parse, [(uri, self.raw[uri]) for uri in order])))
         for sort, (vol, links) in enumerate(tocs.items()):
             vuri = f"/scriptures/{vol}"
             if vol != "jst":

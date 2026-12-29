@@ -278,12 +278,17 @@ def check(core_db_path: str, content_db_path: str) -> Dict:
 
 
 def finalize(tmp_path: str, out_path: str) -> None:
-    """Fold any WAL back into the file and move it into place."""
+    """Fold any WAL back into the file, sync it to disk and move it into place."""
     conn = sqlite3.connect(tmp_path)
     try:
         conn.execute("PRAGMA journal_mode=DELETE")
     finally:
         conn.close()
+    fd = os.open(tmp_path, os.O_RDWR)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     for suffix in ("-wal", "-shm"):
         if os.path.exists(out_path + suffix):
             os.remove(out_path + suffix)
@@ -310,6 +315,7 @@ def build(version: str, force: bool = False) -> Dict:
     core = out_core + ".building"
     content = out_content + ".building"
     start = time.time()
+    Database.unsynced_paths = {core, content}  # temporary files until finalize()
 
     step(0, "Copy raw release")
     for src, dst in ((raw_core, core), (raw_content, content)):

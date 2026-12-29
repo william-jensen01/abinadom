@@ -38,11 +38,13 @@ root_dir = os.path.dirname(db_dir)
 sys.path.insert(0, root_dir)
 
 from db import Database, CONTENT_DB_PATH, CORE_DB_PATH
+from extractors.html_parsing_utils import may_have_class
 from extractors.paragraphs import _element_clean_text
 
 migration_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, migration_dir)
 from create_talk_metadata_table import create_table, upsert_talk_metadata
+from utils.parallel import ordered_map
 
 
 def fetch_eligible_talk_ids(
@@ -89,6 +91,8 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
 
     Returns (None, 'not_found') if no pattern matched.
     """
+    if not (may_have_class(html, "kicker") or may_have_class(html, "intro")):
+        return None, "not_found"  # every pattern needs one of the two classes: no need to parse
     soup = BeautifulSoup(html, "html.parser")
 
     # Pattern 1: header > p.kicker
@@ -128,6 +132,16 @@ def extract_kicker(html: str) -> tuple[str | None, str]:
     return None, "not_found"
 
 
+def _try_extract_kicker(html: str | None) -> tuple[str | None, str] | str | None:
+    """extract_kicker's result, its error message, or None when there is no HTML."""
+    if not html:
+        return None
+    try:
+        return extract_kicker(html)
+    except Exception as e:
+        return str(e)
+
+
 def process_talks(
     core_db: Database,
     content_conn: sqlite3.Connection,
@@ -138,6 +152,11 @@ def process_talks(
     stats: dict,
 ) -> None:
     """Batch-process talks: read TextRaw, extract kicker, write to core.52.db."""
+    with ordered_map(len(ids)) as pmap:
+        _process_talks(core_db, content_conn, ids, batch_size, dry_run, force, stats, pmap)
+
+
+def _process_talks(core_db, content_conn, ids, batch_size, dry_run, force, stats, pmap) -> None:
     total = len(ids)
 
     for batch_start in range(0, total, batch_size):
@@ -159,6 +178,8 @@ def process_talks(
         existing_kickers = {row["talk_id"]: row["kicker"] for row in existing_rows}
 
         batch_updates = []
+        wanted = [i for i in batch_ids if i in content_rows and (force or existing_kickers.get(i) is None)]
+        kickers = dict(zip(wanted, pmap(_try_extract_kicker, [content_rows[i] for i in wanted])))
 
         for talk_id in batch_ids:
             stats["total"] += 1
@@ -174,18 +195,16 @@ def process_talks(
                 stats["skipped"] += 1
                 continue
 
-            html = content_rows[talk_id]
-            if not html:
+            result = kickers[talk_id]
+            if result is None:
                 stats["not_found"] += 1
                 stats["pattern_counts"]["not_found"] += 1
                 continue
-
-            try:
-                kicker_text, pattern = extract_kicker(html)
-            except Exception as e:
-                print(f"  ⚠️  TalkID {talk_id}: extraction error — {e}")
+            if isinstance(result, str):
+                print(f"  ⚠️  TalkID {talk_id}: extraction error — {result}")
                 stats["errors"] += 1
                 continue
+            kicker_text, pattern = result
 
             stats["pattern_counts"][pattern] += 1
 

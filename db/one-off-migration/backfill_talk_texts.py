@@ -47,6 +47,7 @@ db_dir = os.path.dirname(os.path.dirname(__file__))
 root_dir = os.path.dirname(db_dir)
 sys.path.insert(0, root_dir)
 from db import Database, CORE_DB_PATH, CONTENT_DB_PATH
+from utils.parallel import ordered_map
 
 # Optional third-party libs with graceful fallback
 try:
@@ -264,6 +265,17 @@ def to_text_enhanced(html_or_text: str) -> str:
     return md_text
 
 
+def talk_texts(blob) -> tuple[str, str, str, str]:
+    """(TextRaw, TextSimple, TextMinimal, TextEnhanced) of one talkbody.Text."""
+    try:
+        raw = decompress_talk_content(blob) or ""
+    except Exception:
+        raw = ""
+    mainish = extract_main_html(raw) if is_html(raw) else raw
+    simple = to_text_simple(mainish)
+    return raw, simple, to_text_minimal(simple), to_text_enhanced(raw)
+
+
 def ensure_columns_exist(conn: sqlite3.Connection, columns: Iterable[str]) -> None:
     """Add columns if they do not exist (manual IF NOT EXISTS)."""
     cur = conn.execute("PRAGMA table_info(talkbody);")
@@ -286,6 +298,11 @@ def ensure_columns_exist(conn: sqlite3.Connection, columns: Iterable[str]) -> No
 
 def backfill_all(conn: sqlite3.Connection, batch: int = 1000) -> tuple[int, int]:
     """Recompute TextRaw/Simple/Minimal/Enhanced for every talkbody row."""
+    with ordered_map(conn.execute("SELECT COUNT(*) FROM talkbody").fetchone()[0]) as pmap:
+        return _backfill_all(conn, batch, pmap)
+
+
+def _backfill_all(conn: sqlite3.Connection, batch: int, pmap) -> tuple[int, int]:
     processed = 0
     updated = 0
     # Normal mode
@@ -326,18 +343,9 @@ def backfill_all(conn: sqlite3.Connection, batch: int = 1000) -> tuple[int, int]
 
         conn.execute("BEGIN")
         try:
-            for talk_id, blob in rows:
+            texts = pmap(talk_texts, [blob for _, blob in rows])
+            for (talk_id, _), (raw, simple, minimal, enhanced) in zip(rows, texts):
                 processed += 1
-                try:
-                    raw = decompress_talk_content(blob) or ""
-                except Exception:
-                    raw = ""
-
-                mainish = extract_main_html(raw) if is_html(raw) else raw
-                simple = to_text_simple(mainish)
-                minimal = to_text_minimal(simple)
-                enhanced = to_text_enhanced(raw)
-
                 cur = conn.execute(
                     """
                     UPDATE talkbody
